@@ -17,9 +17,10 @@ Users can download **`solara-server`** directly to host a server, or launch **`s
 
 | Area | Path | Purpose |
 | :--- | :--- | :--- |
-| **Client crates** (`10`) | `crates/client/{data,effects,progression,protocol,world,ui,audio,particles,render,app}` | Native `wgpu` + `winit` client binary (`solara-client`) |
-| **Server crates** (`12`) | `crates/server/{data,protocol,world,inventory,block-entity,effects,entity,projectile,command,api,scripting,app}` | Native multi-core server binary (`solara-server`) |
-| **Codegen tools** (`2`) | `tools/client-codegen`, `tools/server-codegen` | Clean-room registry/data generators from official `--reports` JSON |
+| **Shared crates** (`2`) | `crates/shared/{protocol,data}` | Common MC `26.3` framing, `VarInt`, NBT, crypto, packet IDs, and generated registries/blocks |
+| **Client crates** (`9`) | `crates/client/{effects,progression,protocol,world,ui,audio,particles,render,app}` | Native `wgpu` + `winit` client binary (`solara-client`) |
+| **Server crates** (`11`) | `crates/server/{protocol,world,inventory,block-entity,effects,entity,projectile,command,api,scripting,app}` | Native multi-core server binary (`solara-server`) |
+| **Codegen tool** (`1`) | `tools/solara-codegen` | Unified clean-room registry/data generator from official `--reports` JSON |
 | **Extra docs** | `docs/client/`, `docs/server/` | Pipeline, plugin SDK, tuning, and compliance notes |
 | **Packaging** | `packaging/client/`, `packaging/server/` | Desktop entry, systemd unit, Dockerfile, start scripts, sample Lua plugin |
 

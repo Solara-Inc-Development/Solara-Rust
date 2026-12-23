@@ -14,8 +14,7 @@ cargo test --workspace --all-features
 ```bash
 cargo run --bin solara-client -- --help
 cargo run --bin solara-server -- --help
-cargo run --bin client-codegen -- --help
-cargo run --bin server-codegen -- --help
+cargo run --bin solara-codegen -- --help
 ```
 
 ## CI Matrix (`.github/workflows/ci.yml`)
@@ -23,7 +22,7 @@ cargo run --bin server-codegen -- --help
 - **Build, Clippy & Test** (`ubuntu-latest` and `windows-latest`):
   - Default (online-only) & `--all-features` Clippy with `-D warnings`
   - Full workspace test suite (`cargo test --workspace --all-features`)
-  - Debug build & `--help` smoke check of all 4 binaries
+  - Debug build & `--help` smoke check of `solara-client`, `solara-server`, and `solara-codegen`
 
 ## Release Matrix (`.github/workflows/release.yml`)
 Triggered on `v*` tags or manual `workflow_dispatch`:

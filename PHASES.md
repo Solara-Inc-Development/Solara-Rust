@@ -2,7 +2,7 @@
 
 Unified **7-stage, 41-phase** playable-first roadmap covering both **`solara-client`** and **`solara-server`** in every phase.
 
-> **Current Status:** `Stage 0 (0–10)`, `Stage 1 (11–18)`, and `Stage 2 Phases 19–21` **Complete** (`24` workspace members, `123/123` tests passing) — Monorepo unified into `Solara-Rust`.
+> **Current Status:** `Stage 0 (0–10)`, `Stage 1 (11–18)`, and `Stage 2 Phases 19–22` **Complete** (`23` workspace members, `120/120` tests passing across `46` targets).
 
 ---
 
@@ -37,7 +37,7 @@ Unified **7-stage, 41-phase** playable-first roadmap covering both **`solara-cli
 | `19` | Brewing Stand, all `40` vanilla mob effects, `46` potions, splash/lingering clouds & tipped arrows | Done |
 | `20` | Boats & Chest Boats, Minecarts & rail variants, Horses/Donkeys/Mules + mount chest/jump bar, leads & fishing | Done |
 | `21` | Multi-dimension engine, The Nether (`1:8` portals, 5 biomes, Fortresses, Bastions, Respawn Anchor), Nether fog/lighting, portal overlay & biome particles | Done |
-| `22` | **Shared Core Extraction** — Extract shared `solara-protocol` & `solara-data` crates + unified `tools/solara-codegen` | Planned |
+| `22` | **Shared Core Extraction** — Extract shared `solara-protocol` & `solara-data` crates + unified `tools/solara-codegen` | Done |
 | `23` | **Nether Endgame & Utility** — Blaze, Ghast, Piglin bartering, Hoglin, Wither Skeleton, Smithing (Netherite + trims), Wither boss + bossbar & Beacons | Planned |
 | `24` | **The End & Ender Dragon** — Eyes of Ender, strongholds, End portal, `the_end` dimension + End sky, obsidian pillars/crystals & Ender Dragon AI/rig | Planned |
 | `25` | **Outer End, Elytra & Modes** — End gateways/cities/ships, Shulkers + boxes, Ender Chests/Pearls, Elytra + fireworks, Advancements + toasts, stats, Hardcore & Spectator | Planned |

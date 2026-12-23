@@ -1,25 +1,26 @@
 # Architecture — Solara-Rust
 
-Solara-Rust is a **single Cargo workspace** (`24` members) producing **two independent native binaries** — `solara-client` and `solara-server` — that communicate solely via the standard **Minecraft: Java Edition** network protocol (currently `26.3`, protocol `777`).
+Solara-Rust is a **single Cargo workspace** (`23` members) producing **two independent native binaries** — `solara-client` and `solara-server` — that communicate solely via the standard **Minecraft: Java Edition** network protocol (currently `26.3`, protocol `777`).
 
 ```
 Solara-Rust/
 ├── Cargo.toml                  # Unified workspace (edition 2024, GPL-3.0-only)
 ├── crates/
-│   ├── client/                 # 10 client crates -> binary: solara-client
-│   │   ├── data                # Generated block/item/entity/sound/effect/potion registries
+│   ├── shared/                 # 2 shared core crates
+│   │   ├── data                # Generated MC 26.3 blocks (117 schemas), items, entities, sounds, particles, effects & hitboxes
+│   │   └── protocol            # Shared VarInt, PacketReader/Writer, zlib framing, iterative NBT, AES-128-CFB8, packet IDs & handshake/login codecs
+│   ├── client/                 # 9 client crates -> binary: solara-client
 │   │   ├── effects             # 40 status effect timers, movement/mining/vision modifiers
 │   │   ├── progression         # Armor, XP bar, combat/progression UI state
-│   │   ├── protocol            # Async TCP, framing, RSA/AES-128-CFB8, zlib, MC 26.3 codecs
+│   │   ├── protocol            # Async TCP, RSA login, Configuration sync, Play/Survival codecs
 │   │   ├── world               # Paletted chunks, JSON block models, atlas, fluids, meshing, physics
 │   │   ├── ui                  # Pixel-font HUD, containers, recipe book, menus, options.txt, F3
 │   │   ├── audio               # Pure-Rust OGG Vorbis (lewton) + 32-voice stereo spatial mixer
 │   │   ├── particles           # Block break bursts, rain, potion clouds, Nether ambient emitters
 │   │   ├── render              # wgpu pipelines (voxel, translucent, glint, skin, sky, entities, UI)
 │   │   └── app                 # CLI, SessionConfig, singleplayer loopback supervisor, main loop
-│   └── server/                 # 12 server crates -> binary: solara-server
-│       ├── data                # Generated block/state schemas, items, entities, sounds, tags
-│       ├── protocol            # Framing, RSA/AES-128-CFB8, Velocity/BungeeCord, MC 26.3 codecs
+│   └── server/                 # 11 server crates -> binary: solara-server
+│       ├── protocol            # Server Configuration/Play codecs, synchronized registries & Velocity forwarding
 │       ├── world               # Multi-dimension chunks, Overworld/Nether worldgen, lighting, Anvil, fluids, portals, farming
 │       ├── inventory           # ItemStacks, enchantments, brewing, containers, runtime datapack loader
 │       ├── block-entity        # Chests, Double Chests, Furnaces/Smokers/Blast Furnaces, Brewing Stands
@@ -31,11 +32,10 @@ Solara-Rust/
 │       ├── scripting           # Zero-C Lua plugin loader (plugins/*.lua)
 │       └── app                 # CLI, server.properties/solara-server.toml, TCP listener, 20 TPS region ticker
 └── tools/
-    ├── client-codegen          # Generates client registries from official --reports JSON
-    └── server-codegen          # Generates server registries & 117 block-property schemas
+    └── solara-codegen          # Unified generator for packets, 117 block schemas, registries, items, entities, sounds, particles & effects
 ```
 
-> **Next Architectural Milestone (Phase 22):** Extract shared protocol framing, `VarInt`/NBT/crypto primitives, and generated registries into shared `crates/shared/{protocol,data}` crates with a single `tools/solara-codegen` tool to eliminate duplication and cut Minecraft version bump effort in half.
+> **Completed Architectural Milestone (Phase 22):** Extracted shared protocol framing, `VarInt`, stack-safe iterative NBT, crypto primitives, generated block tables, and registries into `crates/shared/{protocol,data}` with unified `tools/solara-codegen`.
 
 ---
 

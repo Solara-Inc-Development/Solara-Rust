@@ -6,15 +6,16 @@
 
 | Crate | Responsibility |
 | :--- | :--- |
-| `crates/server/data` | Generated protocol registry tables (`1,658` items, `161` entity types, `1,991` sound events, `128` particles, `40` mob effects) |
-| `crates/server/protocol` | Zero-panic wire framing, zlib compression, RSA + AES-128-CFB8 encryption, Network/Disk NBT, Velocity HMAC-SHA256 & BungeeCord forwarding, Play/Survival codecs |
+| `crates/shared/data` | Shared MC `26.3` registry tables (`1,658` items, `161` entity types, `1,991` sound events, `128` particles, `40` mob effects, and `117`-schema block tables) |
+| `crates/shared/protocol` | Shared `VarInt`, framing, iterative NBT, `AES-128-CFB8` cipher, packet IDs & handshake/login wire types |
+| `crates/server/protocol` | Synchronized registries/tags, Velocity HMAC-SHA256 & BungeeCord forwarding, and server Play/Survival codecs |
 | `crates/server/world` | Bit-packed paletted chunks, `rayon` multi-core Overworld terrain/cave/tree generator, 24-section BFS Sky & Block lighting, and async Anvil (`.mca`) persistence |
 | `crates/server/inventory` | `ItemStack`, 36-slot `PlayerInventory`, armor/offhand slots, and core crafting recipes |
 | `crates/server/entity` | `PlayerVitals` (20 HP, 20 hunger, fall damage, hurt immunity, natural regen), PvP/PvE knockback math, and `WorldMob` AI |
 | `crates/server/command` | Brigadier-style command metadata and `Tab` auto-completion engine |
 | `crates/server/api` | Native high-performance plugin trait (`ServerPlugin`) and event hooks |
 | `crates/server/app` | Async `tokio` TCP server, Folia-style parallel region ticker, TPS/MSPT profiler, and `ops.json`/`whitelist.json`/`banned-players.json` ACL |
-| `tools/server-codegen` | Data-report code generator importing official `--reports` JSON |
+| `tools/solara-codegen` | Unified data-report code generator importing official `--reports` JSON |
 
 ## Concurrency & Performance Model
 

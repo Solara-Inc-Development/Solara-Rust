@@ -1,10 +1,8 @@
 # Changelog — Solara-Rust
 
-## Unreleased — Monorepo Unification (`Solara-Rust`)
-- Unified client (`solara-client`, `10` crates) and server (`solara-server`, `12` crates) plus both codegen tools (`tools/client-codegen`, `tools/server-codegen`) into a single `24`-member Cargo workspace (`GPL-3.0-only`).
-- Standardized crate naming (`crates/client/*`, `crates/server/*`), config (`solara-server.toml`), environment variables (`SOLARA_SERVER_BIN`), and branding under **Solara-Rust**.
-- Replaced dual CI/Release pipelines with a single unified `.github/workflows/ci.yml` and `.github/workflows/release.yml` building both `solara-server` and `solara-client` for Linux and Windows with `SHA256SUMS.txt`.
-- Redesigned roadmap into a unified 7-stage / 41-phase plan (`Phase 0–40`), introducing **Phase 22: Shared Core Extraction (`solara-protocol` & `solara-data`)**.
+## Unreleased — Phase 22 & Monorepo Unification (`Solara-Rust`)
+- **Phase 22 (2026-12-24):** Extracted shared `crates/shared/protocol` (`solara-protocol`, including stack-safe iterative NBT decoding, `VarInt`/`PacketReader`/`PacketWriter`, zlib framing, `AES-128-CFB8`, packet IDs & shared login/handshake wire types) and `crates/shared/data` (`solara-data`, consolidating generated MC `26.3` blocks with `117` schemas, items, entities, sounds, particles, effects & hitboxes), and merged `tools/client-codegen` + `tools/server-codegen` into unified `tools/solara-codegen` (`23` workspace members, `120/120` tests passing).
+- **Monorepo Unification (2026-12-24):** Unified client (`solara-client`) and server (`solara-server`) into a single `Solara-Rust` Cargo workspace (`GPL-3.0-only`) with unified `.github/workflows/ci.yml` and `.github/workflows/release.yml` building both Linux and Windows artifacts + `SHA256SUMS.txt`.
 
 ## Prior Completed Milestones (`Phases 0–21`)
 - **Phase 21 (2026-12-21):** Multi-dimension engine (`Overworld` / `the_nether`), `1:8` Nether portals, `5` Nether biomes, Fortresses, Bastions, Respawn Anchors, Nether fog/lighting, purple portal overlay & ambient particles.
