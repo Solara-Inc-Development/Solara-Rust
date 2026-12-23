@@ -27,8 +27,7 @@ members = [
     "crates/server/scripting",
     "crates/server/app",
     # Codegen tools
-    "tools/client-codegen",
-    "tools/server-codegen",
+    "tools/solara-codegen",
 ]
 
 [workspace.package]

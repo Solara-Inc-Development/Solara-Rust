@@ -1,5 +1,5 @@
 [package]
-name = "server-codegen"
+name = "solara-codegen"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
