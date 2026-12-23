@@ -1,5 +1,5 @@
-use server_data::generated_entities::id as entity_id;
-use server_data::generated_items::id as item_id;
+use solara_data::generated_entities::id as entity_id;
+use solara_data::generated_items::id as item_id;
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

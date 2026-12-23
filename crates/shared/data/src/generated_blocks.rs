@@ -10573,3 +10573,20 @@ pub fn with_state_property(state_id: u32, prop: &str, value: &str) -> Option<u32
     }
     Some(block.min_state_id + new_off)
 }
+
+pub fn parse_block_state_spec(spec: &str) -> Option<u32> {
+    let trimmed = spec.trim();
+    if let Some((base, rest)) = trimmed.split_once('[') {
+        let props_str = rest.strip_suffix(']')?;
+        let mut state = default_state_by_name(base.trim())?;
+        if !props_str.trim().is_empty() {
+            for pair in props_str.split(',') {
+                let (k, v) = pair.split_once('=')?;
+                state = with_state_property(state, k.trim(), v.trim())?;
+            }
+        }
+        Some(state)
+    } else {
+        default_state_by_name(trimmed)
+    }
+}

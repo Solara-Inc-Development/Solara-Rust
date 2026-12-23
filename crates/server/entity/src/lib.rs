@@ -18,7 +18,7 @@ pub use xp_orb::WorldXpOrb;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use server_data::generated_items::id as item_id;
+    use solara_data::generated_items::id as item_id;
 
     #[test]
     fn fall_damage_and_hurt_immunity_follow_minecraft_rules() {

@@ -1,6 +1,6 @@
 use crate::enchantments::{ench_id, is_curse_enchantment};
-use server_data::generated_items;
-use server_data::generated_items::id as item_id;
+use solara_data::generated_items;
+use solara_data::generated_items::id as item_id;
 
 pub const MAX_ITEM_ENCHANTMENTS: usize = 8;
 pub const MAX_CUSTOM_NAME_BYTES: usize = 50;

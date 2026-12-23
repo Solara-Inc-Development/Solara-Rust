@@ -10,7 +10,7 @@ use crate::fluids::is_water_or_waterlogged;
 use crate::generated_blocks::{
     self, block_by_state_id, default_state, is_air_state, state_property, with_state_property,
 };
-use server_data::generated_items::id as item_id;
+use solara_data::generated_items::id as item_id;
 
 /// Crop kind & maximum Vanilla growth age (`7` for wheat/carrots/potatoes, `3` for beetroots).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

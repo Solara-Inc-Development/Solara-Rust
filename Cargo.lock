@@ -418,7 +418,6 @@ dependencies = [
  "anyhow",
  "clap",
  "client-audio",
- "client-data",
  "client-effects",
  "client-particles",
  "client-progression",
@@ -428,6 +427,7 @@ dependencies = [
  "client-world",
  "glam",
  "reqwest",
+ "solara-data",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -438,10 +438,10 @@ dependencies = [
 name = "client-audio"
 version = "0.1.0-alpha.1"
 dependencies = [
- "client-data",
  "lewton",
  "serde",
  "serde_json",
+ "solara-data",
 ]
 
 [[package]]
@@ -455,14 +455,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "client-data"
-version = "0.1.0-alpha.1"
-
-[[package]]
 name = "client-effects"
 version = "0.1.0-alpha.1"
 dependencies = [
- "client-data",
+ "solara-data",
 ]
 
 [[package]]
@@ -476,7 +472,7 @@ dependencies = [
 name = "client-progression"
 version = "0.1.0-alpha.1"
 dependencies = [
- "client-data",
+ "solara-data",
 ]
 
 [[package]]
@@ -499,7 +495,6 @@ version = "0.1.0-alpha.1"
 dependencies = [
  "anyhow",
  "bytemuck",
- "client-data",
  "client-effects",
  "client-particles",
  "client-progression",
@@ -507,6 +502,7 @@ dependencies = [
  "client-world",
  "glam",
  "pollster",
+ "solara-data",
  "tracing",
  "uuid",
  "wgpu",
@@ -518,7 +514,7 @@ name = "client-ui"
 version = "0.1.0-alpha.1"
 dependencies = [
  "bytemuck",
- "client-data",
+ "solara-data",
 ]
 
 [[package]]
@@ -533,6 +529,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
+ "solara-data",
  "uuid",
 ]
 
@@ -2664,7 +2661,6 @@ dependencies = [
  "server-api",
  "server-block-entity",
  "server-command",
- "server-data",
  "server-effects",
  "server-entity",
  "server-inventory",
@@ -2672,6 +2668,7 @@ dependencies = [
  "server-protocol",
  "server-scripting",
  "server-world",
+ "solara-data",
  "tokio",
  "toml",
  "tracing",
@@ -2683,8 +2680,8 @@ dependencies = [
 name = "server-block-entity"
 version = "0.1.0-alpha.1"
 dependencies = [
- "server-data",
  "server-inventory",
+ "solara-data",
 ]
 
 [[package]]
@@ -2702,21 +2699,17 @@ name = "server-command"
 version = "0.1.0-alpha.1"
 
 [[package]]
-name = "server-data"
-version = "0.1.0-alpha.1"
-
-[[package]]
 name = "server-effects"
 version = "0.1.0-alpha.1"
 dependencies = [
- "server-data",
+ "solara-data",
 ]
 
 [[package]]
 name = "server-entity"
 version = "0.1.0-alpha.1"
 dependencies = [
- "server-data",
+ "solara-data",
  "uuid",
 ]
 
@@ -2726,14 +2719,14 @@ version = "0.1.0-alpha.1"
 dependencies = [
  "flate2",
  "serde_json",
- "server-data",
+ "solara-data",
 ]
 
 [[package]]
 name = "server-projectile"
 version = "0.1.0-alpha.1"
 dependencies = [
- "server-data",
+ "solara-data",
  "uuid",
 ]
 
@@ -2765,8 +2758,8 @@ version = "0.1.0-alpha.1"
 dependencies = [
  "flate2",
  "rayon",
- "server-data",
  "server-protocol",
+ "solara-data",
  "thiserror 2.0.24",
 ]
 
@@ -2912,6 +2905,10 @@ dependencies = [
  "libc",
  "windows-sys 0.61.2",
 ]
+
+[[package]]
+name = "solara-data"
+version = "0.1.0-alpha.1"
 
 [[package]]
 name = "solara-protocol"

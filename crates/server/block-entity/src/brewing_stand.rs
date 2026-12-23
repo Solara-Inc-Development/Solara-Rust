@@ -1,8 +1,8 @@
 //! Tick-driven Vanilla `26.3` `BrewingStandBlockEntity` with Blaze Powder fuel, `400`-tick brew
 //! timer, `3` potion bottle slots, and `1` reagent ingredient slot.
 
-use server_data::generated_items::id as item_id;
 use server_inventory::{ItemStack, brew_transform};
+use solara_data::generated_items::id as item_id;
 
 pub const BREWING_TOTAL_TIME_TICKS: u16 = 400;
 pub const BREWING_FUEL_USES_PER_POWDER: u16 = 20;

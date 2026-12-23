@@ -13,8 +13,8 @@ pub use furnace::{COOK_DURATION_TICKS, FurnaceBlockEntity, fuel_burn_ticks, smel
 #[cfg(test)]
 mod tests {
     use super::*;
-    use server_data::generated_items::id as item_id;
     use server_inventory::ItemStack;
+    use solara_data::generated_items::id as item_id;
 
     #[test]
     fn chest_deposits_and_furnace_smelts_raw_iron_into_ingots() {

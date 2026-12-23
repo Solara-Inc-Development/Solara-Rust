@@ -23,7 +23,7 @@ pub use player_inventory::PlayerInventory;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use server_data::generated_items::id as item_id;
+    use solara_data::generated_items::id as item_id;
 
     #[test]
     fn tool_durability_depletes_and_breaks_at_max_damage() {

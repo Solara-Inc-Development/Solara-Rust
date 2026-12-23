@@ -1,7 +1,7 @@
 use crate::enchantments::ench_id;
 use crate::item_stack::ItemStack;
 use crate::recipes::find_recipe;
-use server_data::generated_items::id as item_id;
+use solara_data::generated_items::id as item_id;
 
 pub const HOTBAR_SLOTS: usize = 9;
 pub const MAIN_INVENTORY_SLOTS: usize = 36;

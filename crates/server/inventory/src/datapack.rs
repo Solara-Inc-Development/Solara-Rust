@@ -2,7 +2,7 @@ use crate::item_stack::ItemStack;
 use crate::recipes::CORE_RECIPES;
 use flate2::read::DeflateDecoder;
 use serde_json::Value;
-use server_data::generated_items;
+use solara_data::generated_items;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Read;

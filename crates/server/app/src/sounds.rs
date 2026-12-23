@@ -1,10 +1,10 @@
 //! Server-authoritative MC 26.3 (`777`) `SOUND` (`0x77`) and `SOUND_ENTITY` (`0x76`) dispatch.
 
 use crate::world_state::LiveWorld;
-use server_data::generated_sounds::id as sound_id;
 use server_protocol::generated_packets::play::clientbound as s2c;
 use server_protocol::survival::{SoundSource, encode_sound_effect, encode_sound_entity};
 use server_world::generated_blocks;
+use solara_data::generated_sounds::id as sound_id;
 
 /// Break, place, and footstep sound registry IDs for a block material family.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

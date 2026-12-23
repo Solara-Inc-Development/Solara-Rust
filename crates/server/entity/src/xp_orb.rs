@@ -1,6 +1,6 @@
 //! Floating 3D Experience Orb entities (`minecraft:experience_orb`) with magnetic player pull.
 
-use server_data::generated_entities::id as entity_id;
+use solara_data::generated_entities::id as entity_id;
 use uuid::Uuid;
 
 /// Active floating Experience Orb entity (`minecraft:experience_orb`, entity type `50`).

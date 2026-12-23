@@ -1,7 +1,7 @@
 //! Client-side player progression, XP bar state, and equipped armor defense calculator
 //! for Solara-Client.
 
-use client_data::generated_items::id as item_id;
+use solara_data::generated_items::id as item_id;
 
 /// Returns armor defense points (`0..=8`) granted by an item ID when worn in an armor slot.
 pub const fn armor_points_for_item(item_id: u32) -> u8 {

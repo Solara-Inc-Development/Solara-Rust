@@ -1,10 +1,6 @@
 use client_audio::{
     SAMPLE_RATE_HZ, SfxEvent, SoundTriggerQueue, encode_wav_16bit_mono, synthesize_clean_room_pcm,
 };
-use client_data::{
-    ClientToolCategory, ClientToolTier, entity_hitbox, generated_entities, generated_items,
-    item_max_durability, item_tool_spec,
-};
 use client_effects::ClientEffects;
 use client_particles::ParticleWorld;
 use client_progression::ProgressionState;
@@ -12,6 +8,10 @@ use client_ui::{HudModel, UiSlotDisplay, build_full_ui_vertices, durability_bar_
 use client_world::ChunkSection;
 use client_world::mesh::mesh_section;
 use client_world::mining::{MiningTier, MiningTool, crack_stage, mining_progress_per_tick};
+use solara_data::{
+    ClientToolCategory, ClientToolTier, entity_hitbox, generated_entities, generated_items,
+    item_max_durability, item_tool_spec,
+};
 
 #[test]
 fn cross_crate_client_data_ui_audio_particles_and_greedy_mesher_integration() {
@@ -50,7 +50,7 @@ fn cross_crate_client_data_ui_audio_particles_and_greedy_mesher_integration() {
     assert_eq!(prog.total_armor_points(), 8);
 
     let mut fx = ClientEffects::new();
-    fx.apply_or_refresh(client_data::generated_effects::id::SPEED, 0, 200);
+    fx.apply_or_refresh(solara_data::generated_effects::id::SPEED, 0, 200);
     assert!((fx.speed_multiplier() - 1.20).abs() < 1e-5);
 
     let mut sec = ChunkSection::new_air();

@@ -1,7 +1,7 @@
 //! Vanilla Minecraft `26.3` Brewing Stand recipe graph and bottle transformations.
 
 use crate::ItemStack;
-use server_data::generated_items::id as item_id;
+use solara_data::generated_items::id as item_id;
 
 /// Returns `true` if `item_id` is accepted into Brewing Stand bottle slots (`0..3`).
 #[inline]

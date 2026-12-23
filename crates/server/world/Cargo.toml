@@ -7,6 +7,6 @@ license.workspace = true
 [dependencies]
 flate2.workspace = true
 rayon.workspace = true
-server-data.workspace = true
+solara-data.workspace = true
 server-protocol.workspace = true
 thiserror.workspace = true

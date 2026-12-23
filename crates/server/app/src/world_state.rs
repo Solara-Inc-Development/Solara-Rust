@@ -4,7 +4,6 @@ use rayon::prelude::*;
 use server_block_entity::{
     BrewingStandBlockEntity, COOK_DURATION_TICKS, ChestBlockEntity, FurnaceBlockEntity,
 };
-use server_data::generated_effects::id as effect_id;
 use server_effects::{PlayerEffects, is_instantaneous, potion_color, potion_effects};
 use server_entity::{
     MobKind, PlayerVitals, VehicleKind, WorldItemDrop, WorldMob, WorldVehicle, WorldXpOrb,
@@ -32,6 +31,7 @@ use server_world::portal::{
 };
 use server_world::terrain::{TerrainGenerator, worker_threads};
 use server_world::{ChunkPos, DimensionKind, WorldChunk, generated_blocks};
+use solara_data::generated_effects::id as effect_id;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::RwLock;
@@ -1383,7 +1383,7 @@ impl LiveWorld {
 
         let mut slots = Vec::with_capacity(2 + cols as usize * 3 + 36);
         slots.push(if saddle {
-            ItemStack::new(server_data::generated_items::id::SADDLE, 1)
+            ItemStack::new(solara_data::generated_items::id::SADDLE, 1)
         } else {
             ItemStack::EMPTY
         });
@@ -1446,7 +1446,7 @@ impl LiveWorld {
             .copied()
             .unwrap_or([ItemStack::EMPTY; 15]);
         let mut saddle_slot = if old_saddle {
-            ItemStack::new(server_data::generated_items::id::SADDLE, 1)
+            ItemStack::new(solara_data::generated_items::id::SADDLE, 1)
         } else {
             ItemStack::EMPTY
         };
@@ -1465,7 +1465,7 @@ impl LiveWorld {
                 return true;
             }
             match slot {
-                0 => item.item_id == server_data::generated_items::id::SADDLE,
+                0 => item.item_id == solara_data::generated_items::id::SADDLE,
                 1 => kind == MobKind::Horse && WorldMob::horse_armor_item_valid(item.item_id),
                 _ => true,
             }
@@ -1649,7 +1649,7 @@ impl LiveWorld {
                                     &mut armor_slot,
                                     &mut chest_slots,
                                 );
-                            } else if existing.item_id == server_data::generated_items::id::SADDLE
+                            } else if existing.item_id == solara_data::generated_items::id::SADDLE
                                 && saddle_slot.is_empty()
                             {
                                 saddle_slot = ItemStack::new(existing.item_id, 1);
@@ -1782,7 +1782,7 @@ impl LiveWorld {
         };
 
         let new_saddle = !saddle_slot.is_empty()
-            && saddle_slot.item_id == server_data::generated_items::id::SADDLE;
+            && saddle_slot.item_id == solara_data::generated_items::id::SADDLE;
         let new_armor = if !armor_slot.is_empty()
             && kind == MobKind::Horse
             && WorldMob::horse_armor_item_valid(armor_slot.item_id)
@@ -2677,7 +2677,7 @@ impl LiveWorld {
             if p.vitals.xp_level < cost {
                 return None;
             }
-            if lapis.item_id != server_data::generated_items::id::LAPIS_LAZULI
+            if lapis.item_id != solara_data::generated_items::id::LAPIS_LAZULI
                 || lapis.count < lapis_cost
             {
                 return None;
@@ -2688,8 +2688,8 @@ impl LiveWorld {
             return None;
         }
 
-        let mut enchanted = if target.item_id == server_data::generated_items::id::BOOK {
-            ItemStack::new(server_data::generated_items::id::ENCHANTED_BOOK, 1)
+        let mut enchanted = if target.item_id == solara_data::generated_items::id::BOOK {
+            ItemStack::new(solara_data::generated_items::id::ENCHANTED_BOOK, 1)
         } else {
             target
         };
@@ -2842,7 +2842,7 @@ impl LiveWorld {
         }
 
         // 1. Lead attach/detach on passive or equine mobs
-        if held.item_id == server_data::generated_items::id::LEAD && !mob.kind.is_hostile() {
+        if held.item_id == solara_data::generated_items::id::LEAD && !mob.kind.is_hostile() {
             if mob.leash_holder_eid == Some(player_id) {
                 mob.leash_holder_eid = None;
                 return Some(MobInteractOutcome::LeashedMob {
@@ -2888,7 +2888,7 @@ impl LiveWorld {
             }
             if !held.is_empty() {
                 if mob.tamed
-                    && held.item_id == server_data::generated_items::id::SADDLE
+                    && held.item_id == solara_data::generated_items::id::SADDLE
                     && !mob.saddle_equipped
                 {
                     mob.saddle_equipped = true;
@@ -2954,7 +2954,7 @@ impl LiveWorld {
                 }
                 if mob.tamed
                     && mob.kind.is_chested_equine()
-                    && held.item_id == server_data::generated_items::id::CHEST
+                    && held.item_id == solara_data::generated_items::id::CHEST
                     && !mob.has_chest
                 {
                     mob.has_chest = true;
@@ -3039,7 +3039,7 @@ impl LiveWorld {
         }
 
         // 3. Shears on Sheep
-        if held.item_id == server_data::generated_items::id::SHEARS
+        if held.item_id == solara_data::generated_items::id::SHEARS
             && let Some(wool_count) = mob.try_shear(rng_seed)
         {
             let mob_pos = mob.position;
@@ -3187,7 +3187,7 @@ impl LiveWorld {
             return None;
         }
         let shield_mult =
-            if victim.inventory.held_stack().item_id == server_data::generated_items::id::SHIELD {
+            if victim.inventory.held_stack().item_id == solara_data::generated_items::id::SHIELD {
                 0.50
             } else {
                 1.0
@@ -3445,7 +3445,7 @@ impl LiveWorld {
                 for (pid, mpos, dmg) in pending_hostile_strikes {
                     if let Some(victim) = pguard.get_mut(&pid) {
                         let shield_mult = if victim.inventory.held_stack().item_id
-                            == server_data::generated_items::id::SHIELD
+                            == solara_data::generated_items::id::SHIELD
                         {
                             0.50
                         } else {

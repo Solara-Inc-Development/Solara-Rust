@@ -2223,12 +2223,12 @@ pub fn build_full_ui_vertices(m: &HudModel) -> Vec<UiVertex> {
                 .map(|c| c.to_ascii_uppercase())
                 .unwrap_or_else(|| {
                     if let Some(pid) = s.potion_id {
-                        let (_, pname) = client_data::potion_color_and_name(pid);
-                        if s.item_id == client_data::generated_items::id::SPLASH_POTION {
+                        let (_, pname) = solara_data::potion_color_and_name(pid);
+                        if s.item_id == solara_data::generated_items::id::SPLASH_POTION {
                             format!("SPLASH POTION OF {pname}")
-                        } else if s.item_id == client_data::generated_items::id::LINGERING_POTION {
+                        } else if s.item_id == solara_data::generated_items::id::LINGERING_POTION {
                             format!("LINGERING POTION OF {pname}")
-                        } else if s.item_id == client_data::generated_items::id::TIPPED_ARROW {
+                        } else if s.item_id == solara_data::generated_items::id::TIPPED_ARROW {
                             format!("ARROW OF {pname}")
                         } else if pid == 0 {
                             "WATER BOTTLE".to_owned()

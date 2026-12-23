@@ -2,7 +2,7 @@
 //! crafting grid matcher, and server-authoritative `CONTAINER_CLICK` slot transaction engine.
 
 use crate::{ItemStack, PlayerInventory};
-use server_data::generated_items::id as item_id;
+use solara_data::generated_items::id as item_id;
 
 /// MC `26.3` `Registries.MENU` protocol IDs (`registries.json`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

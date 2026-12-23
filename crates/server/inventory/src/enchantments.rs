@@ -3,7 +3,7 @@
 //! and Grindstone disenchanting & XP refund engine.
 
 use crate::item_stack::{ItemStack, ToolCategory};
-use server_data::generated_items::id as item_id;
+use solara_data::generated_items::id as item_id;
 
 /// Official MC `26.3` `minecraft:enchantment` synchronized registry IDs (`0..=42`).
 pub mod ench_id {

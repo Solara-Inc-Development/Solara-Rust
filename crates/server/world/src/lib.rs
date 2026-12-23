@@ -5,7 +5,7 @@ pub mod anvil;
 pub mod biomes;
 pub mod farming;
 pub mod fluids;
-pub mod generated_blocks;
+pub use solara_data::generated_blocks;
 pub mod lighting;
 pub mod mining;
 pub mod nether;

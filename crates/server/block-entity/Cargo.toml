@@ -8,5 +8,5 @@ rust-version.workspace = true
 description = "Persistent Chest storage and Folia-ticked Furnace smelting block entities for Solara-Server"
 
 [dependencies]
-server-data.workspace = true
+solara-data.workspace = true
 server-inventory.workspace = true

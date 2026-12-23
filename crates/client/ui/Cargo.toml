@@ -6,4 +6,4 @@ license.workspace = true
 
 [dependencies]
 bytemuck.workspace = true
-client-data.workspace = true
+solara-data.workspace = true

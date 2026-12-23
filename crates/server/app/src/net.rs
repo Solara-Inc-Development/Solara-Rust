@@ -15,8 +15,6 @@ use server_api::{
     StatusPingEvent,
 };
 use server_command::complete_command_input;
-use server_data::generated_effects::id as effect_id;
-use server_data::generated_items::id as item_id;
 use server_effects::{
     PlayerEffects, effect_id_from_name, effect_name, is_instantaneous, potion_color,
     potion_id_from_name, potion_name,
@@ -79,6 +77,8 @@ use server_world::mining::{
     HarvestTier, HarvestTool, block_hardness, can_harvest_block, expected_break_ticks_enchanted,
 };
 use server_world::{ChunkPos, generated_blocks};
+use solara_data::generated_effects::id as effect_id;
+use solara_data::generated_items::id as item_id;
 use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::path::Path;
@@ -878,14 +878,14 @@ fn to_recipe_display(r: &server_inventory::RuntimeRecipe) -> Option<RecipeDispla
             height: *height,
             ingredients: slots.iter().map(|s| to_slot_display(s)).collect(),
             result,
-            crafting_station: SlotDisplay::Item(server_data::generated_items::id::CRAFTING_TABLE),
+            crafting_station: SlotDisplay::Item(solara_data::generated_items::id::CRAFTING_TABLE),
         }),
         server_inventory::RuntimeRecipeKind::CraftingShapeless { ingredients } => {
             Some(RecipeDisplay::CraftingShapeless {
                 ingredients: ingredients.iter().map(|s| to_slot_display(s)).collect(),
                 result,
                 crafting_station: SlotDisplay::Item(
-                    server_data::generated_items::id::CRAFTING_TABLE,
+                    solara_data::generated_items::id::CRAFTING_TABLE,
                 ),
             })
         }
@@ -897,16 +897,16 @@ fn to_recipe_display(r: &server_inventory::RuntimeRecipe) -> Option<RecipeDispla
         } => {
             let station_item = match station {
                 server_inventory::SmeltStationKind::Blasting => {
-                    server_data::generated_items::id::BLAST_FURNACE
+                    solara_data::generated_items::id::BLAST_FURNACE
                 }
                 server_inventory::SmeltStationKind::Smoking => {
-                    server_data::generated_items::id::SMOKER
+                    solara_data::generated_items::id::SMOKER
                 }
                 server_inventory::SmeltStationKind::Campfire => {
-                    server_data::generated_items::id::CAMPFIRE
+                    solara_data::generated_items::id::CAMPFIRE
                 }
                 server_inventory::SmeltStationKind::Furnace => {
-                    server_data::generated_items::id::FURNACE
+                    solara_data::generated_items::id::FURNACE
                 }
             };
             Some(RecipeDisplay::Furnace {
@@ -3650,7 +3650,7 @@ async fn handle_play(
                                                             });
                                                     let (drop_item, mut drop_cnt) = if silk_touch
                                                         && let Some(self_item) =
-                                                            server_data::generated_items::by_key(
+                                                            solara_data::generated_items::by_key(
                                                                 loot_block_name,
                                                             )
                                                     {

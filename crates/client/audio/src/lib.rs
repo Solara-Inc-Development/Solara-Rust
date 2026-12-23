@@ -351,7 +351,7 @@ impl SoundTriggerQueue {
         seed: u64,
         read_bytes: Option<AssetReader<'_>>,
     ) -> usize {
-        let key = client_data::generated_sounds::by_id(sound_registry_id)
+        let key = solara_data::generated_sounds::by_id(sound_registry_id)
             .map(|s| s.key)
             .unwrap_or("ui.button.click");
         self.trigger_mc_sound(

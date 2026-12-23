@@ -9,8 +9,6 @@ use crate::session::{RedactedToken, SessionConfig};
 use anyhow::{Context, Result, bail};
 use clap::Parser;
 use client_audio::{AudioCategory, McSoundRequest, SfxEvent, SoundTriggerQueue};
-use client_data::generated_items::id as item_id;
-use client_data::{ClientToolCategory, ClientToolTier, entity_hitbox, item_tool_spec};
 use client_protocol::client::{ClientConnection, login_online, ping_server};
 use client_protocol::config_play::{
     ConfigurationSummary, DecodedItemStack, PlayServerEvent, PlayerInputFlags, RemotePlayerInfo,
@@ -50,6 +48,8 @@ use client_world::skins::{
 };
 use client_world::{ChunkPos, decode_and_mesh_chunks_parallel_with_models};
 use glam::Vec3;
+use solara_data::generated_items::id as item_id;
+use solara_data::{ClientToolCategory, ClientToolTier, entity_hitbox, item_tool_spec};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc;
@@ -85,7 +85,7 @@ fn apply_entity_metadata_to_visual(
     if let Some(b) = meta.is_baby {
         vis.is_baby = b;
     }
-    if client_data::is_equine_entity_type(vis.entity_type) {
+    if solara_data::is_equine_entity_type(vis.entity_type) {
         if let Some(t) = meta.horse_tamed {
             vis.horse_tamed = t;
         }
@@ -98,7 +98,7 @@ fn apply_entity_metadata_to_visual(
     } else if let Some(sh) = meta.sheared {
         vis.sheared = sh;
     }
-    if client_data::is_boat_entity_type(vis.entity_type) {
+    if solara_data::is_boat_entity_type(vis.entity_type) {
         if let Some(pl) = meta.paddle_left {
             vis.paddle_left = pl;
         }
@@ -106,7 +106,7 @@ fn apply_entity_metadata_to_visual(
             vis.paddle_right = pr;
         }
     }
-    if vis.entity_type == client_data::generated_entities::id::FISHING_BOBBER
+    if vis.entity_type == solara_data::generated_entities::id::FISHING_BOBBER
         && let Some(biting) = meta.fishing_biting
     {
         vis.fishing_biting = biting;
@@ -124,7 +124,7 @@ fn apply_entity_metadata_to_visual(
     } else if let Some(ac) = meta.arrow_effect_color {
         vis.effect_color = Some(argb_u32_to_rgba(ac as u32));
     } else if let Some((_, Some(pid))) = meta.item_potion {
-        vis.effect_color = Some(client_data::potion_color_and_name(pid).0);
+        vis.effect_color = Some(solara_data::potion_color_and_name(pid).0);
     }
 }
 
@@ -165,7 +165,7 @@ fn refresh_entity_ropes(
             } else {
                 positions.get(&holder_eid).copied()
             };
-        } else if vis.entity_type == client_data::generated_entities::id::FISHING_BOBBER {
+        } else if vis.entity_type == solara_data::generated_entities::id::FISHING_BOBBER {
             vis.rope_target = Some(local_hand);
         } else {
             vis.rope_target = None;
@@ -712,7 +712,7 @@ fn spawn_live_network_bridge(
                                     if let Some(vid) = riding_entity_id
                                         && let Some(r_ent) = entities.get(&vid).copied()
                                     {
-                                        if client_data::is_boat_entity_type(r_ent.entity_type) {
+                                        if solara_data::is_boat_entity_type(r_ent.entity_type) {
                                             let p_left = (input_flags & 0x05) != 0;
                                             let p_right = (input_flags & 0x09) != 0;
                                             if (p_left, p_right) != last_paddles {
@@ -728,7 +728,7 @@ fn spawn_live_network_bridge(
                                                 jump_charge: None,
                                                 hint: Some("Boat — WASD steer, Shift dismount".into()),
                                             });
-                                        } else if client_data::is_equine_entity_type(r_ent.entity_type) {
+                                        } else if solara_data::is_equine_entity_type(r_ent.entity_type) {
                                             if jump {
                                                 mount_jump_charge =
                                                     (mount_jump_charge + dt as f32 * 1.15).min(1.0);
@@ -762,11 +762,11 @@ fn spawn_live_network_bridge(
                                     let effective_eye = if let Some(vid) = riding_entity_id
                                         && let Some(r_ent) = entities.get_mut(&vid)
                                     {
-                                        let can_steer = client_data::is_boat_entity_type(r_ent.entity_type)
-                                            || (client_data::is_equine_entity_type(r_ent.entity_type)
+                                        let can_steer = solara_data::is_boat_entity_type(r_ent.entity_type)
+                                            || (solara_data::is_equine_entity_type(r_ent.entity_type)
                                                 && r_ent.has_saddle);
                                         if can_steer && (wish_xz[0].abs() > 0.02 || wish_xz[1].abs() > 0.02) {
-                                            let spd = if client_data::is_equine_entity_type(r_ent.entity_type) {
+                                            let spd = if solara_data::is_equine_entity_type(r_ent.entity_type) {
                                                 8.5
                                             } else {
                                                 6.2
@@ -1012,13 +1012,13 @@ fn spawn_live_network_bridge(
                                         .filter(|e| {
                                             matches!(
                                                 e.entity_type,
-                                                client_data::generated_entities::id::PIG
-                                                    | client_data::generated_entities::id::COW
-                                                    | client_data::generated_entities::id::SHEEP
-                                                    | client_data::generated_entities::id::CHICKEN
-                                            ) || client_data::is_equine_entity_type(e.entity_type)
-                                                || client_data::is_boat_entity_type(e.entity_type)
-                                                || client_data::is_minecart_entity_type(e.entity_type)
+                                                solara_data::generated_entities::id::PIG
+                                                    | solara_data::generated_entities::id::COW
+                                                    | solara_data::generated_entities::id::SHEEP
+                                                    | solara_data::generated_entities::id::CHICKEN
+                                            ) || solara_data::is_equine_entity_type(e.entity_type)
+                                                || solara_data::is_boat_entity_type(e.entity_type)
+                                                || solara_data::is_minecart_entity_type(e.entity_type)
                                         })
                                         .filter_map(|e| {
                                             let dx = f64::from(e.feet_pos.x) - eye_pos[0];
@@ -1465,7 +1465,7 @@ fn spawn_live_network_bridge(
                                     if let Some(b) = is_baby {
                                         e.is_baby = b;
                                     }
-                                    if client_data::is_equine_entity_type(e.entity_type) {
+                                    if solara_data::is_equine_entity_type(e.entity_type) {
                                         if let Some(t) = horse_tamed {
                                             e.horse_tamed = t;
                                         }
@@ -1478,7 +1478,7 @@ fn spawn_live_network_bridge(
                                     } else if let Some(sh) = sheared {
                                         e.sheared = sh;
                                     }
-                                    if client_data::is_boat_entity_type(e.entity_type) {
+                                    if solara_data::is_boat_entity_type(e.entity_type) {
                                         if let Some(pl) = paddle_left {
                                             e.paddle_left = pl;
                                         }
@@ -1487,7 +1487,7 @@ fn spawn_live_network_bridge(
                                         }
                                     }
                                     if e.entity_type
-                                        == client_data::generated_entities::id::FISHING_BOBBER
+                                        == solara_data::generated_entities::id::FISHING_BOBBER
                                         && let Some(biting) = fishing_biting
                                     {
                                         e.fishing_biting = biting;
@@ -1503,7 +1503,7 @@ fn spawn_live_network_bridge(
                                     } else if let Some(ac) = arrow_effect_color {
                                         e.effect_color = Some(argb_u32_to_rgba(ac as u32));
                                     } else if let Some(pid) = item_potion {
-                                        e.effect_color = Some(client_data::potion_color_and_name(pid).0);
+                                        e.effect_color = Some(solara_data::potion_color_and_name(pid).0);
                                     }
                                     let _ = scene_tx.send(RenderSceneUpdate::Entities(entities.values().copied().collect()));
                                 }
@@ -1630,12 +1630,12 @@ fn spawn_live_network_bridge(
                                 if passengers.contains(&local_entity_id) {
                                     riding_entity_id = Some(vehicle_id);
                                     if let Some(v) = entities.get(&vehicle_id) {
-                                        let is_equine = client_data::is_equine_entity_type(v.entity_type);
+                                        let is_equine = solara_data::is_equine_entity_type(v.entity_type);
                                         let _ = scene_tx.send(RenderSceneUpdate::MountHud {
                                             jump_charge: is_equine.then_some(0.0),
                                             hint: Some(if is_equine {
                                                 "Mount — E chest, Space jump, Shift dismount".into()
-                                            } else if client_data::is_boat_entity_type(v.entity_type) {
+                                            } else if solara_data::is_boat_entity_type(v.entity_type) {
                                                 "Boat — WASD steer, Shift dismount".into()
                                             } else {
                                                 "Minecart — Shift dismount".into()
@@ -2229,7 +2229,7 @@ async fn run_multiplayer_smoke(host: &str, port: u16) -> Result<()> {
     for _ in 0..1024 {
         if let PlayServerEvent::SetPlayerInventory { item, .. } =
             read_next_play_event(&mut conn_a).await?
-            && item.item_id == client_data::generated_items::id::CRAFTING_TABLE
+            && item.item_id == solara_data::generated_items::id::CRAFTING_TABLE
             && item.count >= 1
         {
             saw_crafted_inv_slot = true;
@@ -2323,7 +2323,7 @@ async fn run_multiplayer_smoke(host: &str, port: u16) -> Result<()> {
     for _ in 0..1024 {
         if let PlayServerEvent::SetPlayerInventory { slot: 0, item } =
             read_next_play_event(&mut conn_b).await?
-            && item.item_id == client_data::generated_items::id::IRON_PICKAXE
+            && item.item_id == solara_data::generated_items::id::IRON_PICKAXE
             && item.count == 1
             && item.damage == 0
         {
@@ -2379,7 +2379,7 @@ async fn run_multiplayer_smoke(host: &str, port: u16) -> Result<()> {
                 saw_item_pickup = true;
             }
             PlayServerEvent::SetPlayerInventory { slot: 0, item }
-                if item.item_id == client_data::generated_items::id::IRON_PICKAXE
+                if item.item_id == solara_data::generated_items::id::IRON_PICKAXE
                     && item.count == 1
                     && item.damage >= 1 =>
             {
@@ -2488,7 +2488,7 @@ async fn run_multiplayer_smoke(host: &str, port: u16) -> Result<()> {
     for _ in 0..1024 {
         if let PlayServerEvent::SetPlayerInventory { slot: 38, item } =
             read_next_play_event(&mut conn_a).await?
-            && item.item_id == client_data::generated_items::id::IRON_CHESTPLATE
+            && item.item_id == solara_data::generated_items::id::IRON_CHESTPLATE
             && item.count == 1
         {
             saw_armor_slot = true;
@@ -2512,7 +2512,7 @@ async fn run_multiplayer_smoke(host: &str, port: u16) -> Result<()> {
     let mut saw_arrow_spawn = false;
     for _ in 0..1024 {
         if let PlayServerEvent::AddEntity(ent) = read_next_play_event(&mut conn_a).await?
-            && ent.entity_type == client_data::generated_entities::id::ARROW as i32
+            && ent.entity_type == solara_data::generated_entities::id::ARROW as i32
         {
             saw_arrow_spawn = true;
             break;
@@ -2558,7 +2558,7 @@ async fn run_multiplayer_smoke(host: &str, port: u16) -> Result<()> {
             duration_ticks,
             ..
         } = read_next_play_event(&mut conn_a).await?
-            && effect_id == client_data::generated_effects::id::SPEED
+            && effect_id == solara_data::generated_effects::id::SPEED
             && duration_ticks == 400
         {
             saw_speed_effect = true;
@@ -2629,7 +2629,7 @@ async fn run_multiplayer_smoke(host: &str, port: u16) -> Result<()> {
             } if Some(container_id) == opened_cid => {
                 opened_sid = state_id;
                 planks_slot = items.iter().position(|it| {
-                    it.item_id == client_data::generated_items::id::OAK_PLANKS && it.count >= 2
+                    it.item_id == solara_data::generated_items::id::OAK_PLANKS && it.count >= 2
                 });
                 break;
             }
@@ -2668,7 +2668,7 @@ async fn run_multiplayer_smoke(host: &str, port: u16) -> Result<()> {
         } = read_next_play_event(&mut conn_a).await?
             && container_id == cid
             && items.first().is_some_and(|it| {
-                it.item_id == client_data::generated_items::id::STICK && it.count == 4
+                it.item_id == solara_data::generated_items::id::STICK && it.count == 4
             })
         {
             saw_stick_output = true;
@@ -2691,7 +2691,7 @@ async fn run_multiplayer_smoke(host: &str, port: u16) -> Result<()> {
         } = read_next_play_event(&mut conn_a).await?
             && container_id == cid
             && items.first().is_some_and(|it| {
-                it.item_id == client_data::generated_items::id::STICK && it.count == 4
+                it.item_id == solara_data::generated_items::id::STICK && it.count == 4
             })
         {
             saw_place_recipe = true;
@@ -2720,7 +2720,7 @@ async fn run_multiplayer_smoke(host: &str, port: u16) -> Result<()> {
     for _ in 0..1024 {
         if let PlayServerEvent::SetPlayerInventory { slot: 0, item } =
             read_next_play_event(&mut conn_a).await?
-            && item.item_id == client_data::generated_items::id::OAK_SLAB
+            && item.item_id == solara_data::generated_items::id::OAK_SLAB
             && item.count == 2
         {
             break;
@@ -2760,7 +2760,7 @@ async fn run_multiplayer_smoke(host: &str, port: u16) -> Result<()> {
     for _ in 0..1024 {
         if let PlayServerEvent::SetPlayerInventory { slot: 0, item } =
             read_next_play_event(&mut conn_a).await?
-            && item.item_id == client_data::generated_items::id::OAK_STAIRS
+            && item.item_id == solara_data::generated_items::id::OAK_STAIRS
             && item.count == 1
         {
             break;
@@ -3199,7 +3199,7 @@ async fn run_multiplayer_smoke(host: &str, port: u16) -> Result<()> {
     let mut saw_xp_orb = false;
     for _ in 0..1024 {
         if let PlayServerEvent::AddEntity(ent) = read_next_play_event(&mut conn_a).await?
-            && ent.entity_type == client_data::generated_entities::id::EXPERIENCE_ORB as i32
+            && ent.entity_type == solara_data::generated_entities::id::EXPERIENCE_ORB as i32
         {
             saw_xp_orb = true;
             break;
@@ -3514,7 +3514,7 @@ async fn run_multiplayer_smoke(host: &str, port: u16) -> Result<()> {
         match read_next_play_event(&mut conn_a).await? {
             PlayServerEvent::AddEntity(ent)
                 if ent.entity_type
-                    == client_data::generated_entities::id::AREA_EFFECT_CLOUD as i32 =>
+                    == solara_data::generated_entities::id::AREA_EFFECT_CLOUD as i32 =>
             {
                 saw_area_cloud = true;
             }
@@ -3617,7 +3617,7 @@ async fn run_multiplayer_smoke(host: &str, port: u16) -> Result<()> {
             },
             RemoteEntityVisual {
                 entity_id: 9001,
-                entity_type: client_data::generated_entities::id::CREEPER,
+                entity_type: solara_data::generated_entities::id::CREEPER,
                 feet_pos: Vec3::new(10.0, -58.0, 8.0),
                 yaw_deg: 0.0,
                 sneaking: false,
@@ -3625,7 +3625,7 @@ async fn run_multiplayer_smoke(host: &str, port: u16) -> Result<()> {
             },
             RemoteEntityVisual {
                 entity_id: 9002,
-                entity_type: client_data::generated_entities::id::SKELETON,
+                entity_type: solara_data::generated_entities::id::SKELETON,
                 feet_pos: Vec3::new(12.0, -58.0, 8.0),
                 yaw_deg: 45.0,
                 sneaking: false,
@@ -3633,7 +3633,7 @@ async fn run_multiplayer_smoke(host: &str, port: u16) -> Result<()> {
             },
             RemoteEntityVisual {
                 entity_id: 9003,
-                entity_type: client_data::generated_entities::id::SPIDER,
+                entity_type: solara_data::generated_entities::id::SPIDER,
                 feet_pos: Vec3::new(14.0, -58.0, 8.0),
                 yaw_deg: 180.0,
                 sneaking: false,
@@ -3641,7 +3641,7 @@ async fn run_multiplayer_smoke(host: &str, port: u16) -> Result<()> {
             },
             RemoteEntityVisual {
                 entity_id: 9004,
-                entity_type: client_data::generated_entities::id::CHICKEN,
+                entity_type: solara_data::generated_entities::id::CHICKEN,
                 feet_pos: Vec3::new(6.0, -58.0, 8.0),
                 yaw_deg: 270.0,
                 sneaking: false,
@@ -3650,7 +3650,7 @@ async fn run_multiplayer_smoke(host: &str, port: u16) -> Result<()> {
             },
             RemoteEntityVisual {
                 entity_id: 9005,
-                entity_type: client_data::generated_entities::id::ARROW,
+                entity_type: solara_data::generated_entities::id::ARROW,
                 feet_pos: Vec3::new(8.0, -56.5, 10.0),
                 yaw_deg: 0.0,
                 sneaking: false,
@@ -3658,21 +3658,21 @@ async fn run_multiplayer_smoke(host: &str, port: u16) -> Result<()> {
             },
             RemoteEntityVisual {
                 entity_id: 9006,
-                entity_type: client_data::generated_entities::id::EXPERIENCE_ORB,
+                entity_type: solara_data::generated_entities::id::EXPERIENCE_ORB,
                 feet_pos: Vec3::new(7.0, -57.5, 9.0),
                 xp_value: 5,
                 ..Default::default()
             },
             RemoteEntityVisual {
                 entity_id: 9007,
-                entity_type: client_data::generated_entities::id::SPLASH_POTION,
+                entity_type: solara_data::generated_entities::id::SPLASH_POTION,
                 feet_pos: Vec3::new(5.5, -56.8, 11.5),
                 effect_color: Some([51, 235, 255, 255]),
                 ..Default::default()
             },
             RemoteEntityVisual {
                 entity_id: 9008,
-                entity_type: client_data::generated_entities::id::AREA_EFFECT_CLOUD,
+                entity_type: solara_data::generated_entities::id::AREA_EFFECT_CLOUD,
                 feet_pos: Vec3::new(5.5, -58.0, 12.5),
                 cloud_radius: 2.5,
                 effect_color: Some([135, 163, 99, 255]),
@@ -3680,20 +3680,20 @@ async fn run_multiplayer_smoke(host: &str, port: u16) -> Result<()> {
             },
             RemoteEntityVisual {
                 entity_id: 9009,
-                entity_type: client_data::generated_entities::id::OAK_BOAT,
+                entity_type: solara_data::generated_entities::id::OAK_BOAT,
                 feet_pos: Vec3::new(14.0, -58.0, 12.0),
                 paddle_left: true,
                 ..Default::default()
             },
             RemoteEntityVisual {
                 entity_id: 9010,
-                entity_type: client_data::generated_entities::id::MINECART,
+                entity_type: solara_data::generated_entities::id::MINECART,
                 feet_pos: Vec3::new(16.0, -58.0, 12.0),
                 ..Default::default()
             },
             RemoteEntityVisual {
                 entity_id: 9011,
-                entity_type: client_data::generated_entities::id::HORSE,
+                entity_type: solara_data::generated_entities::id::HORSE,
                 feet_pos: Vec3::new(18.0, -58.0, 12.0),
                 horse_tamed: true,
                 has_saddle: true,
@@ -3703,7 +3703,7 @@ async fn run_multiplayer_smoke(host: &str, port: u16) -> Result<()> {
             },
             RemoteEntityVisual {
                 entity_id: 9012,
-                entity_type: client_data::generated_entities::id::FISHING_BOBBER,
+                entity_type: solara_data::generated_entities::id::FISHING_BOBBER,
                 feet_pos: Vec3::new(20.0, -58.0, 14.0),
                 fishing_biting: true,
                 rope_target: Some(Vec3::new(18.0, -56.5, 12.0)),
@@ -3868,7 +3868,7 @@ async fn run_multiplayer_smoke(host: &str, port: u16) -> Result<()> {
     let mut minecart_eid = None;
     for _ in 0..1024 {
         if let PlayServerEvent::AddEntity(ent) = read_next_play_event(&mut conn_a).await?
-            && ent.entity_type == client_data::generated_entities::id::MINECART as i32
+            && ent.entity_type == solara_data::generated_entities::id::MINECART as i32
         {
             minecart_eid = Some(ent.entity_id);
             break;
@@ -3939,7 +3939,7 @@ async fn run_multiplayer_smoke(host: &str, port: u16) -> Result<()> {
     let mut boat_eid = None;
     for _ in 0..1024 {
         if let PlayServerEvent::AddEntity(ent) = read_next_play_event(&mut conn_a).await?
-            && ent.entity_type == client_data::generated_entities::id::OAK_BOAT as i32
+            && ent.entity_type == solara_data::generated_entities::id::OAK_BOAT as i32
         {
             boat_eid = Some(ent.entity_id);
             break;
@@ -3993,7 +3993,7 @@ async fn run_multiplayer_smoke(host: &str, port: u16) -> Result<()> {
     let mut hook_eid = None;
     for _ in 0..1024 {
         if let PlayServerEvent::AddEntity(ent) = read_next_play_event(&mut conn_a).await?
-            && ent.entity_type == client_data::generated_entities::id::FISHING_BOBBER as i32
+            && ent.entity_type == solara_data::generated_entities::id::FISHING_BOBBER as i32
         {
             hook_eid = Some(ent.entity_id);
             break;
@@ -4023,7 +4023,7 @@ async fn run_multiplayer_smoke(host: &str, port: u16) -> Result<()> {
     let mut spawned_horse = None;
     for _ in 0..1024 {
         if let PlayServerEvent::AddEntity(ent) = read_next_play_event(&mut conn_a).await?
-            && ent.entity_type == client_data::generated_entities::id::HORSE as i32
+            && ent.entity_type == solara_data::generated_entities::id::HORSE as i32
         {
             spawned_horse = Some(ent.entity_id);
             break;
@@ -4190,8 +4190,8 @@ async fn main() -> Result<()> {
         json_blockstates = model_registry.loaded_json_blockstates,
         json_models = model_registry.loaded_json_models,
         total_blocks = client_world::generated_blocks::TOTAL_BLOCKS,
-        total_items = client_data::generated_items::TOTAL_ITEMS,
-        total_entities = client_data::generated_entities::TOTAL_ENTITY_TYPES,
+        total_items = solara_data::generated_items::TOTAL_ITEMS,
+        total_entities = solara_data::generated_entities::TOTAL_ENTITY_TYPES,
         "Solara-Client initialized"
     );
 

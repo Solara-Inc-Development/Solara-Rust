@@ -6,7 +6,6 @@ pub mod player_skin;
 
 use anyhow::{Context, Result};
 use bytemuck::{Pod, Zeroable};
-use client_data::{generated_entities, generated_items, item_max_durability};
 use client_effects::ClientEffects;
 use client_particles::{Particle, ParticleWorld};
 use client_progression::ProgressionState;
@@ -26,6 +25,7 @@ use client_world::skins::{
 };
 use glam::{Mat4, Vec3, Vec4};
 use player_skin::{build_player_cape_mesh, build_textured_player_mesh, skin_vertex_layout};
+use solara_data::{generated_entities, generated_items, item_max_durability};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender};
@@ -763,7 +763,7 @@ pub fn build_scene_entities_particles_and_outline_mesh_with_cracks(
                     [188, 146, 86, 255],
                 );
             }
-            t if client_data::is_boat_entity_type(t) => {
+            t if solara_data::is_boat_entity_type(t) => {
                 let hull_color: [u8; 4] = match t {
                     generated_entities::id::SPRUCE_BOAT
                     | generated_entities::id::SPRUCE_CHEST_BOAT => [116, 86, 48, 255],
@@ -836,7 +836,7 @@ pub fn build_scene_entities_particles_and_outline_mesh_with_cracks(
                     Vec3::new(0.98, 0.36, 0.48 + r_off),
                     trim_color,
                 );
-                if client_data::is_chest_boat_entity_type(t) {
+                if solara_data::is_chest_boat_entity_type(t) {
                     push_oriented_box(
                         &mut verts,
                         &mut indices,
@@ -848,7 +848,7 @@ pub fn build_scene_entities_particles_and_outline_mesh_with_cracks(
                     );
                 }
             }
-            t if client_data::is_minecart_entity_type(t) => {
+            t if solara_data::is_minecart_entity_type(t) => {
                 let iron = [92, 98, 108, 255];
                 let iron_dark = [58, 62, 70, 255];
                 // Bottom floor + 4 iron tub walls + 4 wheels
@@ -936,7 +936,7 @@ pub fn build_scene_entities_particles_and_outline_mesh_with_cracks(
                     _ => {}
                 }
             }
-            t if client_data::is_equine_entity_type(t) => {
+            t if solara_data::is_equine_entity_type(t) => {
                 let coat: [u8; 4] = match t {
                     generated_entities::id::DONKEY => [128, 118, 108, 255],
                     generated_entities::id::MULE => [116, 78, 52, 255],
@@ -1908,7 +1908,7 @@ pub fn ui_slot_for_scene_item(item: &SceneItemStack) -> UiSlotDisplay {
     let mut disp = ui_slot_for_item_damaged(item.item_id, item.count, item.damage);
     disp.potion_id = item.potion_id;
     if let Some(pid) = item.potion_id {
-        let (pcol, _) = client_data::potion_color_and_name(pid);
+        let (pcol, _) = solara_data::potion_color_and_name(pid);
         disp.top_color = pcol;
         disp.side_color = [
             ((u16::from(pcol[0]) * 3) / 4) as u8,

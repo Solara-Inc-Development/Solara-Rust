@@ -1,5 +1,5 @@
-use server_data::generated_items::id as item_id;
 use server_inventory::ItemStack;
+use solara_data::generated_items::id as item_id;
 
 /// Tick-driven `minecraft:furnace` block entity smelting ores, sand, cobble, and raw meats.
 #[derive(Debug, Clone, Default)]

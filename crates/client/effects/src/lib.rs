@@ -1,7 +1,7 @@
 //! Client-side active status potion effect state (`Speed`, `Strength`, `Regeneration`,
 //! `Resistance`, `Night Vision`) for HUD badges, movement speed scaling, and night-vision lighting.
 
-use client_data::generated_effects::id as effect_id;
+use solara_data::generated_effects::id as effect_id;
 
 #[derive(Debug, Clone, Copy)]
 pub struct ClientActiveEffect {
@@ -140,7 +140,7 @@ impl ClientEffects {
         self.active
             .iter()
             .map(|e| {
-                let (tag, color) = client_data::mob_effect_badge(e.effect_id);
+                let (tag, color) = solara_data::mob_effect_badge(e.effect_id);
                 let secs = e.remaining_secs.ceil().max(1.0) as u32;
                 (format!("{tag} {secs}S"), color)
             })

@@ -1,6 +1,8 @@
-//! Client-side clean-room generated Minecraft: Java Edition 26.3 (protocol 777) tables:
-//! items (`1,658`), entity types (`161`) + hitboxes, sound events (`1,991`), particles (`128`), and effects (`40`).
+//! Shared clean-room generated Minecraft: Java Edition 26.3 (protocol 777) tables:
+//! blocks (`117` property schemas), items (`1,658`), entity types (`161`) + hitboxes,
+//! sound events (`1,991`), particles (`128`), and mob effects (`40`).
 
+pub mod generated_blocks;
 pub mod generated_effects;
 pub mod generated_entities;
 pub mod generated_items;
@@ -8,8 +10,11 @@ pub mod generated_particles;
 pub mod generated_sounds;
 
 const _: () = {
+    assert!(generated_blocks::TOTAL_BLOCKS >= 1000);
     assert!(generated_items::TOTAL_ITEMS >= 1600);
     assert!(generated_sounds::TOTAL_SOUND_EVENTS >= 1900);
+    assert!(generated_particles::TOTAL_PARTICLE_TYPES >= 100);
+    assert!(generated_effects::TOTAL_MOB_EFFECTS >= 35);
 };
 
 /// Returns `(width, height)` bounding-box dimensions in blocks for `entity_type`.
@@ -233,7 +238,7 @@ pub const fn potion_color_and_name(potion_id: u8) -> ([u8; 4], &'static str) {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ClientToolCategory {
+pub enum ToolCategory {
     None,
     Pickaxe,
     Axe,
@@ -244,7 +249,7 @@ pub enum ClientToolCategory {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum ClientToolTier {
+pub enum ToolTier {
     None = 0,
     WoodOrGold = 1,
     Stone = 2,
@@ -252,6 +257,9 @@ pub enum ClientToolTier {
     Diamond = 4,
     Netherite = 5,
 }
+
+pub type ClientToolCategory = ToolCategory;
+pub type ClientToolTier = ToolTier;
 
 /// Official Vanilla MC `26.3` `minecraft:max_damage` durability cap for tools, weapons & armor.
 pub fn item_max_durability(item_id: u32) -> Option<u16> {
@@ -312,45 +320,45 @@ pub fn item_max_durability(item_id: u32) -> Option<u16> {
     }
 }
 
-/// Resolves `(ClientToolCategory, ClientToolTier, speed_multiplier)` for `item_id`.
-pub fn item_tool_spec(item_id: u32) -> (ClientToolCategory, ClientToolTier, f32) {
+/// Resolves `(ToolCategory, ToolTier, speed_multiplier)` for `item_id`.
+pub fn item_tool_spec(item_id: u32) -> (ToolCategory, ToolTier, f32) {
     if item_id == 0 {
-        return (ClientToolCategory::None, ClientToolTier::None, 1.0);
+        return (ToolCategory::None, ToolTier::None, 1.0);
     }
     let Some(def) = generated_items::by_id(item_id) else {
-        return (ClientToolCategory::None, ClientToolTier::None, 1.0);
+        return (ToolCategory::None, ToolTier::None, 1.0);
     };
     let short = def.key.strip_prefix("minecraft:").unwrap_or(def.key);
     if short == "shears" {
-        return (ClientToolCategory::Shears, ClientToolTier::Iron, 5.0);
+        return (ToolCategory::Shears, ToolTier::Iron, 5.0);
     }
     let cat = if short.ends_with("_pickaxe") {
-        ClientToolCategory::Pickaxe
+        ToolCategory::Pickaxe
     } else if short.ends_with("_axe") {
-        ClientToolCategory::Axe
+        ToolCategory::Axe
     } else if short.ends_with("_shovel") {
-        ClientToolCategory::Shovel
+        ToolCategory::Shovel
     } else if short.ends_with("_hoe") {
-        ClientToolCategory::Hoe
+        ToolCategory::Hoe
     } else if short.ends_with("_sword") {
-        ClientToolCategory::Sword
+        ToolCategory::Sword
     } else {
-        return (ClientToolCategory::None, ClientToolTier::None, 1.0);
+        return (ToolCategory::None, ToolTier::None, 1.0);
     };
     let (tier, speed) = if short.starts_with("wooden_") {
-        (ClientToolTier::WoodOrGold, 2.0)
+        (ToolTier::WoodOrGold, 2.0)
     } else if short.starts_with("stone_") {
-        (ClientToolTier::Stone, 4.0)
+        (ToolTier::Stone, 4.0)
     } else if short.starts_with("iron_") {
-        (ClientToolTier::Iron, 6.0)
+        (ToolTier::Iron, 6.0)
     } else if short.starts_with("diamond_") {
-        (ClientToolTier::Diamond, 8.0)
+        (ToolTier::Diamond, 8.0)
     } else if short.starts_with("netherite_") {
-        (ClientToolTier::Netherite, 9.0)
+        (ToolTier::Netherite, 9.0)
     } else if short.starts_with("golden_") {
-        (ClientToolTier::WoodOrGold, 12.0)
+        (ToolTier::WoodOrGold, 12.0)
     } else {
-        (ClientToolTier::None, 1.0)
+        (ToolTier::None, 1.0)
     };
     (cat, tier, speed)
 }
@@ -360,7 +368,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn resolves_client_items_entities_hitboxes_and_durability_specs() {
+    fn lookups_resolve_mc_26_3_items_entities_blocks_and_sounds() {
+        let stone = generated_items::by_key("minecraft:stone").expect("stone item");
+        assert_eq!(generated_items::by_id(stone.id), Some(stone));
+
+        let player = generated_entities::by_key("player").expect("player entity");
+        assert_eq!(player.id, generated_entities::id::PLAYER);
+
+        let zombie = generated_entities::by_key("minecraft:zombie").expect("zombie");
+        assert_eq!(zombie.id, generated_entities::id::ZOMBIE);
+        assert!(generated_sounds::by_key("block.stone.break").is_some());
+
+        assert!(generated_blocks::is_air_state(
+            generated_blocks::default_state::AIR
+        ));
+        assert!(generated_blocks::parse_block_state_spec("minecraft:oak_log[axis=x]").is_some());
+    }
+
+    #[test]
+    fn resolves_items_entities_hitboxes_and_durability_specs() {
         assert!(generated_items::by_key("diamond_sword").is_some());
         assert_eq!(entity_hitbox(generated_entities::id::PLAYER), (0.6, 1.8));
         assert_eq!(entity_hitbox(generated_entities::id::PIG), (0.9, 0.9));
@@ -392,7 +418,7 @@ mod tests {
         );
         assert_eq!(
             item_tool_spec(generated_items::id::IRON_PICKAXE),
-            (ClientToolCategory::Pickaxe, ClientToolTier::Iron, 6.0)
+            (ToolCategory::Pickaxe, ToolTier::Iron, 6.0)
         );
     }
 }

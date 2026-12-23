@@ -479,7 +479,7 @@ pub fn run_parallel_region_tick(
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let drop = state.world.spawn_item_drop(
             drop_eid,
-            server_data::generated_items::id::LEAD,
+            solara_data::generated_items::id::LEAD,
             1,
             [mpos[0], mpos[1] + 0.5, mpos[2]],
         );

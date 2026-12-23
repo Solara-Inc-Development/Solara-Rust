@@ -1,7 +1,7 @@
 //! Server-side status potion effects (all 40 MC `26.3` `Registries.MOB_EFFECT` entries) and
 //! `46` `Registries.POTION` definitions for Solara-Server.
 
-use server_data::generated_effects::id as effect_id;
+use solara_data::generated_effects::id as effect_id;
 
 /// All `46` MC `26.3` `minecraft:potion` registry IDs (`registries.json`).
 pub mod potion_id {

@@ -1,7 +1,6 @@
 use server_api::{CommandEvent, ServerPlugin};
 use server_block_entity::{COOK_DURATION_TICKS, ChestBlockEntity, FurnaceBlockEntity};
 use server_command::complete_command_input;
-use server_data::{generated_entities, generated_items};
 use server_effects::{PlayerEffects, effect_id_from_name};
 use server_entity::{MobKind, PlayerVitals, WorldMob, block_survival_drop};
 use server_inventory::{ItemStack, PlayerInventory};
@@ -9,6 +8,7 @@ use server_projectile::WorldArrow;
 use server_scripting::LuaScriptPlugin;
 use server_world::ChunkPos;
 use server_world::terrain::TerrainGenerator;
+use solara_data::{generated_entities, generated_items};
 use uuid::Uuid;
 
 #[test]

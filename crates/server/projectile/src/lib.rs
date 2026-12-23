@@ -32,9 +32,9 @@ pub struct WorldThrownPotion {
 }
 
 impl WorldThrownPotion {
-    pub const SPLASH_ENTITY_TYPE: i32 = server_data::generated_entities::id::SPLASH_POTION as i32;
+    pub const SPLASH_ENTITY_TYPE: i32 = solara_data::generated_entities::id::SPLASH_POTION as i32;
     pub const LINGERING_ENTITY_TYPE: i32 =
-        server_data::generated_entities::id::LINGERING_POTION as i32;
+        solara_data::generated_entities::id::LINGERING_POTION as i32;
 
     pub fn from_aim(
         entity_id: i32,
@@ -107,7 +107,7 @@ pub struct WorldAreaEffectCloud {
 
 impl WorldAreaEffectCloud {
     pub const PROTOCOL_ENTITY_TYPE: i32 =
-        server_data::generated_entities::id::AREA_EFFECT_CLOUD as i32;
+        solara_data::generated_entities::id::AREA_EFFECT_CLOUD as i32;
 
     pub fn new(entity_id: i32, position: [f64; 3], potion_id: u8, argb_color: i32) -> Self {
         Self {
@@ -142,7 +142,7 @@ impl WorldAreaEffectCloud {
 }
 
 impl WorldArrow {
-    pub const PROTOCOL_ENTITY_TYPE: i32 = server_data::generated_entities::id::ARROW as i32;
+    pub const PROTOCOL_ENTITY_TYPE: i32 = solara_data::generated_entities::id::ARROW as i32;
     pub const BASE_DAMAGE: f32 = 8.0;
     pub const MAX_LIFETIME_TICKS: u16 = 120;
 
@@ -283,7 +283,7 @@ pub struct WorldFishingHook {
 
 impl WorldFishingHook {
     pub const PROTOCOL_ENTITY_TYPE: i32 =
-        server_data::generated_entities::id::FISHING_BOBBER as i32;
+        solara_data::generated_entities::id::FISHING_BOBBER as i32;
 
     pub fn from_cast(
         entity_id: i32,
@@ -368,7 +368,7 @@ impl WorldFishingHook {
     /// Rolls vanilla-weighted fishing loot (`cod`, `salmon`, `tropical_fish`, `pufferfish`,
     /// plus `lily_pad`, `saddle`, `name_tag`) and returned catch XP (`1..=6`).
     pub fn roll_fishing_loot(rng_seed: u64) -> (u32, u8, i32) {
-        use server_data::generated_items::id as item_id;
+        use solara_data::generated_items::id as item_id;
         let roll = (rng_seed.wrapping_mul(6364136223846793005).wrapping_add(1) >> 32) % 100;
         let xp = 1 + ((rng_seed % 6) as i32);
         let item = match roll {

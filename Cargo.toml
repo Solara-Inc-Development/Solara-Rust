@@ -2,9 +2,9 @@
 resolver = "2"
 members = [
     # Shared core crates
+    "crates/shared/data",
     "crates/shared/protocol",
     # Client crates
-    "crates/client/data",
     "crates/client/effects",
     "crates/client/progression",
     "crates/client/protocol",
@@ -15,7 +15,6 @@ members = [
     "crates/client/render",
     "crates/client/app",
     # Server crates
-    "crates/server/data",
     "crates/server/protocol",
     "crates/server/world",
     "crates/server/inventory",
@@ -74,10 +73,10 @@ wgpu = "24"
 winit = "0.30"
 
 # Shared workspace crates
+solara-data = { path = "crates/shared/data" }
 solara-protocol = { path = "crates/shared/protocol" }
 
 # Client workspace crates
-client-data = { path = "crates/client/data" }
 client-effects = { path = "crates/client/effects" }
 client-progression = { path = "crates/client/progression" }
 client-protocol = { path = "crates/client/protocol" }
@@ -88,7 +87,6 @@ client-particles = { path = "crates/client/particles" }
 client-render = { path = "crates/client/render" }
 
 # Server workspace crates
-server-data = { path = "crates/server/data" }
 server-protocol = { path = "crates/server/protocol" }
 server-world = { path = "crates/server/world" }
 server-inventory = { path = "crates/server/inventory" }

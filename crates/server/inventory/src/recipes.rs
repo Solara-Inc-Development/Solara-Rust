@@ -1,5 +1,5 @@
 use crate::item_stack::ItemStack;
-use server_data::generated_items::id as item_id;
+use solara_data::generated_items::id as item_id;
 
 #[derive(Debug, Clone, Copy)]
 pub struct SimpleRecipe {
