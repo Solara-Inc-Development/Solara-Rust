@@ -1,0 +1,12 @@
+[package]
+name = "server-block-entity"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Persistent Chest storage and Folia-ticked Furnace smelting block entities for Solara-Server"
+
+[dependencies]
+server-data.workspace = true
+server-inventory.workspace = true

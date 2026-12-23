@@ -1,0 +1,45 @@
+# Features — Solara-Rust
+
+Summary of implemented features across **`solara-client`** and **`solara-server`** targeting Minecraft: Java Edition **`26.3`** (protocol **`777`**).
+
+## Core Protocol, Networking & Auth
+- [x] Status / Server List Ping, Configuration & Play state machines (`26.3`, protocol `777`)
+- [x] Online-mode authentication (RSA key exchange, Mojang session verification, `AES-128-CFB8` stream encryption)
+- [x] Server offline-mode (`online-mode=false`, UUIDv3)
+- [x] Velocity modern forwarding (HMAC-SHA256) and BungeeCord IP forwarding (`solara-server`)
+- [x] `32` synchronized registries and `773` network tags generated from official `--reports`
+- [x] Packet size bounds & per-connection rate limiting
+- [x] ACL management (`ops.json`, `whitelist.json`, `banned-players.json`, `banned-ips.json`)
+
+## World, Dimensions & Persistence
+- [x] Multi-dimension engine (`DimensionKind::Overworld` `24` sections `Y=-64..320` w/ skylight; `DimensionKind::Nether` `16` sections `Y=0..256` w/ zero skylight)
+- [x] Parallel `rayon` Overworld generator (`5` biomes, ores, caves, trees, Watchtower Ruins, Desert Wells)
+- [x] Nether generator (`5` MC `26.3` biomes, lava ocean `Y=31`, ancient debris/quartz/gold, glowstone, fungi/shroomlight, basalt columns, Fortresses, Bastion Remnants)
+- [x] `1:8` Nether Portals (frame ignition `4x5`–`23x23`, break cascade, safe destination builder) & Respawn Anchors (`0..=4`)
+- [x] Fast BFS Sky & Block lighting + dynamic torch/glowstone/lava/fire re-lighting
+- [x] Async Anvil (`.mca`) region saving isolated per dimension (`region/`, `DIM-1/region/`) + optional `--annex` world
+- [x] Cellular Water (`5`-tick) & Lava (`30`-tick Overworld / `10`-tick Nether) flow, infinite water, cobble/stone/obsidian generation, water evaporation in Nether, buckets & waterlogging
+- [x] Farming (hoe tilling, hydration, wheat/carrots/potatoes/beetroots, random-tick growth, Bone Meal)
+
+## Rendering, Audio, UI & Menus (`solara-client`)
+- [x] Native `wgpu` + `winit` renderer (Vulkan / DirectX 12, Windows & Linux)
+- [x] Dual-path `rayon` mesher: 2D greedy opaque cubes + non-cube JSON block models + sloped translucent fluid pass
+- [x] Single-VBO GPU mega-buffer + `multi_draw_indexed_indirect`
+- [x] Stitched `.mcmeta` animated texture atlas, biome colormaps & per-vertex smooth lighting / AO
+- [x] Dynamic Day/Sunset/Night sky & fog, underwater/lava fog, Nether crimson-ember fog/lighting, animated purple Nether Portal overlay & Nether biome ambient particles
+- [x] Scrolling additive enchantment glint shader (`glint.wgsl`)
+- [x] Pure-Rust `.ogg` Vorbis audio (`lewton`) + `sounds.json` catalog + 32-voice stereo spatial mixer + category volume sliders
+- [x] `64x64` classic/slim player skins & capes (strict `https://textures.minecraft.net/texture/...` fetch)
+- [x] Title screen, Singleplayer local loopback launcher (`127.0.0.1`), Multiplayer `servers.dat` + async pings, Options/keybinds (`options.txt`), `Esc` pause menu & two-column `F3` debug screen
+- [x] Pixel-font HUD (hearts, hunger, armor, oxygen bubbles, XP bar, mount jump bar, 40 effect badges, on-fire overlay, death/respawn screen, `E` inventory, Recipe Book, `T`/`/` chat & Tab-complete)
+
+## Gameplay, Survival, Vehicles & Plugins
+- [x] Block hardness, tool tiers, `0..=9` crack overlay, durability bars, `Shift` sneak/ledge-guard & sprint sync
+- [x] Interactive mouse container GUIs (`3x3` Crafting Table, Chest/Double Chest, Furnace/Smoker/Blast Furnace, Enchanting Table, Anvil, Grindstone, Brewing Stand, Mount chests)
+- [x] Runtime datapack loader (`1,669` recipes, `1,187` block loot tables, `236` item tags) gated behind `eula=true`
+- [x] All `40` vanilla mob effects, `46` potions, splash/lingering potion clouds & tipped arrows
+- [x] Enchanting (9 core enchantments, bookshelf power `0..=15`), Anvil repair/combine/rename, Grindstone disenchant & XP orbs
+- [x] `8` Overworld mobs, melee PvP/PvE combat, shields, bows/arrows, animal breeding, baby mobs & Sheep shearing
+- [x] Boats & Chest Boats, Minecarts & rail variants, Horses/Donkeys/Mules (taming, saddle, armor, chest, jump), Leads & Fishing
+- [x] Native Rust `ServerPlugin` API (`server-api`) & zero-C `.lua` plugin scripting (`server-scripting`)
+- [x] Folia-style regionized `20 TPS` tick loop, `/tps` profiler & core admin commands (`/seed`, `/difficulty`, `/gamemode`, `/tp`, `/give`, `/kill`, `/enchant`, `/effect`, `/weather`, `/time`, `/world`)

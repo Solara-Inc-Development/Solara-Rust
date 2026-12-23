@@ -1,0 +1,11 @@
+[package]
+name = "client-audio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+client-data.workspace = true
+lewton.workspace = true
+serde.workspace = true
+serde_json.workspace = true

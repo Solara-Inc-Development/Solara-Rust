@@ -1,0 +1,102 @@
+[workspace]
+resolver = "2"
+members = [
+    # Client crates
+    "crates/client/data",
+    "crates/client/effects",
+    "crates/client/progression",
+    "crates/client/protocol",
+    "crates/client/world",
+    "crates/client/ui",
+    "crates/client/audio",
+    "crates/client/particles",
+    "crates/client/render",
+    "crates/client/app",
+    # Server crates
+    "crates/server/data",
+    "crates/server/protocol",
+    "crates/server/world",
+    "crates/server/inventory",
+    "crates/server/block-entity",
+    "crates/server/effects",
+    "crates/server/entity",
+    "crates/server/projectile",
+    "crates/server/command",
+    "crates/server/api",
+    "crates/server/scripting",
+    "crates/server/app",
+    # Codegen tools
+    "tools/client-codegen",
+    "tools/server-codegen",
+]
+
+[workspace.package]
+version = "0.1.0-alpha.1"
+edition = "2024"
+license = "GPL-3.0-only"
+repository = "https://github.com/Solara-Inc-Development/Solara-Rust"
+rust-version = "1.88"
+
+[workspace.dependencies]
+aes = "0.8"
+anyhow = "1"
+base64 = "0.22"
+bytes = "1"
+bytemuck = { version = "1", features = ["derive"] }
+cfb8 = "0.8"
+cipher = "0.4"
+clap = { version = "4", features = ["derive"] }
+flate2 = "1"
+glam = "0.29"
+hmac = "0.12"
+lewton = "0.10"
+md-5 = "0.10"
+num-bigint = "0.4"
+png = "0.17"
+pollster = "0.4"
+rand = "0.8"
+rayon = "1.10"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+rsa = { version = "0.9", features = ["sha1"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha1 = "0.10"
+sha2 = "0.10"
+thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+toml = "0.8"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1", features = ["v3", "v4", "serde"] }
+wgpu = "24"
+winit = "0.30"
+
+# Client workspace crates
+client-data = { path = "crates/client/data" }
+client-effects = { path = "crates/client/effects" }
+client-progression = { path = "crates/client/progression" }
+client-protocol = { path = "crates/client/protocol" }
+client-world = { path = "crates/client/world" }
+client-ui = { path = "crates/client/ui" }
+client-audio = { path = "crates/client/audio" }
+client-particles = { path = "crates/client/particles" }
+client-render = { path = "crates/client/render" }
+
+# Server workspace crates
+server-data = { path = "crates/server/data" }
+server-protocol = { path = "crates/server/protocol" }
+server-world = { path = "crates/server/world" }
+server-inventory = { path = "crates/server/inventory" }
+server-block-entity = { path = "crates/server/block-entity" }
+server-effects = { path = "crates/server/effects" }
+server-entity = { path = "crates/server/entity" }
+server-projectile = { path = "crates/server/projectile" }
+server-command = { path = "crates/server/command" }
+server-api = { path = "crates/server/api" }
+server-scripting = { path = "crates/server/scripting" }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+opt-level = 3

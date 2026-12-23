@@ -1,0 +1,32 @@
+[package]
+name = "client-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "solara-client"
+path = "src/main.rs"
+
+[features]
+default = []
+dev-offline = ["client-protocol/dev-offline"]
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+glam.workspace = true
+client-audio.workspace = true
+client-data.workspace = true
+client-effects.workspace = true
+client-particles.workspace = true
+client-progression.workspace = true
+client-protocol.workspace = true
+client-render.workspace = true
+client-ui.workspace = true
+client-world.workspace = true
+reqwest.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true

@@ -1,0 +1,36 @@
+[package]
+name = "server-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "solara-server"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+bytes.workspace = true
+clap.workspace = true
+rand.workspace = true
+rayon.workspace = true
+reqwest.workspace = true
+rsa.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+server-api.workspace = true
+server-block-entity.workspace = true
+server-command.workspace = true
+server-data.workspace = true
+server-effects.workspace = true
+server-entity.workspace = true
+server-inventory.workspace = true
+server-projectile.workspace = true
+server-protocol.workspace = true
+server-scripting.workspace = true
+server-world.workspace = true
+tokio.workspace = true
+toml.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true
