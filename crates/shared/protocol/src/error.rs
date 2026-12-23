@@ -55,6 +55,15 @@ pub enum ProtocolError {
     #[error("disconnected by server: {0}")]
     ServerDisconnect(String),
 
+    #[error("invalid Velocity forwarding HMAC signature")]
+    InvalidVelocitySignature,
+
+    #[error("unsupported Velocity forwarding version: {0}")]
+    UnsupportedVelocityVersion(i32),
+
+    #[error("malformed BungeeCord handshake address payload")]
+    InvalidBungeePayload,
+
     #[error("trailing {0} unread bytes in packet")]
     TrailingBytes(usize),
 

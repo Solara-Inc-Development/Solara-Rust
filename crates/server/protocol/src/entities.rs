@@ -6,8 +6,7 @@ use crate::error::ProtocolResult;
 use crate::packets::ProfileProperty;
 use uuid::Uuid;
 
-/// Official `minecraft:player` protocol ID in `registries.json` (`minecraft:entity_type`) for MC 26.3.
-pub const ENTITY_TYPE_PLAYER: i32 = 159;
+pub use solara_protocol::packets::ENTITY_TYPE_PLAYER;
 
 /// Action bitmask for `ClientboundPlayerInfoUpdatePacket` (`ADD_PLAYER | UPDATE_GAME_MODE | UPDATE_LISTED | UPDATE_LATENCY`).
 const PLAYER_INFO_ADD_MASK: u8 = 0b0001_1101;

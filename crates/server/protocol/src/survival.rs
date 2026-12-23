@@ -108,13 +108,11 @@ pub fn encode_set_time_26_3(game_time: i64, day_time: i64, rate: f32) -> Vec<u8>
     w.into_inner()
 }
 
-/// Official MC `26.3` `Registries.DATA_COMPONENT_TYPE` protocol IDs (`registries.json`).
-pub const DATA_COMPONENT_DAMAGE_ID: i32 = 3;
-pub const DATA_COMPONENT_CUSTOM_NAME_ID: i32 = 6;
-pub const DATA_COMPONENT_ENCHANTMENTS_ID: i32 = 13;
-pub const DATA_COMPONENT_REPAIR_COST_ID: i32 = 19;
-pub const DATA_COMPONENT_STORED_ENCHANTMENTS_ID: i32 = 45;
-pub const DATA_COMPONENT_POTION_CONTENTS_ID: i32 = 53;
+pub use solara_protocol::packets::{
+    DATA_COMPONENT_CUSTOM_NAME_ID, DATA_COMPONENT_DAMAGE_ID, DATA_COMPONENT_ENCHANTMENTS_ID,
+    DATA_COMPONENT_POTION_CONTENTS_ID, DATA_COMPONENT_REPAIR_COST_ID,
+    DATA_COMPONENT_STORED_ENCHANTMENTS_ID,
+};
 
 /// Full wire view of an `ItemStack` carrying MC `26.3` item data components.
 #[derive(Debug, Clone, Copy, Default)]
@@ -556,22 +554,7 @@ pub fn encode_command_suggestions(
     w.into_inner()
 }
 
-/// Vanilla `SoundSource` category ordinals in MC `26.3` (`777`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[repr(i32)]
-pub enum SoundSource {
-    Master = 0,
-    Music = 1,
-    Records = 2,
-    Weather = 3,
-    Blocks = 4,
-    Hostile = 5,
-    Neutral = 6,
-    Players = 7,
-    Ambient = 8,
-    Voice = 9,
-    Ui = 10,
-}
+pub use solara_protocol::packets::SoundSource;
 
 /// Encodes `ClientboundSoundPacket` (`0x77`: `Holder<SoundEvent>` registry ID + 1, source, fixed-point pos * 8, vol, pitch, seed).
 pub fn encode_sound_effect(

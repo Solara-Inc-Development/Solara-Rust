@@ -5,6 +5,55 @@ use md5::{Digest, Md5};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+/// Official `minecraft:player` protocol ID in `minecraft:entity_type` for MC 26.3 (`777`).
+pub const ENTITY_TYPE_PLAYER: i32 = 159;
+
+/// Official MC `26.3` `Registries.DATA_COMPONENT_TYPE` protocol IDs (`registries.json`).
+pub const DATA_COMPONENT_MAX_DAMAGE_ID: i32 = 2;
+pub const DATA_COMPONENT_DAMAGE_ID: i32 = 3;
+pub const DATA_COMPONENT_CUSTOM_NAME_ID: i32 = 6;
+pub const DATA_COMPONENT_ENCHANTMENTS_ID: i32 = 13;
+pub const DATA_COMPONENT_REPAIR_COST_ID: i32 = 19;
+pub const DATA_COMPONENT_GLINT_OVERRIDE_ID: i32 = 21;
+pub const DATA_COMPONENT_STORED_ENCHANTMENTS_ID: i32 = 45;
+pub const DATA_COMPONENT_POTION_CONTENTS_ID: i32 = 53;
+
+/// Vanilla `SoundSource` category ordinals in MC `26.3` (`777`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(i32)]
+pub enum SoundSource {
+    Master = 0,
+    Music = 1,
+    Records = 2,
+    Weather = 3,
+    Blocks = 4,
+    Hostile = 5,
+    Neutral = 6,
+    Players = 7,
+    Ambient = 8,
+    Voice = 9,
+    Ui = 10,
+}
+
+impl SoundSource {
+    pub fn from_varint(v: i32) -> Self {
+        match v {
+            0 => Self::Master,
+            1 => Self::Music,
+            2 => Self::Records,
+            3 => Self::Weather,
+            4 => Self::Blocks,
+            5 => Self::Hostile,
+            6 => Self::Neutral,
+            7 => Self::Players,
+            8 => Self::Ambient,
+            9 => Self::Voice,
+            10 => Self::Ui,
+            _ => Self::Master,
+        }
+    }
+}
+
 /// Connection state intent sent in the initial Handshake packet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClientIntent {
@@ -134,11 +183,51 @@ pub struct StatusPlayers {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(untagged)]
+pub enum StatusDescription {
+    Plain(String),
+    Component {
+        #[serde(default)]
+        text: String,
+    },
+    Other(serde_json::Value),
+}
+
+impl StatusDescription {
+    pub fn as_plain_text(&self) -> String {
+        match self {
+            Self::Plain(s) => s.clone(),
+            Self::Component { text } => text.clone(),
+            Self::Other(v) => v.to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct StatusTextComponent {
     pub text: String,
 }
 
-/// JSON payload returned in `minecraft:status_response` (Server List Ping).
+/// Decoded clientbound Server List Ping payload (`minecraft:status_response`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ServerStatusResponse {
+    pub version: StatusVersion,
+    pub players: StatusPlayers,
+    pub description: StatusDescription,
+    #[serde(default, rename = "enforcesSecureChat")]
+    pub enforces_secure_chat: bool,
+    #[serde(default)]
+    pub favicon: Option<String>,
+}
+
+impl ServerStatusResponse {
+    pub fn decode(r: &mut PacketReader<'_>) -> ProtocolResult<Self> {
+        let raw_json = r.read_string(32767)?;
+        Ok(serde_json::from_str(&raw_json)?)
+    }
+}
+
+/// JSON payload emitted in `minecraft:status_response` (Server List Ping).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ServerStatusJson {
     pub version: StatusVersion,
@@ -241,6 +330,13 @@ pub struct LoginKeyC2s {
 
 impl LoginKeyC2s {
     pub const PACKET_ID: i32 = generated_packets::login::serverbound::KEY;
+
+    pub fn encode(&self) -> Vec<u8> {
+        let mut w = PacketWriter::new();
+        w.write_byte_array(&self.shared_secret_encrypted);
+        w.write_byte_array(&self.verify_token_encrypted);
+        w.into_inner()
+    }
 
     pub fn decode(r: &mut PacketReader<'_>) -> ProtocolResult<Self> {
         Ok(Self {
@@ -399,14 +495,22 @@ impl LoginCustomQueryAnswerC2s {
     }
 }
 
+/// Decodes a JSON text-component disconnect reason into plain text.
+pub fn decode_disconnect_reason(r: &mut PacketReader<'_>) -> ProtocolResult<String> {
+    let raw = r.read_string(262144)?;
+    if let Ok(desc) = serde_json::from_str::<StatusDescription>(&raw) {
+        Ok(desc.as_plain_text())
+    } else {
+        Ok(raw)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn offline_uuid_matches_vanilla_java_algorithm() {
-        // Known Vanilla Java Edition offline UUID for "Notch":
-        // UUID.nameUUIDFromBytes("OfflinePlayer:Notch".getBytes(UTF_8))
         assert_eq!(
             offline_player_uuid("Notch").to_string(),
             "b50ad385-829d-3141-a216-7e7d7539ba7f"

@@ -76,7 +76,7 @@ mod tests {
         let mut alice = MinecraftCipher::new(&key);
         let mut bob = MinecraftCipher::new(&key);
 
-        let plaintext = b"Solara-Server encrypted chunk stream test payload!";
+        let plaintext = b"Solara-Rust encrypted chunk stream test payload!";
         let mut wire = plaintext.to_vec();
         // Encrypt in irregular chunks to prove byte-wise CFB-8 stream continuity
         alice.encrypt_in_place(&mut wire[..7]);

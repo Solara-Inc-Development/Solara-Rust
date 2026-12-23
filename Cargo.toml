@@ -1,6 +1,8 @@
 [workspace]
 resolver = "2"
 members = [
+    # Shared core crates
+    "crates/shared/protocol",
     # Client crates
     "crates/client/data",
     "crates/client/effects",
@@ -70,6 +72,9 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["v3", "v4", "serde"] }
 wgpu = "24"
 winit = "0.30"
+
+# Shared workspace crates
+solara-protocol = { path = "crates/shared/protocol" }
 
 # Client workspace crates
 client-data = { path = "crates/client/data" }

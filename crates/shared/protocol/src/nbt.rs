@@ -78,10 +78,19 @@ fn write_nbt_string(w: &mut PacketWriter, s: &str) {
     w.write_slice(bytes);
 }
 
-fn read_payload(r: &mut PacketReader<'_>, tag_id: u8, depth: usize) -> ProtocolResult<NbtTag> {
-    if depth > MAX_NBT_DEPTH {
-        return Err(ProtocolError::NbtDepthExceeded(MAX_NBT_DEPTH));
-    }
+enum NbtFrame {
+    List {
+        elem_id: u8,
+        remaining: usize,
+        items: Vec<NbtTag>,
+    },
+    Compound {
+        entries: Vec<(String, NbtTag)>,
+        pending_key: String,
+    },
+}
+
+fn read_scalar_or_array(r: &mut PacketReader<'_>, tag_id: u8) -> ProtocolResult<NbtTag> {
     match tag_id {
         TAG_END => Ok(NbtTag::End),
         TAG_BYTE => Ok(NbtTag::Byte(r.read_i8()?)),
@@ -96,31 +105,6 @@ fn read_payload(r: &mut PacketReader<'_>, tag_id: u8, depth: usize) -> ProtocolR
             Ok(NbtTag::ByteArray(raw.iter().map(|&b| b as i8).collect()))
         }
         TAG_STRING => Ok(NbtTag::String(read_nbt_string(r)?)),
-        TAG_LIST => {
-            let elem_id = r.read_u8()?;
-            let len = check_array_len(r.read_i32()?)?;
-            if elem_id == TAG_END && len > 0 {
-                return Err(ProtocolError::InvalidNbtTag(elem_id));
-            }
-            let mut items = Vec::with_capacity(len.min(1024));
-            for _ in 0..len {
-                items.push(read_payload(r, elem_id, depth + 1)?);
-            }
-            Ok(NbtTag::List(items))
-        }
-        TAG_COMPOUND => {
-            let mut entries = Vec::new();
-            loop {
-                let child_id = r.read_u8()?;
-                if child_id == TAG_END {
-                    break;
-                }
-                let name = read_nbt_string(r)?;
-                let val = read_payload(r, child_id, depth + 1)?;
-                entries.push((name, val));
-            }
-            Ok(NbtTag::Compound(entries))
-        }
         TAG_INT_ARRAY => {
             let len = check_array_len(r.read_i32()?)?;
             let mut vals = Vec::with_capacity(len.min(1024));
@@ -138,6 +122,96 @@ fn read_payload(r: &mut PacketReader<'_>, tag_id: u8, depth: usize) -> ProtocolR
             Ok(NbtTag::LongArray(vals))
         }
         other => Err(ProtocolError::InvalidNbtTag(other)),
+    }
+}
+
+fn read_payload(r: &mut PacketReader<'_>, root_tag_id: u8) -> ProtocolResult<NbtTag> {
+    let mut stack: Vec<NbtFrame> = Vec::new();
+    let mut next_tag_id = root_tag_id;
+
+    loop {
+        if stack.len() > MAX_NBT_DEPTH {
+            return Err(ProtocolError::NbtDepthExceeded(MAX_NBT_DEPTH));
+        }
+
+        let mut completed = match next_tag_id {
+            TAG_LIST => {
+                let elem_id = r.read_u8()?;
+                let len = check_array_len(r.read_i32()?)?;
+                if elem_id == TAG_END && len > 0 {
+                    return Err(ProtocolError::InvalidNbtTag(elem_id));
+                }
+                if len == 0 {
+                    NbtTag::List(Vec::new())
+                } else {
+                    stack.push(NbtFrame::List {
+                        elem_id,
+                        remaining: len,
+                        items: Vec::with_capacity(len.min(1024)),
+                    });
+                    next_tag_id = elem_id;
+                    continue;
+                }
+            }
+            TAG_COMPOUND => {
+                let child_id = r.read_u8()?;
+                if child_id == TAG_END {
+                    NbtTag::Compound(Vec::new())
+                } else {
+                    let pending_key = read_nbt_string(r)?;
+                    stack.push(NbtFrame::Compound {
+                        entries: Vec::new(),
+                        pending_key,
+                    });
+                    next_tag_id = child_id;
+                    continue;
+                }
+            }
+            other => read_scalar_or_array(r, other)?,
+        };
+
+        loop {
+            match stack.pop() {
+                None => return Ok(completed),
+                Some(NbtFrame::List {
+                    elem_id,
+                    mut remaining,
+                    mut items,
+                }) => {
+                    items.push(completed);
+                    remaining -= 1;
+                    if remaining == 0 {
+                        completed = NbtTag::List(items);
+                    } else {
+                        stack.push(NbtFrame::List {
+                            elem_id,
+                            remaining,
+                            items,
+                        });
+                        next_tag_id = elem_id;
+                        break;
+                    }
+                }
+                Some(NbtFrame::Compound {
+                    mut entries,
+                    pending_key,
+                }) => {
+                    entries.push((pending_key, completed));
+                    let child_id = r.read_u8()?;
+                    if child_id == TAG_END {
+                        completed = NbtTag::Compound(entries);
+                    } else {
+                        let next_key = read_nbt_string(r)?;
+                        stack.push(NbtFrame::Compound {
+                            entries,
+                            pending_key: next_key,
+                        });
+                        next_tag_id = child_id;
+                        break;
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -205,7 +279,7 @@ fn write_payload(w: &mut PacketWriter, tag: &NbtTag) {
 /// Reads anonymous/rootless Network NBT (used on the wire in Minecraft 1.20.2+ / 26.3).
 pub fn read_network_nbt(r: &mut PacketReader<'_>) -> ProtocolResult<NbtTag> {
     let tag_id = r.read_u8()?;
-    read_payload(r, tag_id, 0)
+    read_payload(r, tag_id)
 }
 
 /// Writes anonymous/rootless Network NBT (used on the wire in Minecraft 1.20.2+ / 26.3).
@@ -221,7 +295,7 @@ pub fn read_named_nbt(r: &mut PacketReader<'_>) -> ProtocolResult<(String, NbtTa
         return Ok((String::new(), NbtTag::End));
     }
     let name = read_nbt_string(r)?;
-    let tag = read_payload(r, tag_id, 0)?;
+    let tag = read_payload(r, tag_id)?;
     Ok((name, tag))
 }
 

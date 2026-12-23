@@ -1,54 +1,8 @@
 use crate::error::{ProtocolError, ProtocolResult};
-use aes::Aes128;
-use cfb8::{Decryptor, Encryptor};
-use cipher::generic_array::GenericArray;
-use cipher::{BlockDecryptMut, BlockEncryptMut, KeyIvInit};
-use num_bigint::BigInt;
 use rsa::pkcs8::DecodePublicKey;
 use rsa::{Pkcs1v15Encrypt, RsaPublicKey};
-use sha1::{Digest, Sha1};
 
-/// AES-128-CFB8 stream cipher pair matching Minecraft's TCP transport encryption.
-pub struct MinecraftCipher {
-    encryptor: Encryptor<Aes128>,
-    decryptor: Decryptor<Aes128>,
-}
-
-impl MinecraftCipher {
-    pub fn new(shared_secret: &[u8; 16]) -> Self {
-        Self {
-            encryptor: Encryptor::<Aes128>::new_from_slices(shared_secret, shared_secret)
-                .expect("16-byte AES-128 key/IV is always valid"),
-            decryptor: Decryptor::<Aes128>::new_from_slices(shared_secret, shared_secret)
-                .expect("16-byte AES-128 key/IV is always valid"),
-        }
-    }
-
-    pub fn encrypt_in_place(&mut self, data: &mut [u8]) {
-        for byte in data {
-            self.encryptor
-                .encrypt_block_mut(GenericArray::from_mut_slice(std::slice::from_mut(byte)));
-        }
-    }
-
-    pub fn decrypt_in_place(&mut self, data: &mut [u8]) {
-        for byte in data {
-            self.decryptor
-                .decrypt_block_mut(GenericArray::from_mut_slice(std::slice::from_mut(byte)));
-        }
-    }
-}
-
-/// Computes Mojang's signed two's-complement SHA-1 hex digest used by `session/minecraft/join`.
-pub fn mojang_server_hash(server_id: &str, shared_secret: &[u8], public_key_der: &[u8]) -> String {
-    let mut hasher = Sha1::new();
-    hasher.update(server_id.as_bytes());
-    hasher.update(shared_secret);
-    hasher.update(public_key_der);
-    let digest = hasher.finalize();
-    let bigint = BigInt::from_signed_bytes_be(&digest);
-    format!("{bigint:x}")
-}
+pub use solara_protocol::crypto::{MinecraftCipher, mojang_server_hash};
 
 /// Encrypts the client's 16-byte shared secret and the server's challenge token using the
 /// server's SPKI DER RSA public key (`PKCS#1 v1.5`).
