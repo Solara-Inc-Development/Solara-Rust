@@ -1,84 +1,209 @@
+<div align="center">
+
+<img src="./.github/assets/solara-banner.svg" alt="Solara-Rust: a native client and server, built in Rust" width="100%" />
+
 # Solara-Rust
 
-High-performance native **Rust** client and server monorepo for **Minecraft: Java Edition** (`GPL-3.0-only`).
+**High-performance native Rust client and multi-core server monorepo for Minecraft: Java Edition.**
 
-Both products live in one unified Cargo workspace and speak the standard Minecraft: Java Edition wire protocol (currently targeting **`26.3`**, protocol **`777`**):
+[![CI](https://github.com/Solara-Inc-Development/Solara-Rust/actions/workflows/ci.yml/badge.svg)](https://github.com/Solara-Inc-Development/Solara-Rust/actions/workflows/ci.yml)
+[![Rust](https://img.shields.io/badge/Rust-1.88%2B%20(2024%20Edition)-orange?logo=rust)](https://www.rust-lang.org/)
+[![Minecraft](https://img.shields.io/badge/MC%20Java-26.3%20(Protocol%20777)-2ea44f)](./PHASES.md)
+[![Progress](https://img.shields.io/badge/Roadmap-Phases%200--22%20Done-3b82f6)](./ROADMAP.md)
+[![Platforms](https://img.shields.io/badge/Platforms-Linux%20%7C%20Windows-6366f1)](./.github/workflows/release.yml)
+[![License](https://img.shields.io/badge/License-GPL--3.0--only-blue)](./LICENSE)
 
-- **`solara-client`** (`crates/client/*`) — Native `wgpu` + `winit` client (Vulkan / DirectX 12) for fast startup, high FPS, low memory usage, and zero GC stalls. Connects to any standard Java Edition server (Vanilla, Paper, Purpur, Velocity/BungeeCord, or `solara-server`). Designed for online-mode authentication and launcher integration.
-- **`solara-server`** (`crates/server/*`) — Native Folia-style regionized multi-core server (`rayon` + `tokio`) targeting steady `20 TPS` with online-mode, offline-mode, Velocity modern forwarding, BungeeCord forwarding, Anvil `.mca` persistence, and plugin scripting. Accepts any standard Java Edition client.
+Zero garbage-collection stalls · Low memory footprint · Strict wire-protocol parity
 
-Users can download **`solara-server`** directly to host a server, or launch **`solara-client`** to play multiplayer or singleplayer (spawning a local `solara-server` loopback instance).
+[Overview](#two-binaries-one-workspace) · [Features](#implemented-highlights) · [Architecture](#architecture--concurrency) · [Quick Start](#quick-start) · [Roadmap](#roadmap-status) · [Docs](#documentation)
 
-> **Disclaimer:** `NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.`
+</div>
 
 ---
 
-## Workspace Layout
+> **Disclaimer:** `NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.`
+>
+> This repository contains **zero** copyrighted Mojang `.jar` files, textures, models, sounds, fonts, or language files. Both binaries load official assets/data at runtime from your own machine.
 
-| Area | Path | Purpose |
-| :--- | :--- | :--- |
-| **Shared crates** (`2`) | `crates/shared/{protocol,data}` | Common MC `26.3` framing, `VarInt`, NBT, crypto, packet IDs, and generated registries/blocks |
-| **Client crates** (`9`) | `crates/client/{effects,progression,protocol,world,ui,audio,particles,render,app}` | Native `wgpu` + `winit` client binary (`solara-client`) |
-| **Server crates** (`11`) | `crates/server/{protocol,world,inventory,block-entity,effects,entity,projectile,command,api,scripting,app}` | Native multi-core server binary (`solara-server`) |
-| **Codegen tool** (`1`) | `tools/solara-codegen` | Unified clean-room registry/data generator from official `--reports` JSON |
-| **Extra docs** | `docs/client/`, `docs/server/` | Pipeline, plugin SDK, tuning, and compliance notes |
-| **Packaging** | `packaging/client/`, `packaging/server/` | Desktop entry, systemd unit, Dockerfile, start scripts, sample Lua plugin |
+---
+
+## Two Binaries, One Workspace
+
+**Solara-Rust** is a unified **23-crate** Cargo workspace producing two independent native binaries that speak the **standard Minecraft: Java Edition `26.3` (protocol `777`)** wire protocol with zero mandatory custom extensions.
+
+| Binary | Role | Core Stack | Interoperability & Auth |
+| :--- | :--- | :--- | :--- |
+| **`solara-client`** | Native desktop game client | `wgpu` (Vulkan / DX12), `winit`, `rayon`, `tokio`, `lewton` | Joins Vanilla, Paper, Purpur, Velocity/BungeeCord, and `solara-server` · **Online-mode only** in production builds |
+| **`solara-server`** | Folia-style regionized server | `tokio`, `rayon` (`20 TPS` regions), `spawn_blocking` Anvil `.mca` | Accepts Vanilla, Fabric, NeoForge, and `solara-client` · Online-mode, offline-mode, Velocity modern & BungeeCord forwarding |
+
+Run **`solara-server`** standalone to host multiplayer worlds, or launch **`solara-client`** for multiplayer servers and local singleplayer (spawning a loopback `127.0.0.1` `solara-server` process).
+
+---
+
+## Implemented Highlights
+
+Currently at **Stage 2 (`Phases 0–22` complete)** with **`120/120` tests passing across `46` targets** and zero Clippy warnings:
+
+- **Protocol, Auth & Proxies** — MC `26.3` (`777`) Status/Config/Play state machines, RSA + Mojang session auth + `AES-128-CFB8` encryption, Velocity modern (HMAC-SHA256) & BungeeCord IP forwarding, `32` synced registries, `773` network tags, bounded frames, rate limits, and ACLs (`ops.json`, `whitelist.json`, bans).
+- **World, Dimensions & Persistence** — Multi-dimension engine (`Overworld` `Y=-64..320`, `the_nether` `Y=0..256`), parallel `rayon` worldgen (`5` Overworld & `5` Nether biomes, caves, Fortresses, Bastions, Watchtowers, Desert Wells), `1:8` Nether Portals & Respawn Anchors, BFS sky/block lighting, async Anvil `.mca` saving, cellular water/lava fluids, and crop farming.
+- **Native GPU Renderer & Audio (`solara-client`)** — `wgpu` + `winit` pipeline with single-VBO mega-buffer (`multi_draw_indexed_indirect`), dual-path `rayon` mesher (2D greedy opaque + JSON block models + sloped fluids), stitched `.mcmeta` animated atlas, smooth lighting/AO, Nether fog & portal overlay, scrolling enchantment glint (`glint.wgsl`), pure-Rust `.ogg` Vorbis spatial audio (`32` voices), and `64x64` player skins/capes.
+- **Survival, Vehicles, Brewing & UI** — Mining hardness/tool tiers/`0..=9` crack overlays, runtime datapacks (`1,669` recipes, `1,187` loot tables, `236` item tags), interactive container GUIs & Recipe Book, Enchanting/Anvil/Grindstone, Brewing Stand (`40` effects, `46` potions, tipped arrows), Boats, Minecarts, Equine mounts, Leads, Fishing, `F3` overlay, Singleplayer/Multiplayer menus, and `options.txt`.
+- **Extensibility (`solara-server`)** — Native Rust `ServerPlugin` API (`server-api`), zero-C `.lua` scripting (`server-scripting`), `/tps` region profiler, and core admin commands.
+
+See [`FEATURES.md`](./FEATURES.md) for the complete checklist.
+
+---
+
+## Architecture & Concurrency
+
+```mermaid
+flowchart LR
+    subgraph Shared["Shared Core (crates/shared)"]
+        SP["solara-protocol\nVarInt · Iterative NBT · AES · Framing"]
+        SD["solara-data\n117 Block Schemas · Registries · Hitboxes"]
+    end
+
+    subgraph Client["solara-client (9 crates)"]
+        CN["tokio TCP + Crypto"] --> CW["rayon Chunk & Mesh Workers"]
+        CW --> CR["wgpu Mega-Buffer Renderer + UI"]
+        CW --> CA["lewton 32-Voice Spatial Audio"]
+    end
+
+    subgraph Server["solara-server (11 crates)"]
+        SN["tokio TCP + Rate Limiter"] --> SR["rayon 20 TPS Region Ticker"]
+        SR --> SDisk["spawn_blocking Anvil .mca I/O"]
+        SR --> SPlug["Rust API & Lua Scripting"]
+    end
+
+    SP --> Client
+    SD --> Client
+    SP --> Server
+    SD --> Server
+    CN <-->|"Standard MC 26.3 (777) Wire Protocol"| SN
+```
+
+<details>
+<summary><strong>Workspace Layout (23 Cargo Members)</strong> — click to expand</summary>
+
+| Layer | Path | Members | Responsibility |
+| :--- | :--- | :---: | :--- |
+| **Shared** | `crates/shared/{protocol,data}` | `2` | `VarInt`, `PacketReader`/`Writer`, zlib framing, stack-safe iterative NBT, `AES-128-CFB8`, MC `26.3` packet IDs, `117` block schemas, items, entities, sounds, particles, effects & hitboxes |
+| **Client** | `crates/client/{effects,progression,protocol,world,ui,audio,particles,render,app}` | `9` | `tokio` networking, paletted chunks, JSON models, meshing, physics, pixel-font HUD/menus, `.ogg` spatial audio, particles, `wgpu` rendering & singleplayer loopback |
+| **Server** | `crates/server/{protocol,world,inventory,block-entity,effects,entity,projectile,command,api,scripting,app}` | `11` | Config/Play codecs, multi-dimension worldgen, Anvil I/O, datapacks, block entities, `40` effects/`46` potions, mobs/vehicles, projectiles, commands, `ServerPlugin` & Lua scripts |
+| **Codegen** | `tools/solara-codegen` | `1` | Unified clean-room Rust table generator from official `--reports` JSON |
+
+</details>
 
 ---
 
 ## Quick Start
 
-### Prerequisites
-- Rust stable toolchain (`rust-version = "1.88"`, edition `2024`)
-- On Linux (for `solara-client`): `pkg-config libx11-dev libxcb1-dev libxkbcommon-dev libwayland-dev`
+### 1. Prerequisites
 
-### Build & Test
+- **Rust toolchain:** stable `1.88+` (Edition `2024`)
+- **Linux (`solara-client` windowing headers):**
+  ```bash
+  sudo apt-get update && sudo apt-get install -y \
+    pkg-config libx11-dev libxcb1-dev libxkbcommon-dev libwayland-dev
+  ```
+
+### 2. Build & Verify
+
 ```bash
-# Check formatting, lints, and run the entire test suite
+# Run mandatory quality gates (fmt, clippy, and full test suite)
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace --all-features
 
-# Build binaries
-cargo build --release --bin solara-server
-cargo build --release --bin solara-client
+# Build optimized release binaries
+cargo build --release --bin solara-server --bin solara-client
 ```
 
-### Run Server
-```bash
-./target/release/solara-server --help
-```
-On first run, set `eula=true` in `eula.txt` and configure `server.properties` / `solara-server.toml`. Optionally pass `--vanilla-data <path>` to load full vanilla recipes, loot tables, and tags from your own legally obtained server data.
+### 3. Run `solara-server`
 
-### Run Client
 ```bash
-./target/release/solara-client --help
+./target/release/solara-server --config-dir ./server-data
 ```
-Production client builds are strictly **online-mode only** and read textures, models, and sounds from your local official game assets via `--assets-dir`.
+
+1. On first launch, accept the Minecraft EULA by setting `eula=true` in `./server-data/eula.txt`.
+2. Tune `./server-data/server.properties` and `./server-data/solara-server.toml` (`online-mode`, Velocity/BungeeCord forwarding, region threads, rate limits).
+3. *(Optional)* Pass `--vanilla-data <path-to-server.jar-or-data-dir>` (or place `server.jar` / `data/` in `--config-dir`) to enable full vanilla crafting recipes, block loot tables, and tags.
+4. *(Optional)* Drop `.lua` scripts into `./server-data/plugins/` (see [`packaging/server/plugins/welcome.lua`](./packaging/server/plugins/welcome.lua)) or run via Docker using [`packaging/server/Dockerfile`](./packaging/server/Dockerfile).
+
+<details>
+<summary><strong>Server CLI Flags</strong></summary>
+
+- `--config-dir <DIR>` — Directory for configs, ACL JSONs, and `world/` (default: `.`)
+- `--port <PORT>` — Override `server-port` from `server.properties`
+- `--world <DIR>` — Custom world folder path
+- `--seed <SEED>` — Override `level-seed`
+- `--vanilla-data <PATH>` — Local Vanilla `server.jar` or extracted `data/` directory
+- `--annex` — Enable a second independent world (`/world annex`)
+- `--singleplayer-local <PORT>` — Loopback mode bound strictly to `127.0.0.1:<PORT>`
+
+</details>
+
+### 4. Run `solara-client`
+
+```bash
+# Open the Title Screen (Singleplayer / Multiplayer / Options)
+./target/release/solara-client --menu --assets-dir <path-to-local-assets>
+
+# Or connect directly to a server
+./target/release/solara-client --connect 127.0.0.1:25565 --assets-dir <path-to-local-assets>
+```
+
+> **Note:** Production `solara-client` builds are **online-mode only** (`--username`, `--uuid`, `--access-token` provided by launcher integration in Phase 40) and load textures, JSON block models, and `.ogg` sounds from your local official game directory via `--assets-dir`.
+
+<details>
+<summary><strong>Client CLI Flags</strong></summary>
+
+- `--menu` — Launch directly into the Title Screen
+- `--connect <HOST:PORT>` — Join a MC `26.3` server immediately
+- `--ping <HOST:PORT>` — Query Server List Ping status and exit
+- `--assets-dir <DIR>` — Local game assets directory (default: `./assets`)
+- `--game-dir <DIR>` — Directory for `options.txt`, `servers.dat`, and Singleplayer `worlds/` (default: `.`)
+- `--server-bin <PATH>` — Explicit `solara-server` binary path for Singleplayer loopback
+- `--headless-smoke` / `--gameplay-smoke` — Automated headless verification suites
+
+</details>
 
 ---
 
-## Zero Mojang Asset Redistribution
+## Roadmap Status
 
-This repository contains **zero** copyrighted Mojang `.jar` files, textures, models, fonts, sounds, or language files. Both binaries load official assets/data at runtime from the player's or admin's own machine.
+Every phase ships **both** `solara-server` and `solara-client` together in a single commit and CI run (`41` unified phases across `7` stages):
+
+| Stage | Phases | Focus | Status |
+| :---: | :---: | :--- | :---: |
+| **Stage 0** | `0–10` | Core protocol `777`, auth, proxy forwarding, parallel worldgen, BFS lighting, Anvil `.mca`, regionized `20 TPS`, `wgpu` renderer, greedy mesher, Lua scripting | **Done** |
+| **Stage 1** | `11–18` | Playable survival: mining/durability, mouse GUIs, runtime datapacks & Recipe Book, block models/AO, cellular fluids, `.ogg` audio/skins, menus/`F3`, enchanting/farming | **Done** |
+| **Stage 2** | `19–25` | Brewing (`19` Done), vehicles/mounts/fishing (`20` Done), The Nether (`21` Done), Shared Core Extraction (`22` Done), **Wither/Smithing/Beacons (`23`)**, The End & Dragon (`24`), Outer End & Elytra (`25`) | **In Progress (`19–22` Done)** |
+| **Stage 3** | `26–28` | Redstone signal graph, pistons (`12`-block solver), hoppers/crafter, explosions & physics entities | Planned |
+| **Stage 4** | `29–33` | Multi-noise `50+` biomes, core structures, villages/raids, ocean monuments, Deep Dark/Warden & Trial Chambers | Planned |
+| **Stage 5** | `34–37` | All `161` entities & `128` particles, utility blocks, creative/Brigadier/HUD, resource packs/i18n & sandboxed WASM Plugin SDK v2 | Planned |
+| **Stage 6** | `38–40` | SIMD server/client optimization, differential parity/fuzzing, tagged `v0.1.0` releases & `solara-launcher` wiring | Planned |
 
 ---
 
-## Documentation Index
+## Documentation
 
-- [`ARCHITECTURE.md`](./ARCHITECTURE.md) — Monorepo crate graph, concurrency model, and binary split
-- [`DECISIONS.md`](./DECISIONS.md) — Architecture Decision Records (ADRs)
-- [`FEATURES.md`](./FEATURES.md) — Implemented features across client and server
-- [`PHASES.md`](./PHASES.md) — Unified `Phase 0–40` completion tracker
-- [`ROADMAP.md`](./ROADMAP.md) — 7-stage roadmap toward full Java Edition parity
-- [`SECURITY.md`](./SECURITY.md) — Input invariants, auth, proxy forwarding, and asset safety
-- [`BRANDING.md`](./BRANDING.md) — Branding and trademark compliance rules
-- [`CHANGELOG.md`](./CHANGELOG.md) — Release and development history
-- [`TESTING.md`](./TESTING.md) — Verification commands, CI checks, and test scope
+| Document | Description |
+| :--- | :--- |
+| [`ARCHITECTURE.md`](./ARCHITECTURE.md) | Crate dependency graph, concurrency separation, and protocol boundaries |
+| [`FEATURES.md`](./FEATURES.md) | Full checklist of implemented client and server systems |
+| [`PHASES.md`](./PHASES.md) | Detailed breakdown of all `41` unified phases (`0–40`) |
+| [`ROADMAP.md`](./ROADMAP.md) | 7-stage delivery plan and cross-platform release strategy |
+| [`DECISIONS.md`](./DECISIONS.md) | Architecture Decision Records (ADRs) |
+| [`SECURITY.md`](./SECURITY.md) | Untrusted input invariants, cryptography, and remote asset safety |
+| [`TESTING.md`](./TESTING.md) | Mandatory local quality gates, CI matrix, and release workflow |
+| [`BRANDING.md`](./BRANDING.md) | Trademark, naming, and Mojang asset separation guidelines |
+| [`CHANGELOG.md`](./CHANGELOG.md) | Milestone and development history |
+| [`docs/`](./docs/) | Deep dives on rendering pipeline, server tuning, EULA compliance, and Plugin SDK |
 
 ---
 
 ## License
 
-Licensed under the **GNU General Public License v3.0 only (`GPL-3.0-only`)**. See [`LICENSE`](./LICENSE).
+Licensed under the **GNU General Public License v3.0 only (`GPL-3.0-only`)**. See [`LICENSE`](./LICENSE) for full terms.
