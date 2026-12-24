@@ -109,9 +109,11 @@ pub fn encode_set_time_26_3(game_time: i64, day_time: i64, rate: f32) -> Vec<u8>
 }
 
 pub use solara_protocol::packets::{
-    DATA_COMPONENT_CUSTOM_NAME_ID, DATA_COMPONENT_DAMAGE_ID, DATA_COMPONENT_ENCHANTMENTS_ID,
-    DATA_COMPONENT_POTION_CONTENTS_ID, DATA_COMPONENT_REPAIR_COST_ID,
-    DATA_COMPONENT_STORED_ENCHANTMENTS_ID,
+    BOSS_FLAG_CREATE_FOG, BOSS_FLAG_DARKEN_SCREEN, BOSS_FLAG_PLAY_MUSIC, BossBarColor,
+    BossBarOverlay, DATA_COMPONENT_CUSTOM_NAME_ID, DATA_COMPONENT_DAMAGE_ID,
+    DATA_COMPONENT_ENCHANTMENTS_ID, DATA_COMPONENT_POTION_CONTENTS_ID,
+    DATA_COMPONENT_REPAIR_COST_ID, DATA_COMPONENT_STORED_ENCHANTMENTS_ID, DATA_COMPONENT_TRIM_ID,
+    decode_set_beacon, encode_set_beacon,
 };
 
 /// Full wire view of an `ItemStack` carrying MC `26.3` item data components.
@@ -122,6 +124,7 @@ pub struct WireItemStack<'a> {
     pub damage: u16,
     pub repair_cost: u8,
     pub potion_id: Option<u8>,
+    pub trim: Option<(u8, u8)>,
     pub enchantments: &'a [(u8, u8)],
     pub stored_enchantments: bool,
     pub custom_name: Option<&'a str>,
@@ -134,6 +137,7 @@ impl<'a> WireItemStack<'a> {
         damage: 0,
         repair_cost: 0,
         potion_id: None,
+        trim: None,
         enchantments: &[],
         stored_enchantments: false,
         custom_name: None,
@@ -141,7 +145,8 @@ impl<'a> WireItemStack<'a> {
 }
 
 /// Writes MC `26.3` `ItemStack.OPTIONAL_STREAM_CODEC` including `damage` (`3`), `custom_name` (`6`),
-/// `enchantments` (`13`) / `stored_enchantments` (`45`), `repair_cost` (`19`), and `potion_contents` (`53`).
+/// `enchantments` (`13`) / `stored_enchantments` (`45`), `repair_cost` (`19`), `potion_contents` (`53`),
+/// and `trim` (`58`).
 pub fn write_optional_item_stack_full(w: &mut PacketWriter, stack: WireItemStack<'_>) {
     if stack.item_id == 0 || stack.count == 0 {
         w.write_varint(0);
@@ -155,11 +160,13 @@ pub fn write_optional_item_stack_full(w: &mut PacketWriter, stack: WireItemStack
     let has_ench = !stack.enchantments.is_empty();
     let has_repair = stack.repair_cost > 0;
     let has_potion = stack.potion_id.is_some();
+    let has_trim = stack.trim.is_some();
     let added = i32::from(has_damage)
         + i32::from(has_name)
         + i32::from(has_ench)
         + i32::from(has_repair)
-        + i32::from(has_potion);
+        + i32::from(has_potion)
+        + i32::from(has_trim);
 
     w.write_varint(added);
     w.write_varint(0); // removed = 0
@@ -201,6 +208,52 @@ pub fn write_optional_item_stack_full(w: &mut PacketWriter, stack: WireItemStack
         w.write_varint(0); // List<MobEffectInstance> custom_effects
         w.write_bool(false); // Optional<String> custom_name
     }
+    if let Some((mat_id, pat_id)) = stack.trim {
+        w.write_varint(DATA_COMPONENT_TRIM_ID);
+        w.write_varint(i32::from(mat_id));
+        w.write_varint(i32::from(pat_id));
+    }
+}
+
+/// Encodes MC `26.3` `ClientboundBossEventPacket` (`s2c::BOSS_EVENT = 0x09`) ADD operation.
+pub fn encode_boss_event_add(
+    uuid: uuid::Uuid,
+    title: &str,
+    progress: f32,
+    color: BossBarColor,
+    overlay: BossBarOverlay,
+    flags: u8,
+) -> Vec<u8> {
+    let mut w = PacketWriter::with_capacity(32 + title.len());
+    w.write_uuid(uuid);
+    w.write_varint(0); // OperationType.ADD
+    w.write_u8(0x08); // TAG_String network NBT Component
+    let bytes = title.as_bytes();
+    let len = bytes.len().min(u16::MAX as usize);
+    w.write_u16(len as u16);
+    w.write_slice(&bytes[..len]);
+    w.write_f32(progress.clamp(0.0, 1.0));
+    w.write_varint(color as i32);
+    w.write_varint(overlay as i32);
+    w.write_u8(flags);
+    w.into_inner()
+}
+
+/// Encodes `ClientboundBossEventPacket` REMOVE operation.
+pub fn encode_boss_event_remove(uuid: uuid::Uuid) -> Vec<u8> {
+    let mut w = PacketWriter::with_capacity(18);
+    w.write_uuid(uuid);
+    w.write_varint(1); // OperationType.REMOVE
+    w.into_inner()
+}
+
+/// Encodes `ClientboundBossEventPacket` UPDATE_PROGRESS operation.
+pub fn encode_boss_event_progress(uuid: uuid::Uuid, progress: f32) -> Vec<u8> {
+    let mut w = PacketWriter::with_capacity(22);
+    w.write_uuid(uuid);
+    w.write_varint(2); // OperationType.UPDATE_PROGRESS
+    w.write_f32(progress.clamp(0.0, 1.0));
+    w.into_inner()
 }
 
 /// Encodes `ClientboundSetPlayerInventoryPacket` (`0x6E`) with full MC `26.3` item components.
@@ -1039,6 +1092,7 @@ mod tests {
                 enchantments: &[(8, 4), (40, 3)],
                 stored_enchantments: false,
                 custom_name: Some("Star Pick"),
+                ..Default::default()
             },
         );
         let mut fr = PacketReader::new(&full_pkt);

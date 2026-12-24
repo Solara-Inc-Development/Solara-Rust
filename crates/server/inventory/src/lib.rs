@@ -7,6 +7,7 @@ pub mod enchantments;
 pub mod item_stack;
 pub mod player_inventory;
 pub mod recipes;
+pub mod smithing;
 
 pub use brewing::{brew_transform, is_brewing_fuel, is_brewing_reagent, is_potion_bottle};
 pub use container::{ClickMode, MenuKind, WindowSlotView, match_crafting_grid};
@@ -19,6 +20,7 @@ pub use enchantments::{
 };
 pub use item_stack::{ItemStack, ToolCategory, ToolTier};
 pub use player_inventory::PlayerInventory;
+pub use smithing::{compute_smithing_output, netherite_upgrade_target};
 
 #[cfg(test)]
 mod tests {

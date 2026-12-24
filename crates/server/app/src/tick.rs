@@ -14,10 +14,11 @@ use server_protocol::entities::{
 };
 use server_protocol::generated_packets;
 use server_protocol::survival::{
-    encode_block_destruction, encode_container_set_data, encode_container_set_slot_full,
-    encode_hurt_animation, encode_level_event, encode_move_vehicle, encode_remove_mob_effect,
-    encode_set_experience, encode_set_health, encode_set_player_inventory_slot_full,
-    encode_set_time_26_3, encode_take_item_entity, encode_update_mob_effect,
+    encode_block_destruction, encode_boss_event_progress, encode_boss_event_remove,
+    encode_container_set_data, encode_container_set_slot_full, encode_hurt_animation,
+    encode_level_event, encode_move_vehicle, encode_remove_mob_effect, encode_set_experience,
+    encode_set_health, encode_set_player_inventory_slot_full, encode_set_time_26_3,
+    encode_take_item_entity, encode_update_mob_effect,
 };
 use server_world::farming::{inspect_crop_state, is_farmland_state, step_farming_random_tick};
 use server_world::terrain::worker_threads;
@@ -406,6 +407,65 @@ pub fn run_parallel_region_tick(
         state.world.broadcast_all(
             generated_packets::play::clientbound::REMOVE_ENTITIES,
             encode_remove_entities(&[orb_id]),
+        );
+    }
+    for (bpos, loot_id, loot_cnt) in outcome.barter_drops {
+        let drop_eid = state
+            .next_entity_id
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let drop = state.world.spawn_item_drop(
+            drop_eid,
+            loot_id,
+            loot_cnt,
+            [bpos[0], bpos[1] + 1.0, bpos[2]],
+        );
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::ADD_ENTITY,
+            encode_add_entity(
+                drop.entity_id,
+                drop.uuid,
+                server_entity::WorldItemDrop::PROTOCOL_ENTITY_TYPE,
+                drop.position,
+                0.0,
+                0.0,
+            ),
+        );
+    }
+    for fb in outcome.spawned_fireballs {
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::ADD_ENTITY,
+            encode_add_entity(
+                fb.entity_id,
+                fb.uuid,
+                fb.kind.protocol_entity_type(),
+                fb.position,
+                0.0,
+                0.0,
+            ),
+        );
+    }
+    for fb in outcome.moved_fireballs {
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::TELEPORT_ENTITY,
+            encode_teleport_entity(fb.entity_id, fb.position, 0.0, 0.0, false),
+        );
+    }
+    if !outcome.removed_fireballs.is_empty() {
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::REMOVE_ENTITIES,
+            encode_remove_entities(&outcome.removed_fireballs),
+        );
+    }
+    for (boss_uuid, progress) in outcome.boss_bar_progress {
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::BOSS_EVENT,
+            encode_boss_event_progress(boss_uuid, progress),
+        );
+    }
+    for boss_uuid in outcome.boss_bar_removals {
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::BOSS_EVENT,
+            encode_boss_event_remove(boss_uuid),
         );
     }
     for pid in outcome.levelup_players {

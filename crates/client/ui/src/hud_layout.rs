@@ -70,6 +70,7 @@ pub struct UiSlotDisplay {
     pub side_color: [u8; 4],
     pub enchanted: bool,
     pub potion_id: Option<u8>,
+    pub trim: Option<(u8, u8)>,
     pub ench_count: u8,
     pub enchants: [(u8, u8); MAX_UI_ENCHANTMENTS],
     pub custom_name_len: u8,
@@ -133,6 +134,8 @@ pub enum ContainerMenuKind {
     Enchantment,
     Anvil,
     Grindstone,
+    Smithing,
+    Beacon,
     Mount {
         columns: u8,
     },
@@ -144,12 +147,14 @@ impl ContainerMenuKind {
             2 => Some(Self::Chest),
             5 => Some(Self::DoubleChest),
             8 => Some(Self::Anvil),
+            9 => Some(Self::Beacon),
             10 => Some(Self::BlastFurnace),
             11 => Some(Self::BrewingStand),
             12 => Some(Self::Crafting),
             13 => Some(Self::Enchantment),
             14 => Some(Self::Furnace),
             15 => Some(Self::Grindstone),
+            21 => Some(Self::Smithing),
             22 => Some(Self::Smoker),
             _ => None,
         }
@@ -160,8 +165,10 @@ impl ContainerMenuKind {
             Self::Player | Self::Crafting => 46,
             Self::Chest => 63,
             Self::DoubleChest => 90,
+            Self::Beacon => 37,
             Self::Enchantment => 38,
             Self::BrewingStand => 41,
+            Self::Smithing => 40,
             Self::Anvil | Self::Grindstone | Self::Furnace | Self::Smoker | Self::BlastFurnace => {
                 39
             }
@@ -174,6 +181,18 @@ impl ContainerMenuKind {
 pub enum ContainerExtraHit {
     EnchantButton(usize),
     AnvilRenameBox,
+    BeaconPrimary(u32),
+    BeaconSecondary(u32),
+    BeaconConfirm,
+    BeaconCancel,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct BossBarView {
+    pub title: String,
+    pub progress: f32,
+    pub color: [u8; 4],
+    pub notches: u8,
 }
 
 #[derive(Debug, Clone)]
@@ -309,6 +328,9 @@ pub struct ContainerWindowModel {
     pub anvil_cost: i16,        // CONTAINER_SET_DATA 0
     pub anvil_rename_text: String,
     pub anvil_rename_focused: bool,
+    pub beacon_data: [i16; 3], // [levels, primary, secondary]
+    pub beacon_sel_primary: Option<u32>,
+    pub beacon_sel_secondary: Option<u32>,
     pub glint_time: f32,
     pub cursor_px: [f32; 2],
     pub hovered_slot: Option<usize>,
@@ -405,6 +427,18 @@ pub fn container_slot_rects(sw: f32, sh: f32, menu: ContainerMenuKind) -> Vec<(u
             out.push((2, [gx + 250.0, cy, cell, cell])); // output
             py + 168.0
         }
+        ContainerMenuKind::Beacon => {
+            out.push((0, [gx + 158.0, py + 122.0, cell, cell])); // payment ingot/gem
+            py + 168.0
+        }
+        ContainerMenuKind::Smithing => {
+            let cy = py + 76.0;
+            out.push((0, [gx + 28.0, cy, cell, cell])); // template
+            out.push((1, [gx + 86.0, cy, cell, cell])); // base gear
+            out.push((2, [gx + 144.0, cy, cell, cell])); // addition material
+            out.push((3, [gx + 244.0, cy, cell, cell])); // upgraded/trimmed output
+            py + 168.0
+        }
         ContainerMenuKind::Grindstone => {
             let cy = py + 42.0;
             out.push((0, [gx + 76.0, cy, cell, cell])); // top input
@@ -498,7 +532,9 @@ pub fn container_slot_rects(sw: f32, sh: f32, menu: ContainerMenuKind) -> Vec<(u
         ContainerMenuKind::Crafting => 10,
         ContainerMenuKind::Chest => 27,
         ContainerMenuKind::DoubleChest => 54,
+        ContainerMenuKind::Beacon => 1,
         ContainerMenuKind::Enchantment => 2,
+        ContainerMenuKind::Smithing => 4,
         ContainerMenuKind::BrewingStand => 5,
         ContainerMenuKind::Anvil
         | ContainerMenuKind::Grindstone
@@ -593,6 +629,31 @@ pub fn hit_test_container_extra(
             } else {
                 None
             }
+        }
+        ContainerMenuKind::Beacon => {
+            let [px, py, _pw, _ph] = container_panel_bounds(sw, sh, ContainerMenuKind::Beacon);
+            let buttons: &[(u32, [f32; 4])] = &[
+                (0, [px + 34.0, py + 44.0, 56.0, 26.0]),  // Speed
+                (2, [px + 96.0, py + 44.0, 56.0, 26.0]),  // Haste
+                (10, [px + 34.0, py + 76.0, 56.0, 26.0]), // Resistance
+                (7, [px + 96.0, py + 76.0, 56.0, 26.0]),  // Jump
+                (4, [px + 158.0, py + 76.0, 56.0, 26.0]), // Strength
+            ];
+            for &(eff, rect) in buttons {
+                if point_in_rect(cursor, rect) {
+                    return Some(ContainerExtraHit::BeaconPrimary(eff));
+                }
+            }
+            if point_in_rect(cursor, [px + 252.0, py + 44.0, 118.0, 26.0]) {
+                return Some(ContainerExtraHit::BeaconSecondary(9)); // Regeneration
+            }
+            if point_in_rect(cursor, [px + 252.0, py + 122.0, 62.0, 30.0]) {
+                return Some(ContainerExtraHit::BeaconConfirm);
+            }
+            if point_in_rect(cursor, [px + 322.0, py + 122.0, 62.0, 30.0]) {
+                return Some(ContainerExtraHit::BeaconCancel);
+            }
+            None
         }
         _ => None,
     }
@@ -823,6 +884,7 @@ pub struct HudModel {
     pub chunk_count: usize,
     pub entity_count: usize,
     pub effect_badges: Vec<(String, [u8; 4])>,
+    pub boss_bars: Vec<BossBarView>,
     pub chat_lines: Vec<String>,
     pub container: ContainerWindowModel,
 }
@@ -867,6 +929,7 @@ impl Default for HudModel {
             chunk_count: 0,
             entity_count: 0,
             effect_badges: Vec::new(),
+            boss_bars: Vec::new(),
             chat_lines: Vec::new(),
             container: ContainerWindowModel::default(),
         }
@@ -1163,6 +1226,41 @@ pub fn build_full_ui_vertices(m: &HudModel) -> Vec<UiVertex> {
             "[F3] DEBUG  [E] INV  [T] CHAT  [F] WALK/FLY  [ESC] MENU",
             [176, 192, 218, 235],
         );
+    }
+
+    // 1a. Top-Center Boss Bars (Wither, Ender Dragon, Raids)
+    for (b_idx, bar) in m.boss_bars.iter().take(4).enumerate() {
+        let bw = 364.0f32.min(sw - 64.0);
+        let bh = 10.0f32;
+        let bx = ((sw - bw) * 0.5).floor();
+        let by = 22.0 + (b_idx as f32) * 32.0;
+        let title_x = bx + (bw - (bar.title.len() as f32) * 9.0) * 0.5;
+        push_text_px(
+            &mut out,
+            (sw, sh),
+            (title_x.max(bx), by - 14.0),
+            1.65,
+            &bar.title,
+            [246, 240, 255, 255],
+        );
+        push_rect_px(
+            &mut out,
+            sw,
+            sh,
+            [bx - 2.0, by - 2.0, bw + 4.0, bh + 4.0],
+            [18, 12, 22, 225],
+        );
+        push_rect_px(&mut out, sw, sh, [bx, by, bw, bh], [48, 36, 56, 220]);
+        let fill = bw * bar.progress.clamp(0.0, 1.0);
+        if fill > 0.5 {
+            push_rect_px(&mut out, sw, sh, [bx, by, fill, bh], bar.color);
+        }
+        if bar.notches > 0 {
+            for n in 1..bar.notches {
+                let nx = bx + bw * (f32::from(n) / f32::from(bar.notches));
+                push_rect_px(&mut out, sw, sh, [nx, by, 2.0, bh], [18, 12, 22, 220]);
+            }
+        }
     }
 
     // 1b. Top-Right Active Status Potion Effect Badges
@@ -1990,6 +2088,159 @@ pub fn build_full_ui_vertices(m: &HudModel) -> Vec<UiVertex> {
             }
         }
 
+        // Smithing Table GUI decorations (Netherite upgrade + Armor Trims)
+        if m.container.menu == ContainerMenuKind::Smithing {
+            push_text_px(
+                &mut out,
+                (sw, sh),
+                (px + 28.0, py + 44.0),
+                1.45,
+                "UPGRADE / TRIM GEAR",
+                [214, 198, 246, 245],
+            );
+            push_text_px(
+                &mut out,
+                (sw, sh),
+                (px + 42.0, py + 122.0),
+                1.1,
+                "TMPL",
+                [168, 174, 192, 235],
+            );
+            push_text_px(
+                &mut out,
+                (sw, sh),
+                (px + 100.0, py + 122.0),
+                1.1,
+                "GEAR",
+                [168, 174, 192, 235],
+            );
+            push_text_px(
+                &mut out,
+                (sw, sh),
+                (px + 158.0, py + 122.0),
+                1.1,
+                "MATL",
+                [168, 174, 192, 235],
+            );
+            push_text_px(
+                &mut out,
+                (sw, sh),
+                (px + 216.0, py + 90.0),
+                1.9,
+                "->",
+                [218, 200, 246, 245],
+            );
+        }
+
+        // Beacon Power Selection GUI
+        if m.container.menu == ContainerMenuKind::Beacon {
+            let lvls = m.container.beacon_data[0].max(0) as u8;
+            push_text_px(
+                &mut out,
+                (sw, sh),
+                (px + 34.0, py + 24.0),
+                1.25,
+                &format!("PRIMARY (LVL {lvls})"),
+                [218, 244, 246, 245],
+            );
+            push_text_px(
+                &mut out,
+                (sw, sh),
+                (px + 252.0, py + 24.0),
+                1.25,
+                "SECONDARY (LVL 4)",
+                [218, 244, 246, 245],
+            );
+            let buttons: &[(u32, u8, &str, [f32; 4])] = &[
+                (0, 1, "SPD", [px + 34.0, py + 44.0, 56.0, 26.0]),
+                (2, 1, "HST", [px + 96.0, py + 44.0, 56.0, 26.0]),
+                (10, 2, "RES", [px + 34.0, py + 76.0, 56.0, 26.0]),
+                (7, 2, "JMP", [px + 96.0, py + 76.0, 56.0, 26.0]),
+                (4, 3, "STR", [px + 158.0, py + 76.0, 56.0, 26.0]),
+            ];
+            for &(eff, req, label, rect) in buttons {
+                let unlocked = lvls >= req;
+                let selected = m.container.beacon_sel_primary == Some(eff);
+                let bg = if selected {
+                    [58, 174, 186, 250]
+                } else if unlocked {
+                    [62, 74, 88, 240]
+                } else {
+                    [38, 42, 48, 220]
+                };
+                push_rect_px(&mut out, sw, sh, rect, bg);
+                push_text_px(
+                    &mut out,
+                    (sw, sh),
+                    (rect[0] + 10.0, rect[1] + 7.0),
+                    1.2,
+                    label,
+                    if unlocked {
+                        [240, 252, 255, 255]
+                    } else {
+                        [120, 126, 134, 200]
+                    },
+                );
+            }
+            let sec_unlocked = lvls >= 4;
+            let sec_sel = m.container.beacon_sel_secondary == Some(9);
+            push_rect_px(
+                &mut out,
+                sw,
+                sh,
+                [px + 252.0, py + 44.0, 118.0, 26.0],
+                if sec_sel {
+                    [204, 82, 168, 250]
+                } else if sec_unlocked {
+                    [62, 74, 88, 240]
+                } else {
+                    [38, 42, 48, 220]
+                },
+            );
+            push_text_px(
+                &mut out,
+                (sw, sh),
+                (px + 266.0, py + 51.0),
+                1.2,
+                "REGEN",
+                if sec_unlocked {
+                    [255, 232, 246, 255]
+                } else {
+                    [120, 126, 134, 200]
+                },
+            );
+            push_rect_px(
+                &mut out,
+                sw,
+                sh,
+                [px + 252.0, py + 122.0, 62.0, 30.0],
+                [52, 162, 78, 245],
+            );
+            push_text_px(
+                &mut out,
+                (sw, sh),
+                (px + 266.0, py + 131.0),
+                1.2,
+                "OK",
+                [242, 255, 242, 255],
+            );
+            push_rect_px(
+                &mut out,
+                sw,
+                sh,
+                [px + 322.0, py + 122.0, 62.0, 30.0],
+                [168, 62, 62, 245],
+            );
+            push_text_px(
+                &mut out,
+                (sw, sh),
+                (px + 332.0, py + 131.0),
+                1.2,
+                "CLR",
+                [255, 242, 242, 255],
+            );
+        }
+
         // Grindstone wheel emblem + output arrow
         if m.container.menu == ContainerMenuKind::Grindstone {
             push_rect_px(
@@ -2246,6 +2497,17 @@ pub fn build_full_ui_vertices(m: &HudModel) -> Vec<UiVertex> {
                 .collect();
             if s.enchanted && ench_lines.is_empty() {
                 ench_lines.push("ENCHANTED".to_owned());
+            }
+            if let Some((mat_id, pat_id)) = s.trim {
+                let pat = solara_data::trim_pattern_name(pat_id).unwrap_or("TRIM");
+                let mat = solara_data::trim_material_info(mat_id)
+                    .map(|(n, _)| n)
+                    .unwrap_or("MATERIAL");
+                ench_lines.push(format!(
+                    "TRIM: {} ({})",
+                    pat.to_ascii_uppercase(),
+                    mat.to_ascii_uppercase()
+                ));
             }
             let max_chars = title_line
                 .len()

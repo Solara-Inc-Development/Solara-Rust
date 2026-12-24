@@ -55,19 +55,21 @@ use server_protocol::packets::{
     LoginKeyC2s, ProfileProperty, ServerStatusJson, offline_player_uuid, parse_bungeecord_address,
 };
 use server_protocol::survival::{
+    BOSS_FLAG_CREATE_FOG, BOSS_FLAG_DARKEN_SCREEN, BossBarColor, BossBarOverlay,
     CLIENT_CMD_PERFORM_RESPAWN, PlayerInputFlags, RecipeBookAddEntry, RecipeBookSettings,
     RecipeDisplay, SlotDisplay, WireItemStack, decode_attack_entity, decode_client_command,
     decode_command_suggestion, decode_container_button_click, decode_container_click,
     decode_container_close, decode_interact_entity, decode_move_vehicle, decode_paddle_boat,
     decode_place_recipe, decode_player_command, decode_recipe_book_change_settings,
-    decode_recipe_book_seen_recipe, decode_rename_item, decode_use_item_rot, encode_animate,
-    encode_block_destruction, encode_command_suggestions, encode_container_close,
-    encode_container_set_content_full, encode_container_set_data, encode_container_set_slot_full,
-    encode_entity_event, encode_hurt_animation, encode_level_event, encode_mount_screen_open,
-    encode_open_screen, encode_place_ghost_recipe, encode_recipe_book_add,
-    encode_recipe_book_settings, encode_remove_mob_effect, encode_respawn, encode_set_experience,
-    encode_set_health, encode_set_player_inventory_slot_full, encode_set_time_26_3,
-    encode_update_mob_effect, player_command_action,
+    decode_recipe_book_seen_recipe, decode_rename_item, decode_set_beacon, decode_use_item_rot,
+    encode_animate, encode_block_destruction, encode_boss_event_add, encode_boss_event_remove,
+    encode_command_suggestions, encode_container_close, encode_container_set_content_full,
+    encode_container_set_data, encode_container_set_slot_full, encode_entity_event,
+    encode_hurt_animation, encode_level_event, encode_mount_screen_open, encode_open_screen,
+    encode_place_ghost_recipe, encode_recipe_book_add, encode_recipe_book_settings,
+    encode_remove_mob_effect, encode_respawn, encode_set_experience, encode_set_health,
+    encode_set_player_inventory_slot_full, encode_set_time_26_3, encode_update_mob_effect,
+    player_command_action,
 };
 use server_protocol::velocity::{
     VELOCITY_MAX_SUPPORTED_VERSION, VELOCITY_PLAYER_INFO_CHANNEL, verify_velocity_player_info,
@@ -1135,6 +1137,19 @@ async fn execute_command(
                     0.0,
                 ),
             );
+            if mob.kind == MobKind::Wither {
+                state.world.broadcast_all(
+                    s2c::BOSS_EVENT,
+                    encode_boss_event_add(
+                        mob.uuid,
+                        "Wither",
+                        1.0,
+                        BossBarColor::Purple,
+                        BossBarOverlay::Progress,
+                        BOSS_FLAG_DARKEN_SCREEN | BOSS_FLAG_CREATE_FOG,
+                    ),
+                );
+            }
             if mob.kind.is_equine() {
                 state.world.broadcast_all(
                     s2c::SET_ENTITY_DATA,
@@ -2204,6 +2219,19 @@ async fn handle_play(
                 ),
             )
             .await?;
+            if mob.kind == MobKind::Wither {
+                state.world.broadcast_all(
+                    s2c::BOSS_EVENT,
+                    encode_boss_event_add(
+                        mob.uuid,
+                        "Wither",
+                        1.0,
+                        BossBarColor::Purple,
+                        BossBarOverlay::Progress,
+                        BOSS_FLAG_DARKEN_SCREEN | BOSS_FLAG_CREATE_FOG,
+                    ),
+                );
+            }
             if mob.kind.is_equine() {
                 conn.send_packet(
                     s2c::SET_ENTITY_DATA,
@@ -2688,6 +2716,12 @@ async fn handle_play(
                                         encode_hurt_animation(mob.entity_id, hurt_yaw),
                                     );
                                     if died {
+                                        if mob.kind == MobKind::Wither {
+                                            state.world.broadcast_all(
+                                                s2c::BOSS_EVENT,
+                                                encode_boss_event_remove(mob.uuid),
+                                            );
+                                        }
                                         state.world.broadcast_all(
                                             s2c::REMOVE_ENTITIES,
                                             encode_remove_entities(&[mob.entity_id]),
@@ -3802,6 +3836,8 @@ async fn handle_play(
                                         | "minecraft:chipped_anvil"
                                         | "minecraft:damaged_anvil" => Some(MenuKind::Anvil),
                                         "minecraft:grindstone" => Some(MenuKind::Grindstone),
+                                        "minecraft:smithing_table" => Some(MenuKind::Smithing),
+                                        "minecraft:beacon" => Some(MenuKind::Beacon),
                                         _ => None,
                                     }
                                 } else {
@@ -4510,6 +4546,53 @@ async fn handle_play(
                                                             z: epos.2.div_euclid(16),
                                                         });
                                                     }
+                                                    let placed_name =
+                                                        generated_blocks::block_by_state_id(est)
+                                                            .map(|b| b.name)
+                                                            .unwrap_or("");
+                                                    if matches!(
+                                                        placed_name,
+                                                        "minecraft:wither_skeleton_skull"
+                                                            | "minecraft:wither_skeleton_wall_skull"
+                                                    ) {
+                                                        let weid = state
+                                                            .next_entity_id
+                                                            .fetch_add(1, Ordering::Relaxed);
+                                                        if let Some((wither, cleared)) =
+                                                            state.world.try_summon_wither(epos, weid)
+                                                        {
+                                                            let air = generated_blocks::default_state::AIR;
+                                                            for &(cx, cy, cz) in &cleared {
+                                                                state.world.broadcast_all(
+                                                                    s2c::BLOCK_UPDATE,
+                                                                    encode_block_update(cx, cy, cz, air),
+                                                                );
+                                                            }
+                                                            state.world.broadcast_all(
+                                                                s2c::ADD_ENTITY,
+                                                                encode_add_entity(
+                                                                    wither.entity_id,
+                                                                    wither.uuid,
+                                                                    wither.kind.protocol_entity_type(),
+                                                                    wither.position,
+                                                                    wither.yaw_deg,
+                                                                    0.0,
+                                                                ),
+                                                            );
+                                                            state.world.broadcast_all(
+                                                                s2c::BOSS_EVENT,
+                                                                encode_boss_event_add(
+                                                                    wither.uuid,
+                                                                    "Wither",
+                                                                    1.0,
+                                                                    BossBarColor::Purple,
+                                                                    BossBarOverlay::Progress,
+                                                                    BOSS_FLAG_DARKEN_SCREEN
+                                                                        | BOSS_FLAG_CREATE_FOG,
+                                                                ),
+                                                            );
+                                                        }
+                                                    }
                                                 }
                                             }
                                             for cpos in relight_chunks {
@@ -4776,6 +4859,32 @@ async fn handle_play(
                                 .await?;
                             }
                         }
+                        c2s::SET_BEACON => {
+                            let mut r = PacketReader::new(&payload);
+                            let (primary, secondary) = decode_set_beacon(&mut r)?;
+                            if let Some((cid, state_id, data, payment_after)) = state
+                                .world
+                                .apply_player_set_beacon(entity_id, primary, secondary)
+                            {
+                                conn.send_packet(
+                                    s2c::CONTAINER_SET_SLOT,
+                                    &encode_container_set_slot_full(
+                                        cid,
+                                        state_id,
+                                        0,
+                                        to_wire_item(&payment_after),
+                                    ),
+                                )
+                                .await?;
+                                for (prop_id, val) in data.into_iter().enumerate() {
+                                    conn.send_packet(
+                                        s2c::CONTAINER_SET_DATA,
+                                        &encode_container_set_data(cid, prop_id as i16, val),
+                                    )
+                                    .await?;
+                                }
+                            }
+                        }
                         c2s::RENAME_ITEM => {
                             let mut r = PacketReader::new(&payload);
                             let new_name = decode_rename_item(&mut r)?;
@@ -5029,6 +5138,21 @@ async fn handle_play(
                                                         snap.state_id,
                                                         &wire,
                                                         to_wire_item(&ItemStack::EMPTY),
+                                                    ),
+                                                )
+                                                .await?;
+                                            }
+                                        }
+                                        MobInteractOutcome::StartedBarter {
+                                            mob_id: _,
+                                            updated_held,
+                                        } => {
+                                            if let Some((slot, st)) = updated_held {
+                                                conn.send_packet(
+                                                    s2c::SET_PLAYER_INVENTORY,
+                                                    &encode_set_player_inventory_slot_full(
+                                                        slot,
+                                                        to_wire_item(&st),
                                                     ),
                                                 )
                                                 .await?;

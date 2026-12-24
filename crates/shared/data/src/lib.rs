@@ -67,6 +67,18 @@ pub const fn entity_hitbox(entity_type: u32) -> (f32, f32) {
         | generated_entities::id::ZOMBIE_HORSE => (1.3964844, 1.6),
         generated_entities::id::FISHING_BOBBER => (0.25, 0.25),
         generated_entities::id::LEASH_KNOT => (0.375, 0.5),
+        generated_entities::id::BLAZE => (0.6, 1.8),
+        generated_entities::id::GHAST => (4.0, 4.0),
+        generated_entities::id::PIGLIN
+        | generated_entities::id::PIGLIN_BRUTE
+        | generated_entities::id::ZOMBIFIED_PIGLIN => (0.6, 1.95),
+        generated_entities::id::HOGLIN | generated_entities::id::ZOGLIN => (1.3964844, 1.4),
+        generated_entities::id::WITHER_SKELETON => (0.7, 2.4),
+        generated_entities::id::WITHER => (0.9, 3.5),
+        generated_entities::id::WITHER_SKULL | generated_entities::id::SMALL_FIREBALL => {
+            (0.3125, 0.3125)
+        }
+        generated_entities::id::FIREBALL => (1.0, 1.0),
         _ => (0.8, 1.5),
     }
 }
@@ -361,6 +373,135 @@ pub fn item_tool_spec(item_id: u32) -> (ToolCategory, ToolTier, f32) {
         (ToolTier::None, 1.0)
     };
     (cat, tier, speed)
+}
+
+/// Official MC `26.3` `minecraft:trim_material` registry entries in protocol order (`0..=10`).
+pub const TRIM_MATERIALS: &[(&str, [u8; 4])] = &[
+    ("amethyst", [154, 92, 198, 255]),
+    ("copper", [180, 104, 77, 255]),
+    ("diamond", [110, 236, 210, 255]),
+    ("emerald", [17, 160, 54, 255]),
+    ("gold", [222, 177, 45, 255]),
+    ("iron", [236, 236, 236, 255]),
+    ("lapis", [65, 110, 151, 255]),
+    ("netherite", [98, 88, 89, 255]),
+    ("quartz", [227, 212, 196, 255]),
+    ("redstone", [151, 22, 7, 255]),
+    ("resin", [252, 120, 18, 255]),
+];
+
+/// Official MC `26.3` `minecraft:trim_pattern` registry entries in protocol order (`0..=17`).
+pub const TRIM_PATTERNS: &[&str] = &[
+    "bolt",
+    "coast",
+    "dune",
+    "eye",
+    "flow",
+    "host",
+    "raiser",
+    "rib",
+    "sentry",
+    "shaper",
+    "silence",
+    "snout",
+    "spire",
+    "tide",
+    "vex",
+    "ward",
+    "wayfinder",
+    "wild",
+];
+
+#[inline]
+pub fn trim_material_info(material_id: u8) -> Option<(&'static str, [u8; 4])> {
+    TRIM_MATERIALS.get(usize::from(material_id)).copied()
+}
+
+#[inline]
+pub fn trim_pattern_name(pattern_id: u8) -> Option<&'static str> {
+    TRIM_PATTERNS.get(usize::from(pattern_id)).copied()
+}
+
+/// Maps a Vanilla trim material item ID to its `minecraft:trim_material` protocol index (`0..=10`).
+pub const fn trim_material_from_item(item_id: u32) -> Option<u8> {
+    match item_id {
+        generated_items::id::AMETHYST_SHARD => Some(0),
+        generated_items::id::COPPER_INGOT => Some(1),
+        generated_items::id::DIAMOND => Some(2),
+        generated_items::id::EMERALD => Some(3),
+        generated_items::id::GOLD_INGOT => Some(4),
+        generated_items::id::IRON_INGOT => Some(5),
+        generated_items::id::LAPIS_LAZULI => Some(6),
+        generated_items::id::NETHERITE_INGOT => Some(7),
+        generated_items::id::QUARTZ => Some(8),
+        generated_items::id::REDSTONE => Some(9),
+        generated_items::id::RESIN_BRICK => Some(10),
+        _ => None,
+    }
+}
+
+/// Maps a Vanilla smithing armor-trim template item ID to its `minecraft:trim_pattern` protocol index (`0..=17`).
+pub fn trim_pattern_from_template(item_id: u32) -> Option<u8> {
+    let key = generated_items::by_id(item_id)?.key;
+    let short = key.strip_prefix("minecraft:").unwrap_or(key);
+    let pat = short.strip_suffix("_armor_trim_smithing_template")?;
+    TRIM_PATTERNS
+        .iter()
+        .position(|&p| p == pat)
+        .map(|i| i as u8)
+}
+
+/// Returns `true` if `item_id` is a trimmable armor piece (helmet, chestplate, leggings, boots).
+pub fn is_trimmable_armor_item(item_id: u32) -> bool {
+    let Some(def) = generated_items::by_id(item_id) else {
+        return false;
+    };
+    let short = def.key.strip_prefix("minecraft:").unwrap_or(def.key);
+    short.ends_with("_helmet")
+        || short.ends_with("_chestplate")
+        || short.ends_with("_leggings")
+        || short.ends_with("_boots")
+}
+
+/// Returns `true` if `item_id` is a valid beacon payment item (`minecraft:beacon_payment_items`).
+pub const fn is_beacon_payment_item(item_id: u32) -> bool {
+    matches!(
+        item_id,
+        generated_items::id::IRON_INGOT
+            | generated_items::id::GOLD_INGOT
+            | generated_items::id::DIAMOND
+            | generated_items::id::EMERALD
+            | generated_items::id::NETHERITE_INGOT
+    )
+}
+
+/// Returns `true` if a block key is a valid beacon pyramid base block (`minecraft:beacon_base_blocks`).
+pub fn is_beacon_base_block_key(key: &str) -> bool {
+    let short = key.strip_prefix("minecraft:").unwrap_or(key);
+    matches!(
+        short,
+        "iron_block" | "gold_block" | "diamond_block" | "emerald_block" | "netherite_block"
+    )
+}
+
+/// Beacon power effect IDs organized by required pyramid level (`1..=4`).
+pub const BEACON_TIER_EFFECTS: &[[u32; 2]; 3] = &[
+    [generated_effects::id::SPEED, generated_effects::id::HASTE],
+    [
+        generated_effects::id::RESISTANCE,
+        generated_effects::id::JUMP_BOOST,
+    ],
+    [generated_effects::id::STRENGTH, u32::MAX],
+];
+
+/// Returns `true` if `effect_id` is a valid primary beacon power unlocked at `pyramid_level`.
+pub const fn is_valid_beacon_primary(effect_id: u32, pyramid_level: u8) -> bool {
+    match effect_id {
+        generated_effects::id::SPEED | generated_effects::id::HASTE => pyramid_level >= 1,
+        generated_effects::id::RESISTANCE | generated_effects::id::JUMP_BOOST => pyramid_level >= 2,
+        generated_effects::id::STRENGTH => pyramid_level >= 3,
+        _ => false,
+    }
 }
 
 #[cfg(test)]

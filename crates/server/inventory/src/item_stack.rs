@@ -5,6 +5,7 @@ use solara_data::generated_items::id as item_id;
 pub const MAX_ITEM_ENCHANTMENTS: usize = 8;
 pub const MAX_CUSTOM_NAME_BYTES: usize = 50;
 pub const NO_POTION_ID: u8 = u8::MAX;
+pub const NO_TRIM_ID: u8 = u8::MAX;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolCategory {
@@ -38,6 +39,8 @@ pub struct ItemStack {
     pub damage: u16,
     pub repair_cost: u8,
     pub potion_id: u8,
+    pub trim_material: u8,
+    pub trim_pattern: u8,
     pub ench_count: u8,
     pub enchants: [(u8, u8); MAX_ITEM_ENCHANTMENTS],
     pub name_len: u8,
@@ -57,6 +60,8 @@ impl ItemStack {
         damage: 0,
         repair_cost: 0,
         potion_id: NO_POTION_ID,
+        trim_material: NO_TRIM_ID,
+        trim_pattern: NO_TRIM_ID,
         ench_count: 0,
         enchants: [(0, 0); MAX_ITEM_ENCHANTMENTS],
         name_len: 0,
@@ -77,6 +82,8 @@ impl ItemStack {
                 damage,
                 repair_cost: 0,
                 potion_id: NO_POTION_ID,
+                trim_material: NO_TRIM_ID,
+                trim_pattern: NO_TRIM_ID,
                 ench_count: 0,
                 enchants: [(0, 0); MAX_ITEM_ENCHANTMENTS],
                 name_len: 0,
@@ -112,6 +119,30 @@ impl ItemStack {
             || self.ench_count > 0
             || self.name_len > 0
             || self.potion_id != NO_POTION_ID
+            || (self.trim_material != NO_TRIM_ID && self.trim_pattern != NO_TRIM_ID)
+    }
+
+    #[inline]
+    pub const fn trim_opt(&self) -> Option<(u8, u8)> {
+        if self.trim_material == NO_TRIM_ID || self.trim_pattern == NO_TRIM_ID {
+            None
+        } else {
+            Some((self.trim_material, self.trim_pattern))
+        }
+    }
+
+    #[inline]
+    pub fn set_trim(&mut self, trim: Option<(u8, u8)>) {
+        match trim {
+            Some((mat, pat)) => {
+                self.trim_material = mat;
+                self.trim_pattern = pat;
+            }
+            None => {
+                self.trim_material = NO_TRIM_ID;
+                self.trim_pattern = NO_TRIM_ID;
+            }
+        }
     }
 
     #[inline]
@@ -138,6 +169,8 @@ impl ItemStack {
             && self.damage == other.damage
             && self.repair_cost == other.repair_cost
             && self.potion_id == other.potion_id
+            && self.trim_material == other.trim_material
+            && self.trim_pattern == other.trim_pattern
             && self.ench_count == other.ench_count
             && self.enchants == other.enchants
             && self.name_len == other.name_len

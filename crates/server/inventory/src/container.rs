@@ -11,12 +11,14 @@ pub enum MenuKind {
     Chest,        // 2 = minecraft:generic_9x3
     DoubleChest,  // 5 = minecraft:generic_9x6
     Anvil,        // 8 = minecraft:anvil
+    Beacon,       // 9 = minecraft:beacon
     BlastFurnace, // 10 = minecraft:blast_furnace
     BrewingStand, // 11 = minecraft:brewing_stand
     Crafting,     // 12 = minecraft:crafting
     Enchantment,  // 13 = minecraft:enchantment
     Furnace,      // 14 = minecraft:furnace
     Grindstone,   // 15 = minecraft:grindstone
+    Smithing,     // 21 = minecraft:smithing
     Smoker,       // 22 = minecraft:smoker
 }
 
@@ -27,12 +29,14 @@ impl MenuKind {
             Self::Chest => Some(2),
             Self::DoubleChest => Some(5),
             Self::Anvil => Some(8),
+            Self::Beacon => Some(9),
             Self::BlastFurnace => Some(10),
             Self::BrewingStand => Some(11),
             Self::Crafting => Some(12),
             Self::Enchantment => Some(13),
             Self::Furnace => Some(14),
             Self::Grindstone => Some(15),
+            Self::Smithing => Some(21),
             Self::Smoker => Some(22),
         }
     }
@@ -43,12 +47,14 @@ impl MenuKind {
             Self::Chest => "Chest",
             Self::DoubleChest => "Large Chest",
             Self::Anvil => "Repair & Name",
+            Self::Beacon => "Beacon",
             Self::BlastFurnace => "Blast Furnace",
             Self::BrewingStand => "Brewing Stand",
             Self::Crafting => "Crafting",
             Self::Enchantment => "Enchant",
             Self::Furnace => "Furnace",
             Self::Grindstone => "Repair & Disenchant",
+            Self::Smithing => "Upgrade Gear",
             Self::Smoker => "Smoker",
         }
     }
@@ -59,8 +65,10 @@ impl MenuKind {
             Self::Crafting => 46, // 0 out, 1..10 craft, 10..37 main, 37..46 hotbar
             Self::Chest => 63,  // 0..27 chest, 27..54 main, 54..63 hotbar
             Self::DoubleChest => 90, // 0..54 chest, 54..81 main, 81..90 hotbar
+            Self::Beacon => 37, // 0 payment, 1..28 main, 28..37 hotbar
             Self::Enchantment => 38, // 0 item, 1 lapis, 2..29 main, 29..38 hotbar
             Self::BrewingStand => 41, // 0..3 bottles, 3 reagent, 4 fuel, 5..32 main, 32..41 hotbar
+            Self::Smithing => 40, // 0 template, 1 base, 2 addition, 3 result, 4..31 main, 31..40 hotbar
             Self::Anvil | Self::Grindstone | Self::Furnace | Self::Smoker | Self::BlastFurnace => {
                 39
             } // 0..3 station slots, 3..30 main, 30..39 hotbar
@@ -73,8 +81,10 @@ impl MenuKind {
             Self::Crafting => 10,
             Self::Chest => 27,
             Self::DoubleChest => 54,
+            Self::Beacon => 1,
             Self::Enchantment => 2,
             Self::BrewingStand => 5,
+            Self::Smithing => 4,
             Self::Anvil | Self::Grindstone | Self::Furnace | Self::Smoker | Self::BlastFurnace => 3,
         }
     }
@@ -688,6 +698,28 @@ impl<'a> WindowSlotView<'a> {
                     ItemStack::EMPTY
                 }
             }
+            MenuKind::Beacon => {
+                if slot == 0 {
+                    self.container_slots.first().copied().unwrap_or_default()
+                } else if slot < 28 {
+                    self.player_inv.main[slot - 1 + 9]
+                } else if slot < 37 {
+                    self.player_inv.main[slot - 28]
+                } else {
+                    ItemStack::EMPTY
+                }
+            }
+            MenuKind::Smithing => {
+                if slot < 4 {
+                    self.container_slots.get(slot).copied().unwrap_or_default()
+                } else if slot < 31 {
+                    self.player_inv.main[slot - 4 + 9]
+                } else if slot < 40 {
+                    self.player_inv.main[slot - 31]
+                } else {
+                    ItemStack::EMPTY
+                }
+            }
             MenuKind::Enchantment => {
                 if slot < 2 {
                     self.container_slots.get(slot).copied().unwrap_or_default()
@@ -773,6 +805,28 @@ impl<'a> WindowSlotView<'a> {
                     self.player_inv.main[slot - 81] = val;
                 }
             }
+            MenuKind::Beacon => {
+                if slot == 0 {
+                    if let Some(s) = self.container_slots.first_mut() {
+                        *s = val;
+                    }
+                } else if slot < 28 {
+                    self.player_inv.main[slot - 1 + 9] = val;
+                } else if slot < 37 {
+                    self.player_inv.main[slot - 28] = val;
+                }
+            }
+            MenuKind::Smithing => {
+                if slot < 4 {
+                    if let Some(s) = self.container_slots.get_mut(slot) {
+                        *s = val;
+                    }
+                } else if slot < 31 {
+                    self.player_inv.main[slot - 4 + 9] = val;
+                } else if slot < 40 {
+                    self.player_inv.main[slot - 31] = val;
+                }
+            }
             MenuKind::Enchantment => {
                 if slot < 2 {
                     if let Some(s) = self.container_slots.get_mut(slot) {
@@ -839,6 +893,13 @@ impl<'a> WindowSlotView<'a> {
                 .armor_slot_and_defense()
                 .is_some_and(|(a_idx, _)| a_idx == expected_armor_idx);
         }
+        if self.menu == MenuKind::Beacon && slot == 0 && !stack.is_empty() {
+            return solara_data::is_beacon_payment_item(stack.item_id)
+                && (stack.count == 1 || self.get_slot(0).is_empty());
+        }
+        if self.menu == MenuKind::Smithing && slot == 3 {
+            return false;
+        }
         if self.menu == MenuKind::Enchantment && slot == 1 && !stack.is_empty() {
             return stack.item_id == item_id::LAPIS_LAZULI;
         }
@@ -893,6 +954,7 @@ impl<'a> WindowSlotView<'a> {
         for idx in range {
             if self.get_slot(idx).is_empty() && self.can_place_in_slot(idx, stack) {
                 let take = if (self.menu == MenuKind::Enchantment && idx == 0)
+                    || (self.menu == MenuKind::Beacon && idx == 0)
                     || (self.menu == MenuKind::BrewingStand && (0..=2).contains(&idx))
                 {
                     1
@@ -1129,6 +1191,10 @@ impl<'a> WindowSlotView<'a> {
                     }
                 } else if matches!(self.menu, MenuKind::Chest | MenuKind::DoubleChest) {
                     self.move_into_range(cur, 0..cont_n)
+                } else if self.menu == MenuKind::Beacon {
+                    self.move_into_range(cur, 0..1)
+                } else if self.menu == MenuKind::Smithing {
+                    self.move_into_range(cur, 0..3)
                 } else if self.menu == MenuKind::BrewingStand {
                     if crate::brewing::is_brewing_fuel(cur.item_id) {
                         let rem = self.move_into_range(cur, 4..5);

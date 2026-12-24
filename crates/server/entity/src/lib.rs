@@ -10,7 +10,7 @@ pub mod xp_orb;
 
 pub use combat::compute_melee_knockback;
 pub use item_drop::{WorldItemDrop, block_survival_drop};
-pub use mob::{MobKind, WorldMob};
+pub use mob::{MobKind, WorldMob, check_wither_summon_pattern};
 pub use vehicle::{VehicleKind, VehicleStepOutcome, WorldVehicle};
 pub use vitals::{MAX_FOOD, MAX_HEALTH, PlayerVitals};
 pub use xp_orb::WorldXpOrb;
@@ -118,5 +118,49 @@ mod tests {
         assert!(pulled && !snapped && cow.position[0] > 0.0);
         let (_, snapped_far) = cow.step_leash_pull([30.0, 65.0, 0.0]);
         assert!(snapped_far && cow.leash_holder_eid.is_none());
+    }
+
+    #[test]
+    fn phase23_nether_mobs_bartering_and_wither_summon_pattern_work() {
+        assert_eq!(MobKind::from_name("blaze"), Some(MobKind::Blaze));
+        assert_eq!(MobKind::from_name("ghast"), Some(MobKind::Ghast));
+        assert_eq!(MobKind::from_name("piglin"), Some(MobKind::Piglin));
+        assert_eq!(MobKind::from_name("hoglin"), Some(MobKind::Hoglin));
+        assert_eq!(
+            MobKind::from_name("wither_skeleton"),
+            Some(MobKind::WitherSkeleton)
+        );
+        assert_eq!(MobKind::from_name("wither"), Some(MobKind::Wither));
+
+        let mut piglin = WorldMob::new(800, MobKind::Piglin, [0.0, 64.0, 0.0]);
+        assert!(!piglin.try_start_piglin_barter(item_id::IRON_INGOT));
+        assert!(piglin.try_start_piglin_barter(item_id::GOLD_INGOT));
+        let mut loot = None;
+        for t in 0..=WorldMob::PIGLIN_BARTER_TICKS {
+            if let Some(l) = piglin.tick_piglin_barter(u64::from(t) + 99) {
+                loot = Some(l);
+                break;
+            }
+        }
+        assert!(loot.is_some());
+
+        let mut wither = WorldMob::new(801, MobKind::Wither, [0.0, 70.0, 0.0]);
+        assert_eq!(wither.invuln_ticks, WorldMob::WITHER_SPAWN_INVULN_TICKS);
+        assert!(!wither.wither_is_armored());
+        wither.health = 120.0;
+        assert!(wither.wither_is_armored());
+        assert_eq!(MobKind::Wither.death_loot(), (item_id::NETHER_STAR, 1));
+
+        let matched = check_wither_summon_pattern((0, 66, 0), |x, y, z| {
+            if z != 0 {
+                return "minecraft:air";
+            }
+            match (x, y) {
+                (-1..=1, 66) => "minecraft:wither_skeleton_skull",
+                (-1..=1, 65) | (0, 64) => "minecraft:soul_sand",
+                _ => "minecraft:air",
+            }
+        });
+        assert!(matched.is_some());
     }
 }

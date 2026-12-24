@@ -10,8 +10,8 @@ use client_effects::ClientEffects;
 use client_particles::{Particle, ParticleWorld};
 use client_progression::ProgressionState;
 use client_ui::{
-    AppScreen, ClientOptions, ContainerExtraHit, ContainerMenuKind, HudModel, KeyAction,
-    MenuHitAction, MenuState, OptionsTab, QUICK_CRAFT_RECIPES, RecipeBookEntryUi,
+    AppScreen, BossBarView, ClientOptions, ContainerExtraHit, ContainerMenuKind, HudModel,
+    KeyAction, MenuHitAction, MenuState, OptionsTab, QUICK_CRAFT_RECIPES, RecipeBookEntryUi,
     RecipeBookHitAction, ServerListEntry, ServerPingState, SingleplayerWorldEntry, UiSlotDisplay,
     UiVertex, build_full_ui_vertices, build_menu_ui_vertices, hit_test_container_extra,
     hit_test_container_slot, hit_test_menu, hit_test_pause_menu, hit_test_recipe_book,
@@ -61,6 +61,7 @@ pub struct SceneItemStack {
     pub count: u8,
     pub damage: u16,
     pub potion_id: Option<u8>,
+    pub trim: Option<(u8, u8)>,
     pub enchantments: Vec<(u8, u8)>,
     pub glint: bool,
     pub custom_name: Option<String>,
@@ -126,6 +127,11 @@ pub enum RenderSceneUpdate {
         value: i16,
     },
     ContainerClosed(i32),
+    BossEvent {
+        uuid: Uuid,
+        op: solara_protocol::packets::BossEventOp,
+    },
+    BeaconBeams(Vec<([i32; 3], u8)>),
     RecipeBookSettings {
         crafting_open: bool,
         crafting_filtering: bool,
@@ -276,6 +282,10 @@ pub enum ClientWindowAction {
     },
     RenameItem {
         name: String,
+    },
+    SetBeacon {
+        primary: Option<u32>,
+        secondary: Option<u32>,
     },
     ContainerClose(i32),
     PlaceRecipe {
@@ -1487,6 +1497,423 @@ pub fn build_scene_entities_particles_and_outline_mesh_with_cracks(
                     green_skin,
                 );
             }
+            generated_entities::id::BLAZE => {
+                // Golden floating head + glowing core + 12 orbiting blaze rods in 3 rings
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.25, 1.32, -0.25),
+                    Vec3::new(0.25, 1.82, 0.25),
+                    [248, 198, 42, 255],
+                );
+                for ring in 0..3usize {
+                    let y_off = 0.28 + (ring as f32) * 0.34;
+                    let radius = 0.48 - (ring as f32) * 0.06;
+                    for i in 0..4usize {
+                        let ang = (i as f32) * std::f32::consts::FRAC_PI_2 + (ring as f32) * 0.45;
+                        let ox = ang.cos() * radius;
+                        let oz = ang.sin() * radius;
+                        push_oriented_box(
+                            &mut verts,
+                            &mut indices,
+                            e.feet_pos,
+                            yaw_rad,
+                            Vec3::new(ox - 0.06, y_off, oz - 0.06),
+                            Vec3::new(ox + 0.06, y_off + 0.42, oz + 0.06),
+                            [255, 224, 92, 255],
+                        );
+                    }
+                }
+            }
+            generated_entities::id::GHAST => {
+                // Large 4x4 floating white cube + sad dark face + 9 dangling tentacles
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-2.0, 1.0, -2.0),
+                    Vec3::new(2.0, 5.0, 2.0),
+                    [242, 240, 240, 255],
+                );
+                for ex in [-0.95f32, 0.55] {
+                    push_oriented_box(
+                        &mut verts,
+                        &mut indices,
+                        e.feet_pos,
+                        yaw_rad,
+                        Vec3::new(ex, 3.1, 1.98),
+                        Vec3::new(ex + 0.4, 3.5, 2.06),
+                        [52, 52, 58, 255],
+                    );
+                }
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.55, 2.2, 1.98),
+                    Vec3::new(0.55, 2.75, 2.06),
+                    [62, 52, 56, 255],
+                );
+                for tx in [-1.2f32, 0.0, 1.2] {
+                    for tz in [-1.2f32, 0.0, 1.2] {
+                        let len = 1.0 + (((tx * tz).abs() * 0.6) % 0.8);
+                        push_oriented_box(
+                            &mut verts,
+                            &mut indices,
+                            e.feet_pos,
+                            yaw_rad,
+                            Vec3::new(tx - 0.14, 1.0 - len, tz - 0.14),
+                            Vec3::new(tx + 0.14, 1.0, tz + 0.14),
+                            [226, 224, 226, 255],
+                        );
+                    }
+                }
+            }
+            generated_entities::id::PIGLIN
+            | generated_entities::id::PIGLIN_BRUTE
+            | generated_entities::id::ZOMBIFIED_PIGLIN => {
+                let is_brute = e.entity_type == generated_entities::id::PIGLIN_BRUTE;
+                let is_zomb = e.entity_type == generated_entities::id::ZOMBIFIED_PIGLIN;
+                let skin = if is_zomb {
+                    [116, 152, 92, 255]
+                } else {
+                    [236, 172, 148, 255]
+                };
+                let tunic = if is_brute {
+                    [44, 34, 34, 255]
+                } else if is_zomb {
+                    [128, 92, 82, 255]
+                } else {
+                    [104, 62, 46, 255]
+                };
+                let accent = if is_brute {
+                    [238, 198, 52, 255]
+                } else {
+                    [186, 142, 72, 255]
+                };
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.24, 0.0, -0.12),
+                    Vec3::new(-0.02, 0.72, 0.12),
+                    tunic,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(0.02, 0.0, -0.12),
+                    Vec3::new(0.24, 0.72, 0.12),
+                    tunic,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.25, 0.72, -0.14),
+                    Vec3::new(0.25, 1.45, 0.14),
+                    tunic,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.26, 0.78, -0.15),
+                    Vec3::new(0.26, 0.92, 0.15),
+                    accent,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.48, 0.76, -0.12),
+                    Vec3::new(-0.25, 1.45, 0.12),
+                    skin,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(0.25, 0.76, -0.12),
+                    Vec3::new(0.48, 1.45, 0.12),
+                    skin,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.28, 1.45, -0.25),
+                    Vec3::new(0.28, 1.95, 0.25),
+                    skin,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.14, 1.49, 0.25),
+                    Vec3::new(0.14, 1.67, 0.34),
+                    [242, 198, 182, 255],
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.38, 1.56, -0.10),
+                    Vec3::new(-0.26, 1.88, 0.14),
+                    skin,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(0.26, 1.56, -0.10),
+                    Vec3::new(0.38, 1.88, 0.14),
+                    skin,
+                );
+            }
+            generated_entities::id::HOGLIN | generated_entities::id::ZOGLIN => {
+                let hide = if e.entity_type == generated_entities::id::ZOGLIN {
+                    [124, 96, 98, 255]
+                } else {
+                    [186, 108, 86, 255]
+                };
+                for &(lx, lz) in &[
+                    (-0.42f32, -0.58f32),
+                    (0.14, -0.58),
+                    (-0.42, 0.30),
+                    (0.14, 0.30),
+                ] {
+                    push_oriented_box(
+                        &mut verts,
+                        &mut indices,
+                        e.feet_pos,
+                        yaw_rad,
+                        Vec3::new(lx, 0.0, lz),
+                        Vec3::new(lx + 0.28, 0.62, lz + 0.28),
+                        [110, 68, 56, 255],
+                    );
+                }
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.52, 0.60, -0.78),
+                    Vec3::new(0.52, 1.38, 0.72),
+                    hide,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.44, 0.68, 0.68),
+                    Vec3::new(0.44, 1.28, 1.32),
+                    hide,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.52, 0.78, 1.04),
+                    Vec3::new(-0.36, 1.36, 1.22),
+                    [242, 236, 224, 255],
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(0.36, 0.78, 1.04),
+                    Vec3::new(0.52, 1.36, 1.22),
+                    [242, 236, 224, 255],
+                );
+            }
+            generated_entities::id::WITHER_SKELETON => {
+                let bone = [34, 34, 38, 255];
+                let sword = [122, 126, 134, 255];
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.20, 0.0, -0.08),
+                    Vec3::new(-0.04, 0.90, 0.08),
+                    bone,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(0.04, 0.0, -0.08),
+                    Vec3::new(0.20, 0.90, 0.08),
+                    bone,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.28, 0.90, -0.14),
+                    Vec3::new(0.28, 1.82, 0.14),
+                    bone,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.46, 0.96, -0.08),
+                    Vec3::new(-0.28, 1.82, 0.08),
+                    bone,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(0.28, 1.22, -0.08),
+                    Vec3::new(0.46, 1.82, 0.08),
+                    bone,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(0.32, 1.24, 0.08),
+                    Vec3::new(0.42, 1.38, 0.98),
+                    sword,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.28, 1.82, -0.28),
+                    Vec3::new(0.28, 2.38, 0.28),
+                    bone,
+                );
+            }
+            generated_entities::id::WITHER => {
+                let dark = [28, 28, 34, 255];
+                let glow_eye = [180, 224, 255, 255];
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.14, 0.40, -0.14),
+                    Vec3::new(0.14, 2.25, 0.14),
+                    dark,
+                );
+                for ry in [1.05f32, 1.45, 1.85] {
+                    push_oriented_box(
+                        &mut verts,
+                        &mut indices,
+                        e.feet_pos,
+                        yaw_rad,
+                        Vec3::new(-0.62, ry, -0.12),
+                        Vec3::new(0.62, ry + 0.18, 0.12),
+                        dark,
+                    );
+                }
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-1.15, 2.20, -0.16),
+                    Vec3::new(1.15, 2.52, 0.16),
+                    dark,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.34, 2.52, -0.34),
+                    Vec3::new(0.34, 3.22, 0.34),
+                    dark,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-1.26, 2.52, -0.24),
+                    Vec3::new(-0.74, 3.04, 0.24),
+                    dark,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(0.74, 2.52, -0.24),
+                    Vec3::new(1.26, 3.04, 0.24),
+                    dark,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.22, 2.86, 0.32),
+                    Vec3::new(0.22, 2.98, 0.38),
+                    glow_eye,
+                );
+            }
+            generated_entities::id::WITHER_SKULL => {
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.20, 0.0, -0.20),
+                    Vec3::new(0.20, 0.40, 0.20),
+                    [36, 38, 48, 255],
+                );
+            }
+            generated_entities::id::FIREBALL => {
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.36, 0.0, -0.36),
+                    Vec3::new(0.36, 0.72, 0.36),
+                    [255, 168, 42, 255],
+                );
+            }
+            generated_entities::id::SMALL_FIREBALL => {
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.18, 0.0, -0.18),
+                    Vec3::new(0.18, 0.36, 0.18),
+                    [255, 118, 24, 255],
+                );
+            }
             _ => {
                 let hue = (e.entity_id.unsigned_abs().wrapping_mul(2654435761)) & 0xFF;
                 let tunic = [
@@ -1655,6 +2082,42 @@ pub fn build_scene_entities_particles_and_outline_mesh_with_cracks(
     }
 
     (verts, indices)
+}
+
+/// Emits a vertical bright Vanilla-style Beacon beam (inner white core + outer cyan aura) above `pos`.
+pub fn push_beacon_beam_mesh(
+    verts: &mut Vec<EntityVertex>,
+    indices: &mut Vec<u32>,
+    pos: [i32; 3],
+    beam_height: f32,
+    tint: [u8; 4],
+) {
+    let base = Vec3::new(
+        pos[0] as f32 + 0.5,
+        pos[1] as f32 + 1.0,
+        pos[2] as f32 + 0.5,
+    );
+    let h = beam_height.max(16.0);
+    // Inner bright white core
+    push_oriented_box(
+        verts,
+        indices,
+        base,
+        0.0,
+        Vec3::new(-0.12, 0.0, -0.12),
+        Vec3::new(0.12, h, 0.12),
+        [248, 255, 255, 255],
+    );
+    // Outer soft aura
+    push_oriented_box(
+        verts,
+        indices,
+        base,
+        0.0,
+        Vec3::new(-0.24, 0.0, -0.24),
+        Vec3::new(0.24, h, 0.24),
+        [tint[0], tint[1], tint[2], 110],
+    );
 }
 
 /// Builds a batched 3D mesh for all visible remote players, optional `F5` local player,
@@ -1926,6 +2389,7 @@ pub fn ui_slot_for_scene_item(item: &SceneItemStack) -> UiSlotDisplay {
     if item.glint {
         disp.enchanted = true;
     }
+    disp.trim = item.trim;
     if let Some(name) = item.custom_name.as_deref() {
         disp.set_custom_name(Some(name));
     }
@@ -2036,6 +2500,7 @@ pub struct VoxelRenderer {
     target_block: Option<[i32; 3]>,
     local_crack: Option<BlockCrackVisual>,
     remote_cracks: HashMap<i32, BlockCrackVisual>,
+    beacon_beams_cache: Vec<([i32; 3], u8)>,
     entity_vbo: Option<wgpu::Buffer>,
     entity_ibo: Option<wgpu::Buffer>,
     entity_index_count: u32,
@@ -2692,6 +3157,7 @@ impl VoxelRenderer {
             chunk_count: initial_chunk_count,
             entity_count: initial_entities.len(),
             effect_badges: Vec::new(),
+            boss_bars: Vec::new(),
             chat_lines: Vec::new(),
             container: Default::default(),
         };
@@ -2752,6 +3218,7 @@ impl VoxelRenderer {
             target_block: None,
             local_crack: None,
             remote_cracks: HashMap::new(),
+            beacon_beams_cache: Vec::new(),
             entity_vbo: None,
             entity_ibo: None,
             entity_index_count: 0,
@@ -3149,13 +3616,16 @@ impl VoxelRenderer {
             .copied()
             .filter(|e| e.entity_type != generated_entities::id::PLAYER)
             .collect();
-        let (verts, indices) = build_scene_entities_particles_and_outline_mesh_with_cracks(
+        let (mut verts, mut indices) = build_scene_entities_particles_and_outline_mesh_with_cracks(
             &non_player_entities,
             None,
             self.particle_world.particles(),
             self.target_block,
             &active_cracks,
         );
+        for &(bpos, _lvls) in &self.beacon_beams_cache {
+            push_beacon_beam_mesh(&mut verts, &mut indices, bpos, 256.0, [110, 232, 245, 255]);
+        }
         self.entity_index_count = indices.len() as u32;
         if indices.is_empty() {
             self.entity_vbo = None;
@@ -3782,6 +4252,8 @@ struct VoxelApp {
     third_person: bool,
     swing_timer: f32,
     backpack_cycle_idx: usize,
+    boss_bars: Vec<(Uuid, BossBarView)>,
+    beacon_beams: Vec<([i32; 3], u8)>,
     last_frame: Instant,
     fps_timer: f32,
     fps_frames: u32,
@@ -4599,6 +5071,34 @@ impl ApplicationHandler for VoxelApp {
                                 }
                                 ContainerExtraHit::AnvilRenameBox => {
                                     r.hud_mut().container.anvil_rename_focused = true;
+                                    r.rebuild_hud();
+                                    return;
+                                }
+                                ContainerExtraHit::BeaconPrimary(eff) => {
+                                    r.hud_mut().container.beacon_sel_primary = Some(eff);
+                                    r.rebuild_hud();
+                                    return;
+                                }
+                                ContainerExtraHit::BeaconSecondary(eff) => {
+                                    r.hud_mut().container.beacon_sel_secondary = Some(eff);
+                                    r.rebuild_hud();
+                                    return;
+                                }
+                                ContainerExtraHit::BeaconConfirm => {
+                                    let p = r.hud_model.container.beacon_sel_primary;
+                                    let s = r.hud_model.container.beacon_sel_secondary;
+                                    if let Some(b) = &self.bridge {
+                                        let _ = b.action_tx.send(ClientWindowAction::SetBeacon {
+                                            primary: p,
+                                            secondary: s,
+                                        });
+                                    }
+                                    r.rebuild_hud();
+                                    return;
+                                }
+                                ContainerExtraHit::BeaconCancel => {
+                                    r.hud_mut().container.beacon_sel_primary = None;
+                                    r.hud_mut().container.beacon_sel_secondary = None;
                                     r.rebuild_hud();
                                     return;
                                 }
@@ -5568,6 +6068,12 @@ impl ApplicationHandler for VoxelApp {
                                                     hud_dirty = true;
                                                 }
                                             }
+                                            ContainerMenuKind::Beacon => {
+                                                if (0..3).contains(&id) {
+                                                    c.beacon_data[id as usize] = value;
+                                                    hud_dirty = true;
+                                                }
+                                            }
                                             _ => {
                                                 if (0..4).contains(&id) {
                                                     c.furnace_data[id as usize] = value;
@@ -5576,6 +6082,70 @@ impl ApplicationHandler for VoxelApp {
                                             }
                                         }
                                     }
+                                }
+                            }
+                            RenderSceneUpdate::BeaconBeams(beams) => {
+                                self.beacon_beams = beams.clone();
+                                if let Some(r) = &mut self.renderer {
+                                    r.beacon_beams_cache = beams;
+                                    r.rebuild_entity_and_outline_buffers();
+                                }
+                            }
+                            RenderSceneUpdate::BossEvent { uuid, op } => {
+                                use solara_protocol::packets::BossEventOp;
+                                match op {
+                                    BossEventOp::Add {
+                                        name,
+                                        progress,
+                                        color,
+                                        overlay,
+                                        ..
+                                    } => {
+                                        let view = BossBarView {
+                                            title: name,
+                                            progress,
+                                            color: color.rgba(),
+                                            notches: overlay.notches(),
+                                        };
+                                        if let Some(entry) =
+                                            self.boss_bars.iter_mut().find(|(id, _)| *id == uuid)
+                                        {
+                                            entry.1 = view;
+                                        } else {
+                                            self.boss_bars.push((uuid, view));
+                                        }
+                                    }
+                                    BossEventOp::Remove => {
+                                        self.boss_bars.retain(|(id, _)| *id != uuid);
+                                    }
+                                    BossEventOp::UpdateProgress { progress } => {
+                                        if let Some(entry) =
+                                            self.boss_bars.iter_mut().find(|(id, _)| *id == uuid)
+                                        {
+                                            entry.1.progress = progress;
+                                        }
+                                    }
+                                    BossEventOp::UpdateName { name } => {
+                                        if let Some(entry) =
+                                            self.boss_bars.iter_mut().find(|(id, _)| *id == uuid)
+                                        {
+                                            entry.1.title = name;
+                                        }
+                                    }
+                                    BossEventOp::UpdateStyle { color, overlay } => {
+                                        if let Some(entry) =
+                                            self.boss_bars.iter_mut().find(|(id, _)| *id == uuid)
+                                        {
+                                            entry.1.color = color.rgba();
+                                            entry.1.notches = overlay.notches();
+                                        }
+                                    }
+                                    BossEventOp::UpdateProperties { .. } => {}
+                                }
+                                if let Some(r) = &mut self.renderer {
+                                    r.hud_mut().boss_bars =
+                                        self.boss_bars.iter().map(|(_, v)| v.clone()).collect();
+                                    hud_dirty = true;
                                 }
                             }
                             RenderSceneUpdate::ContainerClosed(cid) => {
@@ -6177,6 +6747,8 @@ pub fn run_voxel_window(launch: WindowLaunchConfig) -> Result<()> {
         third_person: false,
         swing_timer: 0.0,
         backpack_cycle_idx: 0,
+        boss_bars: Vec::new(),
+        beacon_beams: Vec::new(),
         last_frame: Instant::now(),
         fps_timer: 0.0,
         fps_frames: 0,
@@ -6385,5 +6957,33 @@ mod tests {
             None,
         );
         assert!(pot_v.len() > 100);
+
+        // Phase 23: Nether mob models, Wither boss, projectiles & Beacon beam
+        let nether_ents = [
+            generated_entities::id::BLAZE,
+            generated_entities::id::GHAST,
+            generated_entities::id::PIGLIN,
+            generated_entities::id::HOGLIN,
+            generated_entities::id::WITHER_SKELETON,
+            generated_entities::id::WITHER,
+            generated_entities::id::WITHER_SKULL,
+            generated_entities::id::FIREBALL,
+            generated_entities::id::SMALL_FIREBALL,
+        ];
+        let visuals: Vec<RemoteEntityVisual> = nether_ents
+            .iter()
+            .enumerate()
+            .map(|(i, &et)| RemoteEntityVisual {
+                entity_id: 100 + i as i32,
+                entity_type: et,
+                feet_pos: Vec3::new(i as f32 * 4.0, 64.0, 0.0),
+                ..Default::default()
+            })
+            .collect();
+        let (mut nv, mut ni) = build_entities_and_outline_mesh(&visuals, None);
+        assert!(nv.len() > 500 && ni.len() == (nv.len() / 4) * 6);
+        let before = ni.len();
+        push_beacon_beam_mesh(&mut nv, &mut ni, [0, 64, 0], 128.0, [110, 232, 245, 255]);
+        assert!(ni.len() > before);
     }
 }

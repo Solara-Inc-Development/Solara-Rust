@@ -17,6 +17,149 @@ pub const DATA_COMPONENT_REPAIR_COST_ID: i32 = 19;
 pub const DATA_COMPONENT_GLINT_OVERRIDE_ID: i32 = 21;
 pub const DATA_COMPONENT_STORED_ENCHANTMENTS_ID: i32 = 45;
 pub const DATA_COMPONENT_POTION_CONTENTS_ID: i32 = 53;
+pub const DATA_COMPONENT_TRIM_ID: i32 = 58;
+
+/// Vanilla `BossEvent.BossBarColor` ordinals in MC `26.3` (`777`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[repr(i32)]
+pub enum BossBarColor {
+    Pink = 0,
+    Blue = 1,
+    Red = 2,
+    Green = 3,
+    Yellow = 4,
+    #[default]
+    Purple = 5,
+    White = 6,
+}
+
+impl BossBarColor {
+    pub const fn from_varint(v: i32) -> Self {
+        match v {
+            0 => Self::Pink,
+            1 => Self::Blue,
+            2 => Self::Red,
+            3 => Self::Green,
+            4 => Self::Yellow,
+            5 => Self::Purple,
+            6 => Self::White,
+            _ => Self::Purple,
+        }
+    }
+
+    pub const fn rgba(self) -> [u8; 4] {
+        match self {
+            Self::Pink => [236, 0, 184, 255],
+            Self::Blue => [0, 183, 236, 255],
+            Self::Red => [236, 53, 0, 255],
+            Self::Green => [29, 236, 0, 255],
+            Self::Yellow => [233, 236, 0, 255],
+            Self::Purple => [190, 0, 236, 255],
+            Self::White => [242, 242, 242, 255],
+        }
+    }
+}
+
+/// Vanilla `BossEvent.BossBarOverlay` ordinals in MC `26.3` (`777`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[repr(i32)]
+pub enum BossBarOverlay {
+    #[default]
+    Progress = 0,
+    Notched6 = 1,
+    Notched10 = 2,
+    Notched12 = 3,
+    Notched20 = 4,
+}
+
+impl BossBarOverlay {
+    pub const fn from_varint(v: i32) -> Self {
+        match v {
+            1 => Self::Notched6,
+            2 => Self::Notched10,
+            3 => Self::Notched12,
+            4 => Self::Notched20,
+            _ => Self::Progress,
+        }
+    }
+
+    pub const fn notches(self) -> u8 {
+        match self {
+            Self::Progress => 0,
+            Self::Notched6 => 6,
+            Self::Notched10 => 10,
+            Self::Notched12 => 12,
+            Self::Notched20 => 20,
+        }
+    }
+}
+
+/// Decoded operation for MC `26.3` `ClientboundBossEventPacket` (`s2c::BOSS_EVENT = 0x09`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum BossEventOp {
+    Add {
+        name: String,
+        progress: f32,
+        color: BossBarColor,
+        overlay: BossBarOverlay,
+        flags: u8,
+    },
+    Remove,
+    UpdateProgress {
+        progress: f32,
+    },
+    UpdateName {
+        name: String,
+    },
+    UpdateStyle {
+        color: BossBarColor,
+        overlay: BossBarOverlay,
+    },
+    UpdateProperties {
+        flags: u8,
+    },
+}
+
+pub const BOSS_FLAG_DARKEN_SCREEN: u8 = 0x01;
+pub const BOSS_FLAG_PLAY_MUSIC: u8 = 0x02;
+pub const BOSS_FLAG_CREATE_FOG: u8 = 0x04;
+
+/// Encodes `ServerboundSetBeaconPacket` (`c2s::SET_BEACON = 0x35`).
+pub fn encode_set_beacon(primary: Option<u32>, secondary: Option<u32>) -> Vec<u8> {
+    let mut w = PacketWriter::with_capacity(12);
+    match primary {
+        Some(id) => {
+            w.write_bool(true);
+            w.write_varint(id as i32);
+        }
+        None => w.write_bool(false),
+    }
+    match secondary {
+        Some(id) => {
+            w.write_bool(true);
+            w.write_varint(id as i32);
+        }
+        None => w.write_bool(false),
+    }
+    w.into_inner()
+}
+
+/// Decodes `ServerboundSetBeaconPacket` (`c2s::SET_BEACON = 0x35`).
+pub fn decode_set_beacon(r: &mut PacketReader<'_>) -> ProtocolResult<(Option<u32>, Option<u32>)> {
+    let primary = if r.read_bool()? {
+        let v = r.read_varint()?;
+        (v >= 0).then_some(v as u32)
+    } else {
+        None
+    };
+    let secondary = if r.read_bool()? {
+        let v = r.read_varint()?;
+        (v >= 0).then_some(v as u32)
+    } else {
+        None
+    };
+    Ok((primary, secondary))
+}
 
 /// Vanilla `SoundSource` category ordinals in MC `26.3` (`777`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

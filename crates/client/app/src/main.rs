@@ -66,6 +66,7 @@ fn to_scene_item(st: DecodedItemStack) -> SceneItemStack {
         glint,
         custom_name: st.custom_name,
         potion_id: st.potion_id,
+        trim: st.trim,
     }
 }
 
@@ -1178,6 +1179,16 @@ fn spawn_live_network_bridge(
                                         .send_packet(c2s::RENAME_ITEM, &encode_rename_item(&name))
                                         .await;
                                 }
+                                Ok(ClientWindowAction::SetBeacon { primary, secondary }) => {
+                                    let _ = conn
+                                        .send_packet(
+                                            c2s::SET_BEACON,
+                                            &client_protocol::config_play::encode_set_beacon(
+                                                primary, secondary,
+                                            ),
+                                        )
+                                        .await;
+                                }
                                 Ok(ClientWindowAction::ContainerClose(cid)) => {
                                     let _ = conn.send_packet(
                                         c2s::CONTAINER_CLOSE,
@@ -1675,6 +1686,9 @@ fn spawn_live_network_bridge(
                             }
                             PlayServerEvent::ContainerClose(cid) => {
                                 let _ = scene_tx.send(RenderSceneUpdate::ContainerClosed(cid));
+                            }
+                            PlayServerEvent::BossEvent { uuid, op } => {
+                                let _ = scene_tx.send(RenderSceneUpdate::BossEvent { uuid, op });
                             }
                             PlayServerEvent::RecipeBookSettings(s) => {
                                 let _ = scene_tx.send(RenderSceneUpdate::RecipeBookSettings {

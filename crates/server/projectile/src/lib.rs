@@ -384,6 +384,107 @@ impl WorldFishingHook {
     }
 }
 
+/// Active Nether/Boss ranged fireball or skull projectile (`SmallFireball`, `Fireball`, `WitherSkull`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FireballKind {
+    SmallFireball, // Blaze
+    GhastFireball, // Ghast
+    WitherSkull,   // Wither
+    ChargedSkull,  // Blue Wither skull
+}
+
+impl FireballKind {
+    pub const fn protocol_entity_type(self) -> i32 {
+        use solara_data::generated_entities::id as eid;
+        match self {
+            Self::SmallFireball => eid::SMALL_FIREBALL as i32,
+            Self::GhastFireball => eid::FIREBALL as i32,
+            Self::WitherSkull | Self::ChargedSkull => eid::WITHER_SKULL as i32,
+        }
+    }
+
+    pub const fn direct_damage(self) -> f32 {
+        match self {
+            Self::SmallFireball => 5.0,
+            Self::GhastFireball => 6.0,
+            Self::WitherSkull => 8.0,
+            Self::ChargedSkull => 10.0,
+        }
+    }
+
+    pub const fn speed(self) -> f64 {
+        match self {
+            Self::SmallFireball => 0.72,
+            Self::GhastFireball => 0.58,
+            Self::WitherSkull => 0.78,
+            Self::ChargedSkull => 0.62,
+        }
+    }
+
+    pub const fn applies_wither_ticks(self) -> i32 {
+        match self {
+            Self::WitherSkull | Self::ChargedSkull => 200, // 10 seconds Wither I
+            _ => 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct WorldFireball {
+    pub entity_id: i32,
+    pub uuid: Uuid,
+    pub shooter_entity_id: i32,
+    pub kind: FireballKind,
+    pub position: [f64; 3],
+    pub velocity: [f64; 3],
+    pub ticks_alive: u16,
+}
+
+impl WorldFireball {
+    pub const MAX_LIFETIME_TICKS: u16 = 160;
+
+    pub fn toward_target(
+        entity_id: i32,
+        shooter_entity_id: i32,
+        kind: FireballKind,
+        origin: [f64; 3],
+        target: [f64; 3],
+    ) -> Self {
+        let dx = target[0] - origin[0];
+        let dy = target[1] - origin[1];
+        let dz = target[2] - origin[2];
+        let len = (dx * dx + dy * dy + dz * dz).sqrt().max(1e-5);
+        let spd = kind.speed();
+        Self {
+            entity_id,
+            uuid: Uuid::new_v4(),
+            shooter_entity_id,
+            kind,
+            position: origin,
+            velocity: [(dx / len) * spd, (dy / len) * spd, (dz / len) * spd],
+            ticks_alive: 0,
+        }
+    }
+
+    pub fn step_flight(&mut self) {
+        self.position[0] += self.velocity[0];
+        self.position[1] += self.velocity[1];
+        self.position[2] += self.velocity[2];
+        self.ticks_alive = self.ticks_alive.saturating_add(1);
+    }
+
+    pub const fn is_expired(&self) -> bool {
+        self.ticks_alive >= Self::MAX_LIFETIME_TICKS
+    }
+
+    pub fn intersects_point(&self, target: [f64; 3], radius: f64) -> bool {
+        let dx = self.position[0] - target[0];
+        let dy = self.position[1] - target[1];
+        let dz = self.position[2] - target[2];
+        dx * dx + dy * dy + dz * dz <= radius * radius
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

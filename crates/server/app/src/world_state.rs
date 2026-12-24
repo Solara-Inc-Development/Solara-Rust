@@ -2,19 +2,23 @@ use anyhow::{Context, Result};
 use bytes::Bytes;
 use rayon::prelude::*;
 use server_block_entity::{
-    BrewingStandBlockEntity, COOK_DURATION_TICKS, ChestBlockEntity, FurnaceBlockEntity,
+    BeaconBlockEntity, BrewingStandBlockEntity, COOK_DURATION_TICKS, ChestBlockEntity,
+    FurnaceBlockEntity,
 };
 use server_effects::{PlayerEffects, is_instantaneous, potion_color, potion_effects};
 use server_entity::{
     MobKind, PlayerVitals, VehicleKind, WorldItemDrop, WorldMob, WorldVehicle, WorldXpOrb,
-    compute_melee_knockback,
+    check_wither_summon_pattern, compute_melee_knockback,
 };
 use server_inventory::{
     ClickMode, EnchantingOffers, ItemStack, MenuKind, PlayerInventory, WindowSlotView,
-    compute_anvil_output, compute_enchant_offers, compute_grindstone_output, count_bookshelves,
-    roll_enchantments_for_slot,
+    compute_anvil_output, compute_enchant_offers, compute_grindstone_output,
+    compute_smithing_output, count_bookshelves, roll_enchantments_for_slot,
 };
-use server_projectile::{WorldAreaEffectCloud, WorldArrow, WorldFishingHook, WorldThrownPotion};
+use server_projectile::{
+    FireballKind, WorldAreaEffectCloud, WorldArrow, WorldFireball, WorldFishingHook,
+    WorldThrownPotion,
+};
 use server_protocol::config_play::{Difficulty, GameMode};
 use server_protocol::packets::ProfileProperty;
 use server_protocol::survival::WireItemStack;
@@ -79,6 +83,7 @@ pub fn to_wire_item(st: &ItemStack) -> WireItemStack<'_> {
         damage: st.damage,
         repair_cost: st.repair_cost,
         potion_id: st.potion_id_opt(),
+        trim: st.trim_opt(),
         enchantments: st.enchantments_slice(),
         stored_enchantments: st.is_enchanted_book(),
         custom_name: st.custom_name_str(),
@@ -93,7 +98,7 @@ pub struct OpenContainerState {
     pub block_pos: Option<(i32, i32, i32)>,
     pub partner_pos: Option<(i32, i32, i32)>,
     pub craft_grid: [ItemStack; 9],
-    pub station_slots: [ItemStack; 3],
+    pub station_slots: [ItemStack; 4],
     pub anvil_rename: String,
     pub anvil_cost: i32,
     pub anvil_right_consumed: u8,
@@ -114,7 +119,7 @@ impl Default for OpenContainerState {
             block_pos: None,
             partner_pos: None,
             craft_grid: [ItemStack::EMPTY; 9],
-            station_slots: [ItemStack::EMPTY; 3],
+            station_slots: [ItemStack::EMPTY; 4],
             anvil_rename: String::new(),
             anvil_cost: 0,
             anvil_right_consumed: 0,
@@ -240,7 +245,14 @@ pub enum MobInteractOutcome {
         holder_eid: i32,
         updated_held: Option<(usize, ItemStack)>,
     },
+    StartedBarter {
+        mob_id: i32,
+        updated_held: Option<(usize, ItemStack)>,
+    },
 }
+
+pub type WitherSummonOutcome = (WorldMob, [(i32, i32, i32); 7]);
+pub type BeaconPulse = ((i32, i32, i32), u32, Option<u32>, f64, i32, u8);
 
 pub type FishingLootCatch = (u32, u8, i32);
 pub type MountEquipmentUpdate = (i32, bool, u32);
@@ -323,6 +335,13 @@ pub struct WorldTickOutcome {
     pub hook_meta_updates: Vec<(i32, Option<i32>, bool)>,
     pub hook_moved: Vec<WorldFishingHook>,
     pub unleashed_mobs: Vec<(i32, [f64; 3])>,
+    pub barter_drops: Vec<([f64; 3], u32, u8)>,
+    pub spawned_fireballs: Vec<WorldFireball>,
+    pub moved_fireballs: Vec<WorldFireball>,
+    pub removed_fireballs: Vec<i32>,
+    pub boss_bar_progress: Vec<(Uuid, f32)>,
+    pub boss_bar_removals: Vec<Uuid>,
+    pub beacon_data_updates: Vec<(i32, i32, [i16; 3])>,
 }
 
 /// Thread-safe multi-core procedural Overworld chunk store, zero-copy `Bytes` packet cache,
@@ -349,6 +368,8 @@ pub struct LiveWorld {
     chests: RwLock<HashMap<(i32, i32, i32), ChestBlockEntity>>,
     furnaces: RwLock<HashMap<(i32, i32, i32), FurnaceBlockEntity>>,
     brewing_stands: RwLock<HashMap<(i32, i32, i32), BrewingStandBlockEntity>>,
+    beacons: RwLock<HashMap<(i32, i32, i32), BeaconBlockEntity>>,
+    fireballs: RwLock<Vec<WorldFireball>>,
     mount_chests: RwLock<HashMap<i32, [ItemStack; 15]>>,
     fluid_queue: std::sync::Mutex<FluidTickQueue>,
     raining: AtomicBool,
@@ -498,6 +519,8 @@ impl LiveWorld {
             chests: RwLock::new(HashMap::new()),
             furnaces: RwLock::new(HashMap::new()),
             brewing_stands: RwLock::new(HashMap::new()),
+            beacons: RwLock::new(HashMap::new()),
+            fireballs: RwLock::new(Vec::new()),
             mount_chests: RwLock::new(HashMap::new()),
             fluid_queue: std::sync::Mutex::new(FluidTickQueue::new()),
             raining: AtomicBool::new(false),
@@ -876,7 +899,85 @@ impl LiveWorld {
         {
             out.extend(bs.non_empty_drops());
         }
+        if let Some(beacon) = self.beacons.write().expect("beacons lock").remove(&pos)
+            && !beacon.payment.is_empty()
+        {
+            out.push(beacon.payment);
+        }
         out
+    }
+
+    /// Checks whether placing a Wither Skeleton Skull at `skull_pos` forms the Wither T-pattern.
+    /// If matched, clears all 7 blocks and spawns a `MobKind::Wither` boss, returning `(wither, cleared_coords)`.
+    pub fn try_summon_wither(
+        &self,
+        skull_pos: (i32, i32, i32),
+        entity_id: i32,
+    ) -> Option<WitherSummonOutcome> {
+        let coords = check_wither_summon_pattern(skull_pos, |x, y, z| {
+            let st = self.get_block(x, y, z);
+            generated_blocks::block_by_state_id(st)
+                .map(|b| b.name)
+                .unwrap_or("minecraft:air")
+        })?;
+        let air = generated_blocks::default_state::AIR;
+        for &(x, y, z) in &coords {
+            self.set_block(x, y, z, air);
+        }
+        let pos = [
+            f64::from(coords[4].0) + 0.5,
+            f64::from(coords[6].1),
+            f64::from(coords[4].2) + 0.5,
+        ];
+        let wither = WorldMob::new(entity_id, MobKind::Wither, pos);
+        self.mobs
+            .write()
+            .expect("mobs lock")
+            .insert(entity_id, wither.clone());
+        Some((wither, coords))
+    }
+
+    /// Applies `c2s::SET_BEACON` (`0x35`) on the player's currently open Beacon block entity.
+    pub fn apply_player_set_beacon(
+        &self,
+        entity_id: i32,
+        primary: Option<u32>,
+        secondary: Option<u32>,
+    ) -> Option<(i32, i32, [i16; 3], ItemStack)> {
+        let (cid, state_id, bpos) = {
+            let pguard = self.players.read().expect("players lock");
+            let p = pguard.get(&entity_id)?;
+            if p.container.menu != MenuKind::Beacon {
+                return None;
+            }
+            (
+                p.container.container_id,
+                p.container.state_id,
+                p.container.block_pos?,
+            )
+        };
+        let mut bguard = self.beacons.write().expect("beacons lock");
+        let beacon = bguard.entry(bpos).or_default();
+        if !beacon.apply_power_selection(primary, secondary) {
+            return None;
+        }
+        let data = [
+            i16::from(beacon.levels),
+            beacon.primary_effect.map(|v| v as i16).unwrap_or(-1),
+            beacon.secondary_effect.map(|v| v as i16).unwrap_or(-1),
+        ];
+        Some((cid, state_id, data, beacon.payment))
+    }
+
+    /// Returns active `(position, levels)` for all beacons currently in this world.
+    pub fn active_beacon_snapshot(&self) -> Vec<((i32, i32, i32), u8)> {
+        self.beacons
+            .read()
+            .expect("beacons lock")
+            .iter()
+            .filter(|(_, b)| b.levels > 0)
+            .map(|(&pos, b)| (pos, b.levels))
+            .collect()
     }
 
     pub fn loaded_chunk_count(&self) -> usize {
@@ -2024,7 +2125,7 @@ impl LiveWorld {
             block_pos: Some(primary_pos),
             partner_pos,
             craft_grid: [ItemStack::EMPTY; 9],
-            station_slots: [ItemStack::EMPTY; 3],
+            station_slots: [ItemStack::EMPTY; 4],
             anvil_rename: String::new(),
             anvil_cost: 0,
             anvil_right_consumed: 0,
@@ -2137,6 +2238,57 @@ impl LiveWorld {
                     menu,
                     slots: view.snapshot_all_slots(),
                     furnace_data: Some(bdata),
+                    extra_data: Vec::new(),
+                })
+            }
+            MenuKind::Beacon => {
+                let mut bguard = self.beacons.write().expect("beacons lock");
+                let beacon = bguard.entry(block_pos).or_default();
+                beacon.recompute_levels(block_pos, |x, y, z| {
+                    generated_blocks::block_by_state_id(self.get_block(x, y, z))
+                        .map(|b| b.name)
+                        .unwrap_or("minecraft:air")
+                });
+                let mut bslots = [beacon.payment];
+                let extra = vec![
+                    (0, i16::from(beacon.levels)),
+                    (1, beacon.primary_effect.map(|v| v as i16).unwrap_or(-1)),
+                    (2, beacon.secondary_effect.map(|v| v as i16).unwrap_or(-1)),
+                ];
+                let view = WindowSlotView {
+                    menu,
+                    player_inv: &mut p.inventory,
+                    container_slots: &mut bslots,
+                    craft_grid: &mut p.container.craft_grid,
+                    carried: &mut p.container.carried,
+                    drag_slots: &mut p.container.drag_slots,
+                    drag_button: &mut p.container.drag_button,
+                };
+                Some(OpenedContainerSnapshot {
+                    container_id: cid,
+                    state_id,
+                    menu,
+                    slots: view.snapshot_all_slots(),
+                    furnace_data: None,
+                    extra_data: extra,
+                })
+            }
+            MenuKind::Smithing => {
+                let view = WindowSlotView {
+                    menu,
+                    player_inv: &mut p.inventory,
+                    container_slots: &mut p.container.station_slots[..4],
+                    craft_grid: &mut p.container.craft_grid,
+                    carried: &mut p.container.carried,
+                    drag_slots: &mut p.container.drag_slots,
+                    drag_button: &mut p.container.drag_button,
+                };
+                Some(OpenedContainerSnapshot {
+                    container_id: cid,
+                    state_id,
+                    menu,
+                    slots: view.snapshot_all_slots(),
+                    furnace_data: None,
                     extra_data: Vec::new(),
                 })
             }
@@ -2338,7 +2490,7 @@ impl LiveWorld {
                             }
                         } else if menu == MenuKind::Grindstone {
                             let refund = p.container.grindstone_xp_refund;
-                            p.container.station_slots = [ItemStack::EMPTY; 3];
+                            p.container.station_slots = [ItemStack::EMPTY; 4];
                             p.container.grindstone_xp_refund = 0;
                             if refund > 0 {
                                 spawn_xp_orb = Some((
@@ -2357,6 +2509,51 @@ impl LiveWorld {
             } else {
                 handled_station_output = true;
             }
+        }
+
+        // Intercept Smithing Table output slot (slot 3)
+        if menu == MenuKind::Smithing
+            && slot_num == 3
+            && matches!(
+                mode,
+                ClickMode::Pickup | ClickMode::QuickMove | ClickMode::Throw
+            )
+        {
+            let out_item = p.container.station_slots[3];
+            if !out_item.is_empty() {
+                let can_take = match mode {
+                    ClickMode::Pickup => p.container.carried.is_empty(),
+                    ClickMode::QuickMove | ClickMode::Throw => true,
+                    _ => false,
+                };
+                if can_take {
+                    let taken = match mode {
+                        ClickMode::Pickup => {
+                            p.container.carried = out_item;
+                            true
+                        }
+                        ClickMode::QuickMove => p.inventory.insert(out_item).is_empty(),
+                        ClickMode::Throw => {
+                            station_drops.push(out_item);
+                            true
+                        }
+                        _ => false,
+                    };
+                    if taken {
+                        for st in p.container.station_slots.iter_mut().take(3) {
+                            if !st.is_empty() {
+                                if st.count <= 1 {
+                                    *st = ItemStack::EMPTY;
+                                } else {
+                                    st.count -= 1;
+                                }
+                            }
+                        }
+                        p.container.station_slots[3] = ItemStack::EMPTY;
+                    }
+                }
+            }
+            handled_station_output = true;
         }
 
         let drops = if handled_station_output {
@@ -2457,6 +2654,43 @@ impl LiveWorld {
                     ]);
                     drops
                 }
+                MenuKind::Beacon => {
+                    let pos = bpos?;
+                    let mut bguard = self.beacons.write().expect("beacons lock");
+                    let beacon = bguard.entry(pos).or_default();
+                    let mut bslots = [beacon.payment];
+                    let drops = {
+                        let mut view = WindowSlotView {
+                            menu,
+                            player_inv: &mut p.inventory,
+                            container_slots: &mut bslots,
+                            craft_grid: &mut p.container.craft_grid,
+                            carried: &mut p.container.carried,
+                            drag_slots: &mut p.container.drag_slots,
+                            drag_button: &mut p.container.drag_button,
+                        };
+                        view.apply_click(slot_num, button_num, mode)
+                    };
+                    beacon.payment = bslots[0];
+                    extra_data.extend_from_slice(&[
+                        (0, i16::from(beacon.levels)),
+                        (1, beacon.primary_effect.map(|v| v as i16).unwrap_or(-1)),
+                        (2, beacon.secondary_effect.map(|v| v as i16).unwrap_or(-1)),
+                    ]);
+                    drops
+                }
+                MenuKind::Smithing => {
+                    let mut view = WindowSlotView {
+                        menu,
+                        player_inv: &mut p.inventory,
+                        container_slots: &mut p.container.station_slots[..4],
+                        craft_grid: &mut p.container.craft_grid,
+                        carried: &mut p.container.carried,
+                        drag_slots: &mut p.container.drag_slots,
+                        drag_button: &mut p.container.drag_button,
+                    };
+                    view.apply_click(slot_num, button_num, mode)
+                }
                 MenuKind::Enchantment => {
                     let mut view = WindowSlotView {
                         menu,
@@ -2496,8 +2730,16 @@ impl LiveWorld {
             }
         };
 
-        // Recompute Enchanting offers / Anvil preview / Grindstone preview after any slot change
+        // Recompute Enchanting offers / Anvil preview / Grindstone preview / Smithing output after any slot change
         match menu {
+            MenuKind::Smithing => {
+                p.container.station_slots[3] = compute_smithing_output(
+                    p.container.station_slots[0],
+                    p.container.station_slots[1],
+                    p.container.station_slots[2],
+                )
+                .unwrap_or(ItemStack::EMPTY);
+            }
             MenuKind::Enchantment => {
                 p.container.enchant_offers = compute_enchant_offers(
                     p.enchantment_seed,
@@ -2604,6 +2846,32 @@ impl LiveWorld {
                 }
                 .snapshot_all_slots()
             }
+            MenuKind::Beacon => {
+                let pos = bpos?;
+                let mut bguard = self.beacons.write().expect("beacons lock");
+                let beacon = bguard.entry(pos).or_default();
+                let mut bslots = [beacon.payment];
+                WindowSlotView {
+                    menu,
+                    player_inv: &mut p.inventory,
+                    container_slots: &mut bslots,
+                    craft_grid: &mut p.container.craft_grid,
+                    carried: &mut p.container.carried,
+                    drag_slots: &mut p.container.drag_slots,
+                    drag_button: &mut p.container.drag_button,
+                }
+                .snapshot_all_slots()
+            }
+            MenuKind::Smithing => WindowSlotView {
+                menu,
+                player_inv: &mut p.inventory,
+                container_slots: &mut p.container.station_slots[..4],
+                craft_grid: &mut p.container.craft_grid,
+                carried: &mut p.container.carried,
+                drag_slots: &mut p.container.drag_slots,
+                drag_button: &mut p.container.drag_button,
+            }
+            .snapshot_all_slots(),
             MenuKind::Enchantment => WindowSlotView {
                 menu,
                 player_inv: &mut p.inventory,
@@ -2839,6 +3107,27 @@ impl LiveWorld {
             + (ppos[2] - mob.position[2]).powi(2);
         if dist_sq > 6.5 * 6.5 {
             return None;
+        }
+
+        // 0.5 Piglin bartering (right-click adult Piglin with Gold Ingot)
+        if mob.kind == MobKind::Piglin && mob.try_start_piglin_barter(held.item_id) {
+            drop(mguard);
+            let mut pguard = self.players.write().expect("players lock");
+            let p = pguard.get_mut(&player_id)?;
+            let updated_held = if creative {
+                None
+            } else {
+                Some((
+                    sel_slot,
+                    p.inventory
+                        .consume_slot(sel_slot, 1)
+                        .unwrap_or(ItemStack::EMPTY),
+                ))
+            };
+            return Some(MobInteractOutcome::StartedBarter {
+                mob_id: target_eid,
+                updated_held,
+            });
         }
 
         // 1. Lead attach/detach on passive or equine mobs
@@ -3118,8 +3407,13 @@ impl LiveWorld {
                 *st = ItemStack::EMPTY;
             }
         }
-        // Return Enchanting / Anvil / Grindstone input slots (0..2; never slot 2 preview!)
-        for st in &mut p.container.station_slots[..2] {
+        // Return Enchanting / Anvil / Grindstone / Smithing input slots (0..3; never output preview!)
+        let return_count = if p.container.menu == MenuKind::Smithing {
+            3
+        } else {
+            2
+        };
+        for st in &mut p.container.station_slots[..return_count] {
             if !st.is_empty() {
                 let rem = p.inventory.insert(*st);
                 if !rem.is_empty() {
@@ -3129,6 +3423,7 @@ impl LiveWorld {
             }
         }
         p.container.station_slots[2] = ItemStack::EMPTY;
+        p.container.station_slots[3] = ItemStack::EMPTY;
         if !p.container.carried.is_empty() {
             let rem = p.inventory.insert(p.container.carried);
             if !rem.is_empty() {
@@ -3344,7 +3639,8 @@ impl LiveWorld {
             }
         }
 
-        let mut pending_hostile_strikes: Vec<(i32, [f64; 3], f32)> = Vec::new();
+        let mut pending_hostile_strikes: Vec<(i32, [f64; 3], f32, bool)> = Vec::new();
+        let mut new_fireballs: Vec<WorldFireball> = Vec::new();
         {
             let mut mguard = self.mobs.write().expect("mobs lock");
             for mob in mguard.values_mut() {
@@ -3353,11 +3649,30 @@ impl LiveWorld {
                     out.mob_meta_updates
                         .push((mob.entity_id, mob.is_baby, sheared));
                 }
+                if mob.kind == MobKind::Piglin
+                    && let Some((loot_id, loot_cnt)) = mob.tick_piglin_barter(
+                        tick_number
+                            .wrapping_mul(31)
+                            .wrapping_add(mob.entity_id as u64 * 17),
+                    )
+                {
+                    out.barter_drops.push((mob.position, loot_id, loot_cnt));
+                }
+                if mob.invuln_ticks > 0 {
+                    mob.invuln_ticks -= 1;
+                }
+                if mob.attack_cooldown > 0 {
+                    mob.attack_cooldown -= 1;
+                }
                 let nearest = survival_targets.iter().copied().min_by(|(_, a), (_, b)| {
                     let da = (a[0] - mob.position[0]).powi(2) + (a[2] - mob.position[2]).powi(2);
                     let db = (b[0] - mob.position[0]).powi(2) + (b[2] - mob.position[2]).powi(2);
                     da.total_cmp(&db)
                 });
+                if mob.kind == MobKind::Wither && tick_number.is_multiple_of(10) {
+                    let frac = (mob.health / MobKind::Wither.max_health()).clamp(0.0, 1.0);
+                    out.boss_bar_progress.push((mob.uuid, frac));
+                }
                 if mob.step_ai(tick_number, nearest.map(|(_, pos)| pos), |wx, wz| {
                     self.generator.surface_height(wx, wz)
                 }) {
@@ -3379,12 +3694,84 @@ impl LiveWorld {
                     let d2 = (ppos[0] - mob.position[0]).powi(2)
                         + (ppos[1] - mob.position[1]).powi(2)
                         + (ppos[2] - mob.position[2]).powi(2);
-                    if d2 <= 1.65 * 1.65 {
-                        pending_hostile_strikes.push((
-                            target_pid,
-                            mob.position,
-                            mob.kind.melee_damage(),
-                        ));
+                    if mob.invuln_ticks == 0 && mob.attack_cooldown == 0 {
+                        match mob.kind {
+                            MobKind::Blaze if d2 <= 24.0 * 24.0 => {
+                                mob.attack_cooldown = 45;
+                                let fid = 900_000
+                                    + ((tick_number as i32)
+                                        .wrapping_mul(13)
+                                        .wrapping_add(mob.entity_id)
+                                        .abs()
+                                        % 80_000);
+                                let origin =
+                                    [mob.position[0], mob.position[1] + 1.4, mob.position[2]];
+                                let target = [ppos[0], ppos[1] + 1.1, ppos[2]];
+                                let fb = WorldFireball::toward_target(
+                                    fid,
+                                    mob.entity_id,
+                                    FireballKind::SmallFireball,
+                                    origin,
+                                    target,
+                                );
+                                new_fireballs.push(fb);
+                            }
+                            MobKind::Ghast if d2 <= 36.0 * 36.0 => {
+                                mob.attack_cooldown = 60;
+                                let fid = 900_000
+                                    + ((tick_number as i32)
+                                        .wrapping_mul(17)
+                                        .wrapping_add(mob.entity_id)
+                                        .abs()
+                                        % 80_000);
+                                let origin =
+                                    [mob.position[0], mob.position[1] + 1.8, mob.position[2]];
+                                let target = [ppos[0], ppos[1] + 1.1, ppos[2]];
+                                let fb = WorldFireball::toward_target(
+                                    fid,
+                                    mob.entity_id,
+                                    FireballKind::GhastFireball,
+                                    origin,
+                                    target,
+                                );
+                                new_fireballs.push(fb);
+                            }
+                            MobKind::Wither if d2 <= 42.0 * 42.0 => {
+                                mob.attack_cooldown = 36;
+                                let fid = 900_000
+                                    + ((tick_number as i32)
+                                        .wrapping_mul(19)
+                                        .wrapping_add(mob.entity_id)
+                                        .abs()
+                                        % 80_000);
+                                let kind = if tick_number.is_multiple_of(3) {
+                                    FireballKind::ChargedSkull
+                                } else {
+                                    FireballKind::WitherSkull
+                                };
+                                let origin =
+                                    [mob.position[0], mob.position[1] + 2.6, mob.position[2]];
+                                let target = [ppos[0], ppos[1] + 1.2, ppos[2]];
+                                let fb = WorldFireball::toward_target(
+                                    fid,
+                                    mob.entity_id,
+                                    kind,
+                                    origin,
+                                    target,
+                                );
+                                new_fireballs.push(fb);
+                            }
+                            _ if d2 <= 1.65 * 1.65 && !mob.kind.is_flying() => {
+                                mob.attack_cooldown = 20;
+                                pending_hostile_strikes.push((
+                                    target_pid,
+                                    mob.position,
+                                    mob.kind.melee_damage(),
+                                    mob.kind == MobKind::WitherSkeleton,
+                                ));
+                            }
+                            _ => {}
+                        }
                     }
                 }
             }
@@ -3437,12 +3824,56 @@ impl LiveWorld {
             }
         }
 
-        // Apply hostile mob melee strikes, active status potion effects & natural survival regeneration
+        // Step active Nether/Wither fireballs & collect hits
+        let mut pending_fireball_hits: Vec<(i32, [f64; 3], f32, i32)> = Vec::new();
+        {
+            let mut fb_guard = self.fireballs.write().expect("fireballs lock");
+            for fb in new_fireballs {
+                out.spawned_fireballs.push(fb.clone());
+                fb_guard.push(fb);
+            }
+            let mut keep = Vec::with_capacity(fb_guard.len());
+            for mut fb in fb_guard.drain(..) {
+                fb.step_flight();
+                if let Some(&(pid, _ppos)) = survival_targets.iter().find(|&&(_, ppos)| {
+                    fb.intersects_point([ppos[0], ppos[1] + 0.9, ppos[2]], 1.05)
+                }) {
+                    pending_fireball_hits.push((
+                        pid,
+                        fb.position,
+                        fb.kind.direct_damage(),
+                        fb.kind.applies_wither_ticks(),
+                    ));
+                    out.removed_fireballs.push(fb.entity_id);
+                    continue;
+                }
+                if fb.is_expired() {
+                    out.removed_fireballs.push(fb.entity_id);
+                    continue;
+                }
+                out.moved_fireballs.push(fb.clone());
+                keep.push(fb);
+            }
+            *fb_guard = keep;
+        }
+
+        // Tick active Beacons (80-tick effect pulse to players within pyramid range)
+        let mut beacon_pulses: Vec<BeaconPulse> = Vec::new();
+        {
+            let mut bguard = self.beacons.write().expect("beacons lock");
+            for (&bpos, beacon) in bguard.iter_mut() {
+                if let Some((primary, secondary, range, duration, p_amp)) = beacon.tick_pulse() {
+                    beacon_pulses.push((bpos, primary, secondary, range, duration, p_amp));
+                }
+            }
+        }
+
+        // Apply hostile mob melee strikes, fireball hits, beacons, active status potion effects & natural survival regeneration
         {
             let diff = self.difficulty();
             let mut pguard = self.players.write().expect("players lock");
             if diff != Difficulty::Peaceful {
-                for (pid, mpos, dmg) in pending_hostile_strikes {
+                for (pid, mpos, dmg, apply_wither) in pending_hostile_strikes {
                     if let Some(victim) = pguard.get_mut(&pid) {
                         let shield_mult = if victim.inventory.held_stack().item_id
                             == solara_data::generated_items::id::SHIELD
@@ -3460,6 +3891,10 @@ impl LiveWorld {
                             .apply_damage_with_armor_and_epf(eff_dmg, armor_pts, epf)
                             > 0.0
                         {
+                            if apply_wither {
+                                victim.effects.apply(effect_id::WITHER, 0, 200);
+                                out.applied_effects.push((pid, effect_id::WITHER, 0, 200));
+                            }
                             let roll =
                                 ((tick_number as u8).wrapping_add(victim.entity_id as u8)) % 100;
                             if shield_mult < 1.0
@@ -3478,6 +3913,44 @@ impl LiveWorld {
                             victim.position[0] += kb[0];
                             victim.position[2] += kb[2];
                             out.zombie_hits.push((victim.clone(), hurt_yaw));
+                        }
+                    }
+                }
+                for (pid, fb_pos, dmg, wither_ticks) in pending_fireball_hits {
+                    if let Some(victim) = pguard.get_mut(&pid) {
+                        let eff_dmg = dmg * victim.effects.damage_resistance_multiplier();
+                        let armor_pts = victim.inventory.total_armor_points();
+                        let epf = victim.inventory.total_protection_epf();
+                        if victim
+                            .vitals
+                            .apply_damage_with_armor_and_epf(eff_dmg, armor_pts, epf)
+                            > 0.0
+                        {
+                            if wither_ticks > 0 {
+                                victim.effects.apply(effect_id::WITHER, 0, wither_ticks);
+                                out.applied_effects
+                                    .push((pid, effect_id::WITHER, 0, wither_ticks));
+                            }
+                            let (kb, hurt_yaw) =
+                                compute_melee_knockback(fb_pos, victim.position, 0.25);
+                            victim.position[0] += kb[0];
+                            victim.position[2] += kb[2];
+                            out.zombie_hits.push((victim.clone(), hurt_yaw));
+                        }
+                    }
+                }
+            }
+            for (bpos, primary, secondary, range, duration, p_amp) in beacon_pulses {
+                let bx = f64::from(bpos.0) + 0.5;
+                let bz = f64::from(bpos.2) + 0.5;
+                for p in pguard.values_mut() {
+                    if (p.position[0] - bx).abs() <= range && (p.position[2] - bz).abs() <= range {
+                        p.effects.apply(primary, p_amp, duration);
+                        out.applied_effects
+                            .push((p.entity_id, primary, p_amp, duration));
+                        if let Some(sec) = secondary {
+                            p.effects.apply(sec, 0, duration);
+                            out.applied_effects.push((p.entity_id, sec, 0, duration));
                         }
                     }
                 }

@@ -1,8 +1,14 @@
 //! Persistent Chest storage and tick-driven Furnace smelting block entities for Solara-Server.
 
+pub mod beacon;
 pub mod brewing_stand;
 pub mod chest;
 pub mod furnace;
+
+pub use beacon::{
+    BEACON_PULSE_INTERVAL_TICKS, BeaconBlockEntity, beacon_duration_ticks, beacon_range_blocks,
+    compute_beacon_pyramid_level,
+};
 
 pub use brewing_stand::{
     BREWING_FUEL_USES_PER_POWDER, BREWING_TOTAL_TIME_TICKS, BrewingStandBlockEntity,

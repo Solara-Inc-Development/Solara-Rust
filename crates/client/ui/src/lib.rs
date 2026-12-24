@@ -16,7 +16,7 @@ pub struct UiVertex {
 }
 
 pub use hud_layout::{
-    ContainerExtraHit, ContainerMenuKind, ContainerWindowModel, F3DebugInfo, HudModel,
+    BossBarView, ContainerExtraHit, ContainerMenuKind, ContainerWindowModel, F3DebugInfo, HudModel,
     QUICK_CRAFT_RECIPES, RecipeBookEntryUi, RecipeBookHitAction, RecipeBookModel, UiSlotDisplay,
     anvil_rename_box_rect, build_full_ui_vertices, container_slot_rects,
     durability_bar_color_and_ratio, enchant_offer_rects, format_enchantment_line,
@@ -189,5 +189,34 @@ mod tests {
         model.mount_jump_charge = Some(0.8);
         model.mount_hint = Some("Riding Horse".into());
         assert!(build_full_ui_vertices(&model).len() > 900);
+
+        // Phase 23: Smithing GUI, Armor Trim tooltip, Beacon GUI & Bossbar
+        assert_eq!(
+            container_slot_rects(1280.0, 720.0, ContainerMenuKind::Smithing).len(),
+            40
+        );
+        assert_eq!(
+            container_slot_rects(1280.0, 720.0, ContainerMenuKind::Beacon).len(),
+            37
+        );
+        let mut trimmed = model.inventory_slots[0];
+        trimmed.trim = Some((4, 10)); // gold silence
+        model.boss_bars = vec![BossBarView {
+            title: "Wither".into(),
+            progress: 0.65,
+            color: [190, 0, 236, 255],
+            notches: 0,
+        }];
+        model.container.menu = ContainerMenuKind::Smithing;
+        model.container.slots = vec![trimmed; 40];
+        model.container.hovered_slot = Some(3);
+        assert!(build_full_ui_vertices(&model).len() > 1000);
+
+        model.container.menu = ContainerMenuKind::Beacon;
+        model.container.slots = vec![UiSlotDisplay::default(); 37];
+        model.container.beacon_data = [4, -1, -1];
+        model.container.beacon_sel_primary = Some(0);
+        model.container.beacon_sel_secondary = Some(9);
+        assert!(build_full_ui_vertices(&model).len() > 1000);
     }
 }

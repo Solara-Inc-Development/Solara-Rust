@@ -493,6 +493,7 @@ dependencies = [
  "glam",
  "pollster",
  "solara-data",
+ "solara-protocol",
  "tracing",
  "uuid",
  "wgpu",

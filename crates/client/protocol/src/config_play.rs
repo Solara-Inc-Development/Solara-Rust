@@ -619,13 +619,14 @@ pub fn encode_set_carried_item(slot: u16) -> Vec<u8> {
 }
 
 pub use solara_protocol::packets::{
-    DATA_COMPONENT_CUSTOM_NAME_ID, DATA_COMPONENT_DAMAGE_ID, DATA_COMPONENT_ENCHANTMENTS_ID,
-    DATA_COMPONENT_GLINT_OVERRIDE_ID, DATA_COMPONENT_MAX_DAMAGE_ID,
+    BOSS_FLAG_CREATE_FOG, BOSS_FLAG_DARKEN_SCREEN, BOSS_FLAG_PLAY_MUSIC, BossBarColor,
+    BossBarOverlay, BossEventOp, DATA_COMPONENT_CUSTOM_NAME_ID, DATA_COMPONENT_DAMAGE_ID,
+    DATA_COMPONENT_ENCHANTMENTS_ID, DATA_COMPONENT_GLINT_OVERRIDE_ID, DATA_COMPONENT_MAX_DAMAGE_ID,
     DATA_COMPONENT_POTION_CONTENTS_ID, DATA_COMPONENT_REPAIR_COST_ID,
-    DATA_COMPONENT_STORED_ENCHANTMENTS_ID,
+    DATA_COMPONENT_STORED_ENCHANTMENTS_ID, DATA_COMPONENT_TRIM_ID, encode_set_beacon,
 };
 
-/// Rich decoded MC `26.3` `ItemStack` carrying damage, enchantments, repair cost, potion contents, glint & custom name.
+/// Rich decoded MC `26.3` `ItemStack` carrying damage, enchantments, repair cost, potion contents, trim, glint & custom name.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DecodedItemStack {
     pub item_id: u32,
@@ -633,6 +634,7 @@ pub struct DecodedItemStack {
     pub damage: u16,
     pub repair_cost: u8,
     pub potion_id: Option<u8>,
+    pub trim: Option<(u8, u8)>,
     pub custom_potion_color: Option<i32>,
     pub enchantments: Vec<(u8, u8)>,
     pub glint_override: Option<bool>,
@@ -1269,6 +1271,10 @@ pub enum PlayServerEvent {
         value: i16,
     },
     ContainerClose(i32),
+    BossEvent {
+        uuid: Uuid,
+        op: BossEventOp,
+    },
     RecipeBookSettings(RecipeBookSettings),
     RecipeBookAdd {
         entries: Vec<WireRecipeBookEntry>,
@@ -1751,6 +1757,50 @@ pub async fn handle_play_packet(
                 display,
             });
         }
+        s2c::BOSS_EVENT => {
+            let mut r = PacketReader::new(&payload);
+            let uuid = r.read_uuid()?;
+            let op_id = r.read_varint()?;
+            let op = match op_id {
+                0 => {
+                    let name = read_network_nbt(&mut r)
+                        .ok()
+                        .map(|t| nbt_text_to_plain(&t))
+                        .unwrap_or_else(|| "Boss".into());
+                    let progress = r.read_f32()?.clamp(0.0, 1.0);
+                    let color = BossBarColor::from_varint(r.read_varint()?);
+                    let overlay = BossBarOverlay::from_varint(r.read_varint()?);
+                    let flags = r.read_u8()?;
+                    BossEventOp::Add {
+                        name,
+                        progress,
+                        color,
+                        overlay,
+                        flags,
+                    }
+                }
+                1 => BossEventOp::Remove,
+                2 => BossEventOp::UpdateProgress {
+                    progress: r.read_f32()?.clamp(0.0, 1.0),
+                },
+                3 => {
+                    let name = read_network_nbt(&mut r)
+                        .ok()
+                        .map(|t| nbt_text_to_plain(&t))
+                        .unwrap_or_else(|| "Boss".into());
+                    BossEventOp::UpdateName { name }
+                }
+                4 => BossEventOp::UpdateStyle {
+                    color: BossBarColor::from_varint(r.read_varint()?),
+                    overlay: BossBarOverlay::from_varint(r.read_varint()?),
+                },
+                5 => BossEventOp::UpdateProperties {
+                    flags: r.read_u8()?,
+                },
+                _ => return Ok(PlayServerEvent::Other(pkt_id)),
+            };
+            return Ok(PlayServerEvent::BossEvent { uuid, op });
+        }
         s2c::BLOCK_DESTRUCTION => {
             let mut r = PacketReader::new(&payload);
             let breaker_id = r.read_varint()?;
@@ -1955,6 +2005,11 @@ pub fn read_optional_item_stack_full(r: &mut PacketReader<'_>) -> ProtocolResult
                             out.custom_name = Some(cname);
                         }
                     }
+                }
+                DATA_COMPONENT_TRIM_ID => {
+                    let mat = r.read_varint()?.clamp(0, 255) as u8;
+                    let pat = r.read_varint()?.clamp(0, 255) as u8;
+                    out.trim = Some((mat, pat));
                 }
                 4 => {}
                 _ => break,

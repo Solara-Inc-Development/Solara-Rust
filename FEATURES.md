@@ -35,11 +35,12 @@ Summary of implemented features across **`solara-client`** and **`solara-server`
 
 ## Gameplay, Survival, Vehicles & Plugins
 - [x] Block hardness, tool tiers, `0..=9` crack overlay, durability bars, `Shift` sneak/ledge-guard & sprint sync
-- [x] Interactive mouse container GUIs (`3x3` Crafting Table, Chest/Double Chest, Furnace/Smoker/Blast Furnace, Enchanting Table, Anvil, Grindstone, Brewing Stand, Mount chests)
+- [x] Interactive mouse container GUIs (`3x3` Crafting Table, Chest/Double Chest, Furnace/Smoker/Blast Furnace, Enchanting Table, Anvil, Grindstone, Brewing Stand, Smithing Table, Beacon, Mount chests)
 - [x] Runtime datapack loader (`1,669` recipes, `1,187` block loot tables, `236` item tags) gated behind `eula=true`
 - [x] All `40` vanilla mob effects, `46` potions, splash/lingering potion clouds & tipped arrows
 - [x] Enchanting (9 core enchantments, bookshelf power `0..=15`), Anvil repair/combine/rename, Grindstone disenchant & XP orbs
 - [x] `8` Overworld mobs, melee PvP/PvE combat, shields, bows/arrows, animal breeding, baby mobs & Sheep shearing
 - [x] Boats & Chest Boats, Minecarts & rail variants, Horses/Donkeys/Mules (taming, saddle, armor, chest, jump), Leads & Fishing
+- [x] Nether mobs & endgame: Blaze, Ghast, Piglin bartering, Hoglin, Wither Skeleton, Wither boss (`soul_sand` T-pattern summon, `BOSS_EVENT` bossbar, Wither skulls & `nether_star`), Smithing upgrades/trims (`18` patterns, `11` materials, `DATA_COMPONENT_TRIM_ID = 58`) & Beacons (pyramid levels `1..=4`, `SET_BEACON`, effect pulses & sky beams)
 - [x] Native Rust `ServerPlugin` API (`server-api`) & zero-C `.lua` plugin scripting (`server-scripting`)
 - [x] Folia-style regionized `20 TPS` tick loop, `/tps` profiler & core admin commands (`/seed`, `/difficulty`, `/gamemode`, `/tp`, `/give`, `/kill`, `/enchant`, `/effect`, `/weather`, `/time`, `/world`)
