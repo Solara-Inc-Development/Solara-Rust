@@ -21,11 +21,15 @@ pub enum MenuKind {
     Furnace,      // 14 = minecraft:furnace
     Grindstone,   // 15 = minecraft:grindstone
     Hopper,       // 16 = minecraft:hopper
+    Lectern,      // 17 = minecraft:lectern
+    Loom,         // 18 = minecraft:loom
     Merchant,     // 19 = minecraft:merchant
     ShulkerBox,   // 20 = minecraft:shulker_box
     EnderChest,   // 2 = minecraft:generic_9x3 (per-player persistent)
     Smithing,     // 21 = minecraft:smithing
     Smoker,       // 22 = minecraft:smoker
+    Cartography,  // 23 = minecraft:cartography_table
+    Stonecutter,  // 24 = minecraft:stonecutter
 }
 
 impl MenuKind {
@@ -45,10 +49,14 @@ impl MenuKind {
             Self::Furnace => Some(14),
             Self::Grindstone => Some(15),
             Self::Hopper => Some(16),
+            Self::Lectern => Some(17),
+            Self::Loom => Some(18),
             Self::Merchant => Some(19),
             Self::ShulkerBox => Some(20),
             Self::Smithing => Some(21),
             Self::Smoker => Some(22),
+            Self::Cartography => Some(23),
+            Self::Stonecutter => Some(24),
         }
     }
 
@@ -69,10 +77,14 @@ impl MenuKind {
             Self::Furnace => "Furnace",
             Self::Grindstone => "Repair & Disenchant",
             Self::Hopper => "Item Hopper",
+            Self::Lectern => "Lectern",
+            Self::Loom => "Loom",
             Self::Merchant => "Villager",
             Self::ShulkerBox => "Shulker Box",
             Self::Smithing => "Upgrade Gear",
             Self::Smoker => "Smoker",
+            Self::Cartography => "Cartography Table",
+            Self::Stonecutter => "Stonecutter",
         }
     }
 
@@ -84,16 +96,17 @@ impl MenuKind {
             Self::DoubleChest => 90, // 0..54 chest, 54..81 main, 81..90 hotbar
             Self::Generic3x3 | Self::Crafter => 45, // 0..9 grid, 9..36 main, 36..45 hotbar
             Self::Hopper => 41,      // 0..5 hopper, 5..32 main, 32..41 hotbar
-            Self::Beacon => 37,      // 0 payment, 1..28 main, 28..37 hotbar
-            Self::Enchantment => 38, // 0 item, 1 lapis, 2..29 main, 29..38 hotbar
+            Self::Beacon | Self::Lectern => 37, // 0 payment/book, 1..28 main, 28..37 hotbar
+            Self::Enchantment | Self::Stonecutter => 38, // 0 in, 1 out, 2..29 main, 29..38 hotbar
             Self::BrewingStand => 41, // 0..3 bottles, 3 reagent, 4 fuel, 5..32 main, 32..41 hotbar
-            Self::Smithing => 40, // 0 template, 1 base, 2 addition, 3 result, 4..31 main, 31..40 hotbar
+            Self::Smithing | Self::Loom => 40, // 0..4 station, 4..31 main, 31..40 hotbar
             Self::Anvil
             | Self::Grindstone
             | Self::Furnace
             | Self::Smoker
             | Self::BlastFurnace
-            | Self::Merchant => 39, // 0..3 station slots, 3..30 main, 30..39 hotbar
+            | Self::Merchant
+            | Self::Cartography => 39, // 0..3 station slots, 3..30 main, 30..39 hotbar
         }
     }
 
@@ -105,16 +118,17 @@ impl MenuKind {
             Self::DoubleChest => 54,
             Self::Generic3x3 | Self::Crafter => 9,
             Self::Hopper => 5,
-            Self::Beacon => 1,
-            Self::Enchantment => 2,
+            Self::Beacon | Self::Lectern => 1,
+            Self::Enchantment | Self::Stonecutter => 2,
             Self::BrewingStand => 5,
-            Self::Smithing => 4,
+            Self::Smithing | Self::Loom => 4,
             Self::Anvil
             | Self::Grindstone
             | Self::Furnace
             | Self::Smoker
             | Self::BlastFurnace
-            | Self::Merchant => 3,
+            | Self::Merchant
+            | Self::Cartography => 3,
         }
     }
 }
@@ -771,13 +785,35 @@ impl<'a> WindowSlotView<'a> {
                     ItemStack::EMPTY
                 }
             }
-            MenuKind::Enchantment => {
+            MenuKind::Enchantment | MenuKind::Stonecutter => {
                 if slot < 2 {
                     self.container_slots.get(slot).copied().unwrap_or_default()
                 } else if slot < 29 {
                     self.player_inv.main[slot - 2 + 9]
                 } else if slot < 38 {
                     self.player_inv.main[slot - 29]
+                } else {
+                    ItemStack::EMPTY
+                }
+            }
+            MenuKind::Lectern => {
+                if slot == 0 {
+                    self.container_slots.first().copied().unwrap_or_default()
+                } else if slot < 28 {
+                    self.player_inv.main[slot - 1 + 9]
+                } else if slot < 37 {
+                    self.player_inv.main[slot - 28]
+                } else {
+                    ItemStack::EMPTY
+                }
+            }
+            MenuKind::Loom => {
+                if slot < 4 {
+                    self.container_slots.get(slot).copied().unwrap_or_default()
+                } else if slot < 31 {
+                    self.player_inv.main[slot - 4 + 9]
+                } else if slot < 40 {
+                    self.player_inv.main[slot - 31]
                 } else {
                     ItemStack::EMPTY
                 }
@@ -798,7 +834,8 @@ impl<'a> WindowSlotView<'a> {
             | MenuKind::Furnace
             | MenuKind::Smoker
             | MenuKind::BlastFurnace
-            | MenuKind::Merchant => {
+            | MenuKind::Merchant
+            | MenuKind::Cartography => {
                 if slot < 3 {
                     self.container_slots.get(slot).copied().unwrap_or_default()
                 } else if slot < 30 {
@@ -879,7 +916,7 @@ impl<'a> WindowSlotView<'a> {
                     self.player_inv.main[slot - 32] = val;
                 }
             }
-            MenuKind::Beacon => {
+            MenuKind::Beacon | MenuKind::Lectern => {
                 if slot == 0 {
                     if let Some(s) = self.container_slots.first_mut() {
                         *s = val;
@@ -890,7 +927,7 @@ impl<'a> WindowSlotView<'a> {
                     self.player_inv.main[slot - 28] = val;
                 }
             }
-            MenuKind::Smithing => {
+            MenuKind::Smithing | MenuKind::Loom => {
                 if slot < 4 {
                     if let Some(s) = self.container_slots.get_mut(slot) {
                         *s = val;
@@ -901,7 +938,7 @@ impl<'a> WindowSlotView<'a> {
                     self.player_inv.main[slot - 31] = val;
                 }
             }
-            MenuKind::Enchantment => {
+            MenuKind::Enchantment | MenuKind::Stonecutter => {
                 if slot < 2 {
                     if let Some(s) = self.container_slots.get_mut(slot) {
                         *s = val;
@@ -928,7 +965,8 @@ impl<'a> WindowSlotView<'a> {
             | MenuKind::Furnace
             | MenuKind::Smoker
             | MenuKind::BlastFurnace
-            | MenuKind::Merchant => {
+            | MenuKind::Merchant
+            | MenuKind::Cartography => {
                 if slot < 3 {
                     if let Some(s) = self.container_slots.get_mut(slot) {
                         *s = val;

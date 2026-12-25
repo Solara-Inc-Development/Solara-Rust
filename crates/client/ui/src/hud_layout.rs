@@ -141,6 +141,10 @@ pub enum ContainerMenuKind {
     ShulkerBox,
     Smithing,
     Beacon,
+    Lectern,
+    Loom,
+    Cartography,
+    Stonecutter,
     Mount {
         columns: u8,
     },
@@ -162,10 +166,14 @@ impl ContainerMenuKind {
             14 => Some(Self::Furnace),
             15 => Some(Self::Grindstone),
             16 => Some(Self::Hopper),
+            17 => Some(Self::Lectern),
+            18 => Some(Self::Loom),
             19 => Some(Self::Merchant),
             20 => Some(Self::ShulkerBox),
             21 => Some(Self::Smithing),
             22 => Some(Self::Smoker),
+            23 => Some(Self::Cartography),
+            24 => Some(Self::Stonecutter),
             _ => None,
         }
     }
@@ -177,16 +185,17 @@ impl ContainerMenuKind {
             Self::DoubleChest => 90,
             Self::Generic3x3 | Self::Crafter => 45,
             Self::Hopper => 41,
-            Self::Beacon => 37,
-            Self::Enchantment => 38,
+            Self::Beacon | Self::Lectern => 37,
+            Self::Enchantment | Self::Stonecutter => 38,
             Self::BrewingStand => 41,
-            Self::Smithing => 40,
+            Self::Smithing | Self::Loom => 40,
             Self::Anvil
             | Self::Grindstone
             | Self::Furnace
             | Self::Smoker
             | Self::BlastFurnace
-            | Self::Merchant => 39,
+            | Self::Merchant
+            | Self::Cartography => 39,
             Self::Mount { columns } => 2 + (columns as usize) * 3 + 36,
         }
     }
@@ -499,8 +508,29 @@ pub fn container_slot_rects(sw: f32, sh: f32, menu: ContainerMenuKind) -> Vec<(u
             }
             py + 168.0
         }
-        ContainerMenuKind::Beacon => {
-            out.push((0, [gx + 158.0, py + 122.0, cell, cell])); // payment ingot/gem
+        ContainerMenuKind::Beacon | ContainerMenuKind::Lectern => {
+            out.push((0, [gx + 158.0, py + 122.0, cell, cell])); // payment ingot/gem or book
+            py + 168.0
+        }
+        ContainerMenuKind::Stonecutter => {
+            let cy = py + 76.0;
+            out.push((0, [gx + 56.0, cy, cell, cell])); // input block
+            out.push((1, [gx + 228.0, cy, cell, cell])); // cut output
+            py + 168.0
+        }
+        ContainerMenuKind::Loom => {
+            let cy = py + 76.0;
+            out.push((0, [gx + 34.0, cy - 22.0, cell, cell])); // banner
+            out.push((1, [gx + 34.0, cy + 26.0, cell, cell])); // dye
+            out.push((2, [gx + 92.0, cy + 2.0, cell, cell])); // pattern
+            out.push((3, [gx + 236.0, cy + 2.0, cell, cell])); // output
+            py + 168.0
+        }
+        ContainerMenuKind::Cartography => {
+            let cy = py + 76.0;
+            out.push((0, [gx + 44.0, cy - 22.0, cell, cell])); // map
+            out.push((1, [gx + 44.0, cy + 26.0, cell, cell])); // paper/glass/map
+            out.push((2, [gx + 228.0, cy + 2.0, cell, cell])); // output
             py + 168.0
         }
         ContainerMenuKind::Merchant => {
@@ -613,16 +643,17 @@ pub fn container_slot_rects(sw: f32, sh: f32, menu: ContainerMenuKind) -> Vec<(u
         ContainerMenuKind::DoubleChest => 54,
         ContainerMenuKind::Generic3x3 | ContainerMenuKind::Crafter => 9,
         ContainerMenuKind::Hopper => 5,
-        ContainerMenuKind::Beacon => 1,
-        ContainerMenuKind::Enchantment => 2,
-        ContainerMenuKind::Smithing => 4,
+        ContainerMenuKind::Beacon | ContainerMenuKind::Lectern => 1,
+        ContainerMenuKind::Enchantment | ContainerMenuKind::Stonecutter => 2,
+        ContainerMenuKind::Smithing | ContainerMenuKind::Loom => 4,
         ContainerMenuKind::BrewingStand => 5,
         ContainerMenuKind::Anvil
         | ContainerMenuKind::Grindstone
         | ContainerMenuKind::Furnace
         | ContainerMenuKind::Smoker
         | ContainerMenuKind::BlastFurnace
-        | ContainerMenuKind::Merchant => 3,
+        | ContainerMenuKind::Merchant
+        | ContainerMenuKind::Cartography => 3,
         ContainerMenuKind::Mount { columns } => 2 + (columns as usize) * 3,
     };
     for row in 0..3usize {

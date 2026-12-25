@@ -2,7 +2,7 @@
 
 Unified **7-stage, 41-phase** playable-first roadmap covering both **`solara-client`** and **`solara-server`** in every phase.
 
-> **Current Status:** `Stage 0 (0–10)`, `Stage 1 (11–18)`, `Stage 2 (19–25)`, `Stage 3 (26–28)` & `Stage 4 (29–33)` **Complete** (`23` workspace members, `157/157` tests passing).
+> **Current Status:** `Stage 0 (0–10)`, `Stage 1 (11–18)`, `Stage 2 (19–25)`, `Stage 3 (26–28)`, `Stage 4 (29–33)` & `Phase 34` (Stage 5) **Complete** (`23` workspace members, `162/162` tests passing).
 
 ---
 
@@ -64,7 +64,7 @@ Unified **7-stage, 41-phase** playable-first roadmap covering both **`solara-cli
 
 | Phase | Milestone | Status |
 | :---: | :--- | :---: |
-| `34` | Remaining entities (`161/161`) & particles (`128/128`), signs, books/lecterns, banners/loom, stonecutter, maps/cartography, campfires, candles, copper, pots, chiseled bookshelves & bundles | Planned |
+| `34` | Remaining entities (`161/161`) & particles (`128/128`), signs, books/lecterns, banners/loom, stonecutter, maps/cartography, campfires, candles, copper, pots, chiseled bookshelves & bundles | Done |
 | `35` | Creative inventory, pick-block, structure/command blocks, full Brigadier tree, scoreboards, teams, bossbars, tab list, titles & world border | Planned |
 | `36` | Custom datapacks + `/reload`, functions, resource pack selector + hot reload, server pack prompt, languages & unicode fonts | Planned |
 | `37` | Pure-Rust Plugin SDK v2 & sandboxed WASM runtime (permissions, multi-world API) | Planned |

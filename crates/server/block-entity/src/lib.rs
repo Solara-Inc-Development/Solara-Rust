@@ -4,6 +4,7 @@ pub mod beacon;
 pub mod brewing_stand;
 pub mod chest;
 pub mod furnace;
+pub mod utility;
 
 pub use beacon::{
     BEACON_PULSE_INTERVAL_TICKS, BeaconBlockEntity, beacon_duration_ticks, beacon_range_blocks,
@@ -15,6 +16,11 @@ pub use brewing_stand::{
 };
 pub use chest::{CHEST_SLOTS, ChestBlockEntity};
 pub use furnace::{COOK_DURATION_TICKS, FurnaceBlockEntity, fuel_burn_ticks, smelt_output_for};
+pub use utility::{
+    BannerBlockEntity, BannerLayer, CampfireBlockEntity, CandleState, ChiseledBookshelfBlockEntity,
+    DecoratedPotBlockEntity, LecternBlockEntity, MapCanvas, SignBlockEntity,
+    stonecutter_outputs_for,
+};
 
 #[cfg(test)]
 mod tests {
@@ -67,5 +73,71 @@ mod tests {
         assert_eq!(stand.items[0].potion_id_opt(), Some(3));
         assert!(stand.items[3].is_empty());
         assert_eq!(stand.fuel, BREWING_FUEL_USES_PER_POWDER - 1);
+    }
+
+    #[test]
+    fn phase34_utility_blocks_signs_lecterns_banners_maps_campfires_pots_bookshelves() {
+        let mut sign = SignBlockEntity::default();
+        assert!(sign.set_line(true, 0, "Welcome to Solara"));
+        assert!(sign.set_glowing(true, true));
+        assert!(sign.wax());
+        assert!(!sign.set_line(true, 0, "Locked"));
+
+        let mut lectern = LecternBlockEntity::default();
+        assert!(lectern.place_book(
+            Some("Guide".into()),
+            Some("Solara".into()),
+            vec!["p1".into(), "p2".into(), "p3".into()]
+        ));
+        assert_eq!(lectern.comparator_power(), 1);
+        lectern.set_page(2);
+        assert_eq!(lectern.comparator_power(), 15);
+        assert!(lectern.take_book().is_some());
+        assert_eq!(lectern.comparator_power(), 0);
+
+        let mut banner = BannerBlockEntity::default();
+        for i in 0..BannerBlockEntity::MAX_LAYERS {
+            assert!(banner.apply_loom_pattern("stripe_top", i as u8));
+        }
+        assert!(!banner.apply_loom_pattern("border", 1));
+
+        assert!(!stonecutter_outputs_for(item_id::STONE).is_empty());
+        assert!(!stonecutter_outputs_for(item_id::COPPER_BLOCK).is_empty());
+
+        let mut map = MapCanvas::new(1, 0, 0);
+        assert!(map.cartography_zoom());
+        assert_eq!(map.scale, 1);
+        assert!(map.cartography_lock());
+        assert!(!map.cartography_zoom());
+
+        let mut fire = CampfireBlockEntity::default();
+        assert!(fire.try_insert(ItemStack::new(item_id::BEEF, 1)));
+        let mut cooked = Vec::new();
+        for _ in 0..CampfireBlockEntity::COOK_TIME_TICKS {
+            cooked.extend(fire.tick_cook());
+        }
+        assert_eq!(cooked, vec![ItemStack::new(item_id::COOKED_BEEF, 1)]);
+
+        let mut candle = CandleState::default();
+        assert!(candle.add_candle());
+        candle.lit = true;
+        assert_eq!(candle.light_level(), 6);
+
+        let mut pot = DecoratedPotBlockEntity::default();
+        assert!(pot.insert_one(ItemStack::new(item_id::EMERALD, 1)));
+        assert!(pot.comparator_power() >= 1);
+
+        let mut shelf = ChiseledBookshelfBlockEntity::default();
+        assert_eq!(
+            shelf.interact_slot(3, Some(ItemStack::new(item_id::BOOK, 1))),
+            None
+        );
+        assert_eq!(shelf.occupied_mask(), 1 << 3);
+        assert_eq!(shelf.comparator_power(), 4);
+        assert_eq!(
+            shelf.interact_slot(3, None),
+            Some(ItemStack::new(item_id::BOOK, 1))
+        );
+        assert_eq!(shelf.occupied_mask(), 0);
     }
 }

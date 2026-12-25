@@ -7,26 +7,26 @@ Solara-Rust/
 ├── Cargo.toml                  # Unified workspace (edition 2024, GPL-3.0-only)
 ├── crates/
 │   ├── shared/                 # 2 shared core crates
-│   │   ├── data                # Generated MC 26.3 blocks (117 schemas), items, entities, sounds, particles, effects & hitboxes
+│   │   ├── data                # Generated MC 26.3 blocks (117 schemas), 67 biomes, villager professions, items, entities, sounds, particles, effects & hitboxes
 │   │   └── protocol            # Shared VarInt, PacketReader/Writer, zlib framing, iterative NBT, AES-128-CFB8, packet IDs & handshake/login codecs
 │   ├── client/                 # 9 client crates -> binary: solara-client
-│   │   ├── effects             # 40 status effect timers, movement/mining/vision modifiers
-│   │   ├── progression         # Armor, XP bar, combat/progression UI state
-│   │   ├── protocol            # Async TCP, RSA login, Configuration sync, Play/Survival codecs
-│   │   ├── world               # Paletted chunks, JSON block models, atlas, fluids, meshing, physics
-│   │   ├── ui                  # Pixel-font HUD, containers, recipe book, menus, options.txt, F3
+│   │   ├── effects             # 40 status effect timers, movement/mining/vision modifiers & DARKNESS vignette
+│   │   ├── progression         # Armor, XP bar, advancements/toasts, stats, combat/progression UI state
+│   │   ├── protocol            # Async TCP, RSA login, Configuration sync, Play/Survival/Merchant/Beacon codecs
+│   │   ├── world               # Paletted chunks, biome colormaps, JSON block models, atlas, fluids, redstone tint, meshing, physics
+│   │   ├── ui                  # Pixel-font HUD, containers (incl. Merchant/Smithing/Beacon/Hopper/Crafter/Shulker), bossbars, recipe book, menus, options.txt, F3
 │   │   ├── audio               # Pure-Rust OGG Vorbis (lewton) + 32-voice stereo spatial mixer
-│   │   ├── particles           # Block break bursts, rain, potion clouds, Nether ambient emitters
-│   │   ├── render              # wgpu pipelines (voxel, translucent, glint, skin, sky, entities, UI)
+│   │   ├── particles           # Block break bursts, explosions, rain, potion clouds, biome ambient emitters
+│   │   ├── render              # wgpu pipelines (voxel, translucent, glint, skin, sky/Nether/End, articulated entities, UI)
 │   │   └── app                 # CLI, SessionConfig, singleplayer loopback supervisor, main loop
 │   └── server/                 # 11 server crates -> binary: solara-server
 │       ├── protocol            # Server Configuration/Play codecs, synchronized registries & Velocity forwarding
-│       ├── world               # Multi-dimension chunks, Overworld/Nether worldgen, lighting, Anvil, fluids, portals, farming
-│       ├── inventory           # ItemStacks, enchantments, brewing, containers, runtime datapack loader
-│       ├── block-entity        # Chests, Double Chests, Furnaces/Smokers/Blast Furnaces, Brewing Stands
+│       ├── world               # Multi-dimension chunks, 6D biome router, Overworld/Nether/End worldgen, structures, lighting, Anvil, fluids, redstone, automation, physics_sim, ocean, deep_dark, trial_chamber
+│       ├── inventory           # ItemStacks, enchantments, brewing, smithing/trims, containers, runtime datapack loader
+│       ├── block-entity        # Chests, Ender Chests, Shulker Boxes, Furnaces, Brewing Stands, Beacons, Hoppers, Dispensers/Droppers, Crafters, Jukeboxes
 │       ├── effects             # All 40 mob effects and 46 potions
-│       ├── entity              # Mobs, breeding/babies, vehicles (Boats/Minecarts/Horses), drops, XP orbs
-│       ├── projectile          # Arrows, tipped arrows, splash/lingering potions, fishing bobbers
+│       ├── entity              # Mobs, bosses (Wither, Ender Dragon), villagers/trades/raids, Warden, Breeze/Bogged, aquatic mobs, vehicles, advancements
+│       ├── projectile          # Arrows, tipped arrows, potions, fishing bobbers, Ender Pearls, Eyes of Ender, Dragon Fireballs, Shulker Bullets, Tridents, Wind Charges
 │       ├── command             # Command parsing, dispatch, and Tab completion
 │       ├── api                 # Native Rust ServerPlugin trait
 │       ├── scripting           # Zero-C Lua plugin loader (plugins/*.lua)
@@ -49,8 +49,8 @@ Solara-Rust/
 
 ### Server (`solara-server`)
 - **Network tasks (`tokio`)**: Per-connection async TCP framing, rate limiting, packet size caps, RSA/AES encryption, and Velocity/BungeeCord handshake verification.
-- **Regionized tick loop (`rayon`)**: Folia-style parallel region ticking across loaded dimensions (`Overworld`, `the_nether`, optional annex worlds) with steady `20 TPS` pacing and `/tps` profiling.
-- **Persistence worker (`spawn_blocking`)**: Asynchronous Anvil `.mca` region reads/writes isolated per dimension (`region/`, `DIM-1/region/`) so disk I/O never stalls ticking.
+- **Regionized tick loop (`rayon`)**: Folia-style parallel region ticking across loaded dimensions (`Overworld`, `the_nether`, `the_end`, optional annex worlds) with steady `20 TPS` pacing and `/tps` profiling.
+- **Persistence worker (`spawn_blocking`)**: Asynchronous Anvil `.mca` region reads/writes isolated per dimension (`region/`, `DIM-1/region/`, `DIM1/region/`) so disk I/O never stalls ticking.
 
 ---
 

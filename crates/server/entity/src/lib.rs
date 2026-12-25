@@ -2,6 +2,7 @@
 //! floating item drops, and Folia-region-safe mob AI for Solara-Server.
 
 pub mod advancements;
+pub mod catalog;
 pub mod combat;
 pub mod dragon;
 pub mod item_drop;
@@ -14,6 +15,10 @@ pub mod warden;
 pub mod xp_orb;
 
 pub use advancements::{CORE_ADVANCEMENTS, PlayerAdvancements, PlayerStats, advancement_title};
+pub use catalog::{
+    is_friendly_mob_type, is_hostile_entity_type, spec_for_key, spec_for_protocol_id,
+    total_supported_entity_types,
+};
 pub use combat::compute_melee_knockback;
 pub use dragon::{
     CRYSTAL_BACKLASH_DAMAGE, DRAGON_DEATH_TICKS, DRAGON_MAX_HEALTH, DRAGON_XP_REWARD, DragonPhase,
@@ -376,5 +381,24 @@ mod tests {
         assert!((smash.total_damage - 55.0).abs() < 0.01);
         assert!((smash.effective_armor_fraction - 0.40).abs() < 0.01);
         assert!(smash.wind_burst_upward_vel > 1.3);
+    }
+
+    #[test]
+    fn phase34_entity_catalog_covers_all_161_mc_26_3_types() {
+        assert_eq!(total_supported_entity_types(), 161);
+        for id in 0..161u32 {
+            assert!(
+                spec_for_protocol_id(id).is_some(),
+                "missing server entity spec for protocol id {id}"
+            );
+        }
+        assert!(is_hostile_entity_type(
+            solara_data::generated_entities::id::CREAKING
+        ));
+        assert!(is_friendly_mob_type(
+            solara_data::generated_entities::id::AXOLOTL
+        ));
+        assert!(spec_for_key("minecraft:copper_golem").is_some());
+        assert!(spec_for_key("minecraft:happy_ghast").is_some());
     }
 }

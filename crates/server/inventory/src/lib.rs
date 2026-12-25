@@ -1,6 +1,7 @@
 //! Player inventories, item stacks, and survival crafting recipes for Solara-Server.
 
 pub mod brewing;
+pub mod bundle;
 pub mod container;
 pub mod datapack;
 pub mod enchantments;
@@ -10,6 +11,7 @@ pub mod recipes;
 pub mod smithing;
 
 pub use brewing::{brew_transform, is_brewing_fuel, is_brewing_reagent, is_potion_bottle};
+pub use bundle::{BUNDLE_MAX_WEIGHT, BundleContents, bundle_item_weight};
 pub use container::{ClickMode, MenuKind, WindowSlotView, match_crafting_grid};
 pub use datapack::{RuntimeDataPack, RuntimeRecipe, RuntimeRecipeKind, SmeltStationKind};
 pub use enchantments::{
@@ -258,5 +260,28 @@ mod tests {
         assert_eq!(tipped.item_id, item_id::TIPPED_ARROW);
         assert_eq!(tipped.count, 8);
         assert_eq!(tipped.potion_id_opt(), Some(13));
+    }
+
+    #[test]
+    fn phase34_bundle_weights_and_utility_menus_work() {
+        let mut bundle = BundleContents::new();
+        assert_eq!(
+            bundle.try_insert(ItemStack::new(item_id::EMERALD, 32)),
+            ItemStack::EMPTY
+        );
+        assert_eq!(bundle.used_weight(), 32);
+        // 16-stackable pearls weigh 4 each -> 8 fit in remaining 32 weight
+        let left = bundle.try_insert(ItemStack::new(item_id::ENDER_PEARL, 10));
+        assert_eq!(left, ItemStack::new(item_id::ENDER_PEARL, 2));
+        assert_eq!(bundle.free_weight(), 0);
+        assert_eq!(
+            bundle.pop_last(),
+            Some(ItemStack::new(item_id::ENDER_PEARL, 8))
+        );
+
+        assert_eq!(MenuKind::Lectern.menu_protocol_id(), Some(17));
+        assert_eq!(MenuKind::Loom.menu_protocol_id(), Some(18));
+        assert_eq!(MenuKind::Cartography.menu_protocol_id(), Some(23));
+        assert_eq!(MenuKind::Stonecutter.menu_protocol_id(), Some(24));
     }
 }

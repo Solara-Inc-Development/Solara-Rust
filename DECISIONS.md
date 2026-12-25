@@ -30,6 +30,6 @@
 - **Decision:** Build, test, and release for `x86_64-unknown-linux-gnu` and `x86_64-pc-windows-msvc` across GitHub Actions CI and Release workflows. macOS support is deferred.
 - **Rationale:** Focuses CI and GPU validation on the primary desktop and server platforms.
 
-## ADR-008: Unified `Phase 22` Shared Core Extraction
+## ADR-008: Unified `Phase 22` Shared Core Extraction *(Completed)*
 - **Decision:** Immediately after monorepo unification, extract duplicated framing, crypto, NBT, and registry code into shared workspace crates (`solara-protocol`, `solara-data`) and merge `client-codegen`/`server-codegen`.
 - **Rationale:** Reduces compile times, removes duplicate maintenance, and makes future protocol parity phases faster and less error-prone.

@@ -3292,6 +3292,108 @@ pub fn build_scene_entities_particles_and_outline_mesh_with_cracks(
                     );
                 }
             }
+            generated_entities::id::LIGHTNING_BOLT => {
+                let bolt = [234, 244, 255, 255];
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.18, 0.0, -0.18),
+                    Vec3::new(0.18, 24.0, 0.18),
+                    bolt,
+                );
+            }
+            generated_entities::id::ITEM_FRAME
+            | generated_entities::id::GLOW_ITEM_FRAME
+            | generated_entities::id::PAINTING => {
+                let frame = if e.entity_type == generated_entities::id::GLOW_ITEM_FRAME {
+                    [114, 224, 212, 255]
+                } else {
+                    [146, 106, 62, 255]
+                };
+                let inner = if e.entity_type == generated_entities::id::PAINTING {
+                    [76, 122, 166, 255]
+                } else {
+                    [198, 176, 134, 255]
+                };
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.38, 0.05, -0.05),
+                    Vec3::new(0.38, 0.81, 0.05),
+                    frame,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.30, 0.13, -0.06),
+                    Vec3::new(0.30, 0.73, 0.06),
+                    inner,
+                );
+            }
+            _ if e.entity_type != generated_entities::id::PLAYER => {
+                // Phase 34: Scaled procedural 3D model fallback covering all 161/161 MC 26.3 entity types.
+                if let Some(spec) = solara_data::entity_type_spec(e.entity_type) {
+                    let w = spec.width.max(0.2);
+                    let h = spec.height.max(0.2);
+                    if spec.primary_rgba[3] > 0 {
+                        let hw = w * 0.5;
+                        match spec.category {
+                            solara_data::EntityCategory::Projectile => {
+                                push_oriented_box(
+                                    &mut verts,
+                                    &mut indices,
+                                    e.feet_pos,
+                                    yaw_rad,
+                                    Vec3::new(-hw, 0.0, -hw),
+                                    Vec3::new(hw, h, hw),
+                                    spec.primary_rgba,
+                                );
+                            }
+                            solara_data::EntityCategory::Passive
+                            | solara_data::EntityCategory::Neutral
+                            | solara_data::EntityCategory::Hostile
+                            | solara_data::EntityCategory::Boss => {
+                                let body_top = h * 0.68;
+                                push_oriented_box(
+                                    &mut verts,
+                                    &mut indices,
+                                    e.feet_pos,
+                                    yaw_rad,
+                                    Vec3::new(-hw, h * 0.18, -hw * 0.7),
+                                    Vec3::new(hw, body_top, hw * 0.7),
+                                    spec.primary_rgba,
+                                );
+                                push_oriented_box(
+                                    &mut verts,
+                                    &mut indices,
+                                    e.feet_pos,
+                                    yaw_rad,
+                                    Vec3::new(-hw * 0.55, body_top, -hw * 0.55),
+                                    Vec3::new(hw * 0.55, h, hw * 0.55),
+                                    spec.accent_rgba,
+                                );
+                            }
+                            _ => {
+                                push_oriented_box(
+                                    &mut verts,
+                                    &mut indices,
+                                    e.feet_pos,
+                                    yaw_rad,
+                                    Vec3::new(-hw, 0.0, -hw),
+                                    Vec3::new(hw, h, hw),
+                                    spec.primary_rgba,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
             _ => {
                 let hue = (e.entity_id.unsigned_abs().wrapping_mul(2654435761)) & 0xFF;
                 let tunic = [

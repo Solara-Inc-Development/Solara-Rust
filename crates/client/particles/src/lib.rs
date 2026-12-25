@@ -125,6 +125,32 @@ impl ParticleWorld {
         self.biome_ambient
     }
 
+    /// Spawns `count` particles for any official MC `26.3` particle registry ID (`0..=127`).
+    pub fn spawn_mc_particle(&mut self, particle_id: u32, origin: Vec3, count: usize) -> bool {
+        let Some(spec) = solara_data::particle_spec(particle_id) else {
+            return false;
+        };
+        let n = count.clamp(1, 32);
+        for _ in 0..n {
+            let ox = (self.next_f32() - 0.5) * 0.6;
+            let oy = (self.next_f32() - 0.5) * 0.6;
+            let oz = (self.next_f32() - 0.5) * 0.6;
+            let vx = spec.vel_base[0] + (self.next_f32() - 0.5) * spec.scatter;
+            let vy = spec.vel_base[1] + (self.next_f32() - 0.5) * spec.scatter * 0.5;
+            let vz = spec.vel_base[2] + (self.next_f32() - 0.5) * spec.scatter;
+            let life = spec.life_base + self.next_f32() * 0.35;
+            self.push_capped(Particle {
+                pos: origin + Vec3::new(ox, oy, oz),
+                vel: Vec3::new(vx, vy, vz),
+                half_extents: Vec3::splat(spec.half_extent),
+                color: spec.rgba,
+                gravity_scale: spec.gravity_scale,
+                life_left: life,
+            });
+        }
+        true
+    }
+
     /// Spawns swirling purple sparkles around active Nether portal blocks or during teleport.
     pub fn spawn_portal_sparkles(&mut self, origin: Vec3, count: usize) {
         for _ in 0..count.min(24) {
@@ -553,5 +579,18 @@ mod tests {
             pw.step(0.1, Vec3::ZERO);
         }
         assert!(pw.particles().is_empty());
+    }
+
+    #[test]
+    fn all_128_mc_26_3_particles_spawn_cleanly() {
+        let mut pw = ParticleWorld::new();
+        for pid in 0..solara_data::generated_particles::TOTAL_PARTICLE_TYPES as u32 {
+            assert!(
+                pw.spawn_mc_particle(pid, Vec3::ZERO, 1),
+                "particle {pid} failed to spawn"
+            );
+        }
+        assert!(!pw.spawn_mc_particle(128, Vec3::ZERO, 1));
+        assert!(!pw.particles().is_empty());
     }
 }

@@ -3,12 +3,19 @@
 //! sound events (`1,991`), particles (`128`), and mob effects (`40`).
 
 pub mod biomes;
+pub mod entity_catalog;
 pub mod generated_blocks;
 pub mod generated_effects;
 pub mod generated_entities;
 pub mod generated_items;
 pub mod generated_particles;
 pub mod generated_sounds;
+pub mod particle_catalog;
+
+pub use entity_catalog::{
+    EntityCategory, EntityTypeSpec, covered_entity_type_count, entity_type_spec,
+};
+pub use particle_catalog::{ParticleSpec, covered_particle_type_count, particle_spec};
 
 const _: () = {
     assert!(biomes::TOTAL_BIOMES >= 67);
@@ -19,110 +26,11 @@ const _: () = {
     assert!(generated_effects::TOTAL_MOB_EFFECTS >= 35);
 };
 
-/// Returns `(width, height)` bounding-box dimensions in blocks for `entity_type`.
+/// Returns `(width, height)` bounding-box dimensions in blocks for all `161` MC `26.3` `entity_type` IDs.
 pub const fn entity_hitbox(entity_type: u32) -> (f32, f32) {
-    match entity_type {
-        generated_entities::id::PLAYER => (0.6, 1.8),
-        generated_entities::id::ZOMBIE | generated_entities::id::SKELETON => (0.6, 1.95),
-        generated_entities::id::CREEPER => (0.6, 1.7),
-        generated_entities::id::PIG => (0.9, 0.9),
-        generated_entities::id::COW => (0.9, 1.4),
-        generated_entities::id::SHEEP => (0.9, 1.3),
-        generated_entities::id::CHICKEN => (0.4, 0.7),
-        generated_entities::id::SPIDER => (1.4, 0.9),
-        generated_entities::id::ITEM => (0.25, 0.25),
-        generated_entities::id::SPLASH_POTION | generated_entities::id::LINGERING_POTION => {
-            (0.25, 0.25)
-        }
-        generated_entities::id::AREA_EFFECT_CLOUD => (6.0, 0.5),
-        generated_entities::id::ACACIA_BOAT
-        | generated_entities::id::BIRCH_BOAT
-        | generated_entities::id::CHERRY_BOAT
-        | generated_entities::id::DARK_OAK_BOAT
-        | generated_entities::id::JUNGLE_BOAT
-        | generated_entities::id::MANGROVE_BOAT
-        | generated_entities::id::OAK_BOAT
-        | generated_entities::id::PALE_OAK_BOAT
-        | generated_entities::id::POPLAR_BOAT
-        | generated_entities::id::SPRUCE_BOAT
-        | generated_entities::id::ACACIA_CHEST_BOAT
-        | generated_entities::id::BIRCH_CHEST_BOAT
-        | generated_entities::id::CHERRY_CHEST_BOAT
-        | generated_entities::id::DARK_OAK_CHEST_BOAT
-        | generated_entities::id::JUNGLE_CHEST_BOAT
-        | generated_entities::id::MANGROVE_CHEST_BOAT
-        | generated_entities::id::OAK_CHEST_BOAT
-        | generated_entities::id::PALE_OAK_CHEST_BOAT
-        | generated_entities::id::POPLAR_CHEST_BOAT
-        | generated_entities::id::SPRUCE_CHEST_BOAT => (1.375, 0.5625),
-        generated_entities::id::MINECART
-        | generated_entities::id::CHEST_MINECART
-        | generated_entities::id::FURNACE_MINECART
-        | generated_entities::id::TNT_MINECART
-        | generated_entities::id::HOPPER_MINECART
-        | generated_entities::id::COMMAND_BLOCK_MINECART
-        | generated_entities::id::SPAWNER_MINECART => (0.98, 0.7),
-        generated_entities::id::HORSE
-        | generated_entities::id::DONKEY
-        | generated_entities::id::MULE
-        | generated_entities::id::SKELETON_HORSE
-        | generated_entities::id::ZOMBIE_HORSE => (1.3964844, 1.6),
-        generated_entities::id::FISHING_BOBBER => (0.25, 0.25),
-        generated_entities::id::LEASH_KNOT => (0.375, 0.5),
-        generated_entities::id::BLAZE => (0.6, 1.8),
-        generated_entities::id::GHAST => (4.0, 4.0),
-        generated_entities::id::PIGLIN
-        | generated_entities::id::PIGLIN_BRUTE
-        | generated_entities::id::ZOMBIFIED_PIGLIN => (0.6, 1.95),
-        generated_entities::id::HOGLIN | generated_entities::id::ZOGLIN => (1.3964844, 1.4),
-        generated_entities::id::WITHER_SKELETON => (0.7, 2.4),
-        generated_entities::id::WITHER => (0.9, 3.5),
-        generated_entities::id::WITHER_SKULL | generated_entities::id::SMALL_FIREBALL => {
-            (0.3125, 0.3125)
-        }
-        generated_entities::id::FIREBALL | generated_entities::id::DRAGON_FIREBALL => (1.0, 1.0),
-        generated_entities::id::ENDER_DRAGON => (16.0, 8.0),
-        generated_entities::id::END_CRYSTAL => (2.0, 2.0),
-        generated_entities::id::EYE_OF_ENDER
-        | generated_entities::id::ENDER_PEARL
-        | generated_entities::id::FIREWORK_ROCKET => (0.25, 0.25),
-        generated_entities::id::SHULKER => (1.0, 1.0),
-        generated_entities::id::SHULKER_BULLET => (0.3125, 0.3125),
-        generated_entities::id::ENDERMAN => (0.6, 2.9),
-        generated_entities::id::ENDERMITE => (0.4, 0.3),
-        generated_entities::id::VILLAGER
-        | generated_entities::id::WANDERING_TRADER
-        | generated_entities::id::ZOMBIE_VILLAGER
-        | generated_entities::id::PILLAGER
-        | generated_entities::id::VINDICATOR
-        | generated_entities::id::EVOKER
-        | generated_entities::id::WITCH => (0.6, 1.95),
-        generated_entities::id::IRON_GOLEM => (1.4, 2.7),
-        generated_entities::id::SNOW_GOLEM => (0.7, 1.9),
-        generated_entities::id::RAVAGER => (1.95, 2.2),
-        generated_entities::id::TRADER_LLAMA => (0.9, 1.87),
-        generated_entities::id::EVOKER_FANGS => (0.5, 0.8),
-        generated_entities::id::GUARDIAN => (0.85, 0.85),
-        generated_entities::id::ELDER_GUARDIAN => (1.9975, 1.9975),
-        generated_entities::id::DROWNED => (0.6, 1.95),
-        generated_entities::id::DOLPHIN => (0.9, 0.6),
-        generated_entities::id::TURTLE => (1.2, 0.4),
-        generated_entities::id::SQUID | generated_entities::id::GLOW_SQUID => (0.8, 0.8),
-        generated_entities::id::COD => (0.5, 0.3),
-        generated_entities::id::SALMON => (0.7, 0.4),
-        generated_entities::id::PUFFERFISH => (0.7, 0.7),
-        generated_entities::id::TROPICAL_FISH => (0.5, 0.4),
-        generated_entities::id::TRIDENT => (0.5, 0.5),
-        generated_entities::id::WARDEN => (0.9, 2.9),
-        generated_entities::id::ALLAY => (0.35, 0.6),
-        generated_entities::id::VEX => (0.4, 0.8),
-        generated_entities::id::BREEZE => (0.6, 1.77),
-        generated_entities::id::BOGGED => (0.6, 1.99),
-        generated_entities::id::WIND_CHARGE | generated_entities::id::BREEZE_WIND_CHARGE => {
-            (0.3125, 0.3125)
-        }
-        generated_entities::id::OMINOUS_ITEM_SPAWNER => (0.25, 0.25),
-        _ => (0.8, 1.5),
+    match entity_catalog::entity_type_spec(entity_type) {
+        Some(spec) => (spec.width, spec.height),
+        None => (0.8, 1.5),
     }
 }
 
@@ -779,6 +687,100 @@ pub const fn conduit_effect_radius(frame_blocks: usize) -> f64 {
     }
 }
 
+/// Official MC `26.3` `Registries.MENU` protocol IDs for Phase 34 utility blocks.
+pub const MENU_LECTERN_ID: i32 = 17;
+pub const MENU_LOOM_ID: i32 = 18;
+pub const MENU_CARTOGRAPHY_ID: i32 = 23;
+pub const MENU_STONECUTTER_ID: i32 = 24;
+
+/// Returns `true` if `key` is a standing, wall, or hanging sign block.
+pub fn is_sign_block_key(key: &str) -> bool {
+    let short = key.strip_prefix("minecraft:").unwrap_or(key);
+    short.ends_with("_sign")
+}
+
+/// Returns `true` if `key` is a hanging sign block.
+pub fn is_hanging_sign_block_key(key: &str) -> bool {
+    let short = key.strip_prefix("minecraft:").unwrap_or(key);
+    short.ends_with("_hanging_sign")
+}
+
+/// Returns `true` if `key` is a standing or wall banner block.
+pub fn is_banner_block_key(key: &str) -> bool {
+    let short = key.strip_prefix("minecraft:").unwrap_or(key);
+    short.ends_with("_banner")
+}
+
+/// Returns `true` if `key` is a campfire or soul campfire block.
+pub fn is_campfire_block_key(key: &str) -> bool {
+    let short = key.strip_prefix("minecraft:").unwrap_or(key);
+    matches!(short, "campfire" | "soul_campfire")
+}
+
+/// Returns `true` if `key` is an uncolored or dyed candle block.
+pub fn is_candle_block_key(key: &str) -> bool {
+    let short = key.strip_prefix("minecraft:").unwrap_or(key);
+    short == "candle" || short.ends_with("_candle")
+}
+
+/// Returns `true` if `key` is a decorated pot or chiseled bookshelf block.
+pub fn is_decorated_pot_key(key: &str) -> bool {
+    let short = key.strip_prefix("minecraft:").unwrap_or(key);
+    short == "decorated_pot"
+}
+
+pub fn is_chiseled_bookshelf_key(key: &str) -> bool {
+    let short = key.strip_prefix("minecraft:").unwrap_or(key);
+    short == "chiseled_bookshelf"
+}
+
+/// Oxidation progression step (`0` = fresh, `1` = exposed, `2` = weathered, `3` = oxidized).
+pub fn copper_oxidize_next(key: &str) -> Option<String> {
+    let short = key.strip_prefix("minecraft:").unwrap_or(key);
+    if short.starts_with("waxed_") {
+        return None;
+    }
+    let next = if let Some(rest) = short.strip_prefix("exposed_") {
+        format!("minecraft:weathered_{rest}")
+    } else if let Some(rest) = short.strip_prefix("weathered_") {
+        format!("minecraft:oxidized_{rest}")
+    } else if short.starts_with("oxidized_") {
+        return None;
+    } else if short.contains("copper") {
+        format!("minecraft:exposed_{short}")
+    } else {
+        return None;
+    };
+    Some(next)
+}
+
+/// Scrapes one oxidation level off an unwaxed copper block, or removes wax from a waxed one.
+pub fn copper_scrape_or_unwax(key: &str) -> Option<String> {
+    let short = key.strip_prefix("minecraft:").unwrap_or(key);
+    if let Some(rest) = short.strip_prefix("waxed_") {
+        return Some(format!("minecraft:{rest}"));
+    }
+    if let Some(rest) = short.strip_prefix("oxidized_") {
+        return Some(format!("minecraft:weathered_{rest}"));
+    }
+    if let Some(rest) = short.strip_prefix("weathered_") {
+        return Some(format!("minecraft:exposed_{rest}"));
+    }
+    if let Some(rest) = short.strip_prefix("exposed_") {
+        return Some(format!("minecraft:{rest}"));
+    }
+    None
+}
+
+/// Applies honeycomb wax to an unwaxed copper block.
+pub fn copper_wax_apply(key: &str) -> Option<String> {
+    let short = key.strip_prefix("minecraft:").unwrap_or(key);
+    if short.starts_with("waxed_") || !short.contains("copper") {
+        return None;
+    }
+    Some(format!("minecraft:waxed_{short}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -845,6 +847,41 @@ mod tests {
         assert_eq!(
             biomes::biome_by_key("sulfur_caves").map(|b| b.id),
             Some(biomes::id::SULFUR_CAVES)
+        );
+    }
+
+    #[test]
+    fn phase34_covers_all_161_entities_128_particles_and_copper_helpers() {
+        assert_eq!(
+            covered_entity_type_count(),
+            generated_entities::TOTAL_ENTITY_TYPES
+        );
+        assert_eq!(generated_entities::TOTAL_ENTITY_TYPES, 161);
+        assert_eq!(entity_type_spec(161), None);
+
+        assert_eq!(
+            covered_particle_type_count(),
+            generated_particles::TOTAL_PARTICLE_TYPES
+        );
+        assert_eq!(generated_particles::TOTAL_PARTICLE_TYPES, 128);
+        assert_eq!(particle_spec(128), None);
+
+        assert!(is_sign_block_key("minecraft:oak_sign"));
+        assert!(is_hanging_sign_block_key("minecraft:cherry_hanging_sign"));
+        assert!(is_banner_block_key("minecraft:red_banner"));
+        assert!(is_campfire_block_key("minecraft:soul_campfire"));
+        assert!(is_candle_block_key("minecraft:cyan_candle"));
+        assert_eq!(
+            copper_oxidize_next("minecraft:copper_block").as_deref(),
+            Some("minecraft:exposed_copper_block")
+        );
+        assert_eq!(
+            copper_scrape_or_unwax("minecraft:waxed_oxidized_copper").as_deref(),
+            Some("minecraft:oxidized_copper")
+        );
+        assert_eq!(
+            copper_wax_apply("minecraft:weathered_cut_copper").as_deref(),
+            Some("minecraft:waxed_weathered_cut_copper")
         );
     }
 }
