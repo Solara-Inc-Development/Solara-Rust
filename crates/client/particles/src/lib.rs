@@ -27,12 +27,29 @@ pub enum NetherBiomeAmbient {
     BasaltDeltas,
 }
 
+/// Ambient particle theme across Overworld, Nether, and End biomes (`MC 26.3`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BiomeAmbient {
+    SnowFlakes,
+    CherryPetals,
+    PaleLeaves,
+    AutumnLeaves,
+    SporeBlossom,
+    SulfurMist,
+    SculkMotes,
+    SwampFireflies,
+    DesertDust,
+    EndMotes,
+    Nether(NetherBiomeAmbient),
+}
+
 /// Deterministic fast xorshift32 PRNG for zero-syscall visual particle scatter.
 #[derive(Debug, Clone)]
 pub struct ParticleWorld {
     particles: Vec<Particle>,
     raining: bool,
     nether_biome: Option<NetherBiomeAmbient>,
+    biome_ambient: Option<BiomeAmbient>,
     rain_accum: f32,
     ambient_accum: f32,
     rng_state: u32,
@@ -50,6 +67,7 @@ impl ParticleWorld {
             particles: Vec::with_capacity(MAX_ACTIVE_PARTICLES),
             raining: false,
             nether_biome: None,
+            biome_ambient: None,
             rain_accum: 0.0,
             ambient_accum: 0.0,
             rng_state: 0x9E37_79B9,
@@ -84,10 +102,27 @@ impl ParticleWorld {
 
     pub fn set_nether_biome(&mut self, biome: Option<NetherBiomeAmbient>) {
         self.nether_biome = biome;
+        if let Some(nb) = biome {
+            self.biome_ambient = Some(BiomeAmbient::Nether(nb));
+        } else if matches!(self.biome_ambient, Some(BiomeAmbient::Nether(_))) {
+            self.biome_ambient = None;
+        }
     }
 
     pub fn nether_biome(&self) -> Option<NetherBiomeAmbient> {
         self.nether_biome
+    }
+
+    pub fn set_biome_ambient(&mut self, ambient: Option<BiomeAmbient>) {
+        self.biome_ambient = ambient;
+        self.nether_biome = match ambient {
+            Some(BiomeAmbient::Nether(nb)) => Some(nb),
+            _ => None,
+        };
+    }
+
+    pub fn biome_ambient(&self) -> Option<BiomeAmbient> {
+        self.biome_ambient
     }
 
     /// Spawns swirling purple sparkles around active Nether portal blocks or during teleport.
@@ -277,33 +312,117 @@ impl ParticleWorld {
             i += 1;
         }
 
-        if let Some(biome) = self.nether_biome {
-            let rate = match biome {
-                NetherBiomeAmbient::BasaltDeltas => 32.0,
-                NetherBiomeAmbient::SoulSandValley => 18.0,
-                NetherBiomeAmbient::CrimsonForest | NetherBiomeAmbient::WarpedForest => 24.0,
-                NetherBiomeAmbient::Wastes => 12.0,
+        if let Some(ambient) = self.biome_ambient {
+            let (rate, color, vel_base, half, life_base) = match ambient {
+                BiomeAmbient::Nether(NetherBiomeAmbient::BasaltDeltas) => (
+                    32.0,
+                    [168, 166, 174, 195],
+                    Vec3::new(-0.35, -0.55, 0.25),
+                    0.045,
+                    1.4,
+                ),
+                BiomeAmbient::Nether(NetherBiomeAmbient::SoulSandValley) => (
+                    18.0,
+                    [132, 224, 232, 185],
+                    Vec3::new(0.2, 0.15, -0.2),
+                    0.042,
+                    1.4,
+                ),
+                BiomeAmbient::Nether(NetherBiomeAmbient::CrimsonForest) => (
+                    24.0,
+                    [224, 72, 68, 210],
+                    Vec3::new(0.15, -0.35, 0.15),
+                    0.040,
+                    1.4,
+                ),
+                BiomeAmbient::Nether(NetherBiomeAmbient::WarpedForest) => (
+                    24.0,
+                    [64, 218, 198, 210],
+                    Vec3::new(-0.15, 0.22, 0.15),
+                    0.040,
+                    1.4,
+                ),
+                BiomeAmbient::Nether(NetherBiomeAmbient::Wastes) => (
+                    12.0,
+                    [242, 142, 52, 200],
+                    Vec3::new(0.1, 0.28, -0.1),
+                    0.036,
+                    1.4,
+                ),
+                BiomeAmbient::CherryPetals => (
+                    22.0,
+                    [250, 178, 208, 235],
+                    Vec3::new(0.42, -0.68, 0.18),
+                    0.052,
+                    2.2,
+                ),
+                BiomeAmbient::PaleLeaves => (
+                    16.0,
+                    [210, 216, 212, 200],
+                    Vec3::new(-0.22, -0.45, 0.18),
+                    0.048,
+                    2.0,
+                ),
+                BiomeAmbient::AutumnLeaves => (
+                    20.0,
+                    [232, 134, 48, 225],
+                    Vec3::new(0.32, -0.58, -0.14),
+                    0.050,
+                    2.0,
+                ),
+                BiomeAmbient::SnowFlakes => (
+                    38.0,
+                    [240, 246, 255, 220],
+                    Vec3::new(-0.28, -1.6, 0.16),
+                    0.040,
+                    1.8,
+                ),
+                BiomeAmbient::SporeBlossom => (
+                    18.0,
+                    [114, 234, 138, 200],
+                    Vec3::new(0.08, -0.25, -0.06),
+                    0.040,
+                    2.1,
+                ),
+                BiomeAmbient::SulfurMist => (
+                    16.0,
+                    [184, 212, 68, 175],
+                    Vec3::new(0.12, 0.14, 0.08),
+                    0.055,
+                    1.8,
+                ),
+                BiomeAmbient::SculkMotes => (
+                    14.0,
+                    [36, 178, 198, 205],
+                    Vec3::new(0.06, 0.18, -0.06),
+                    0.038,
+                    1.9,
+                ),
+                BiomeAmbient::SwampFireflies => (
+                    10.0,
+                    [228, 250, 96, 230],
+                    Vec3::new(0.18, 0.08, -0.14),
+                    0.042,
+                    1.6,
+                ),
+                BiomeAmbient::DesertDust => (
+                    16.0,
+                    [222, 196, 136, 165],
+                    Vec3::new(0.95, 0.08, 0.22),
+                    0.040,
+                    1.5,
+                ),
+                BiomeAmbient::EndMotes => (
+                    12.0,
+                    [198, 132, 242, 185],
+                    Vec3::new(0.08, 0.12, -0.08),
+                    0.036,
+                    1.8,
+                ),
             };
             self.ambient_accum += dt * rate;
             let spawn_cnt = (self.ambient_accum as usize).min(12);
             self.ambient_accum -= spawn_cnt as f32;
-            let (color, vel_base, half) = match biome {
-                NetherBiomeAmbient::BasaltDeltas => {
-                    ([168, 166, 174, 195], Vec3::new(-0.35, -0.55, 0.25), 0.045)
-                }
-                NetherBiomeAmbient::SoulSandValley => {
-                    ([132, 224, 232, 185], Vec3::new(0.2, 0.15, -0.2), 0.042)
-                }
-                NetherBiomeAmbient::CrimsonForest => {
-                    ([224, 72, 68, 210], Vec3::new(0.15, -0.35, 0.15), 0.040)
-                }
-                NetherBiomeAmbient::WarpedForest => {
-                    ([64, 218, 198, 210], Vec3::new(-0.15, 0.22, 0.15), 0.040)
-                }
-                NetherBiomeAmbient::Wastes => {
-                    ([242, 142, 52, 200], Vec3::new(0.1, 0.28, -0.1), 0.036)
-                }
-            };
             for _ in 0..spawn_cnt {
                 let rx = (self.next_f32() - 0.5) * 20.0;
                 let ry = (self.next_f32() - 0.35) * 10.0;
@@ -311,7 +430,7 @@ impl ParticleWorld {
                 let jx = (self.next_f32() - 0.5) * 0.25;
                 let jy = (self.next_f32() - 0.5) * 0.15;
                 let jz = (self.next_f32() - 0.5) * 0.25;
-                let life = 1.4 + self.next_f32() * 1.4;
+                let life = life_base + self.next_f32() * 1.2;
                 self.push_capped(Particle {
                     pos: camera_pos + Vec3::new(rx, ry, rz),
                     vel: vel_base + Vec3::new(jx, jy, jz),
@@ -321,7 +440,8 @@ impl ParticleWorld {
                     life_left: life,
                 });
             }
-        } else if self.raining {
+        }
+        if self.nether_biome.is_none() && self.raining {
             self.rain_accum += dt * 180.0;
             let spawn_cnt = (self.rain_accum as usize).min(24);
             self.rain_accum -= spawn_cnt as f32;
@@ -398,6 +518,21 @@ mod tests {
         assert!(pw.particles().len() >= 32);
         pw.set_nether_biome(None);
         for _ in 0..35 {
+            pw.step(0.1, Vec3::ZERO);
+        }
+        assert!(pw.particles().is_empty());
+    }
+
+    #[test]
+    fn overworld_biome_ambient_particles_spawn_and_expire() {
+        let mut pw = ParticleWorld::new();
+        pw.set_biome_ambient(Some(BiomeAmbient::CherryPetals));
+        pw.step(0.1, Vec3::ZERO);
+        assert!(!pw.particles().is_empty());
+        pw.set_biome_ambient(Some(BiomeAmbient::SulfurMist));
+        pw.step(0.1, Vec3::ZERO);
+        pw.set_biome_ambient(None);
+        for _ in 0..45 {
             pw.step(0.1, Vec3::ZERO);
         }
         assert!(pw.particles().is_empty());

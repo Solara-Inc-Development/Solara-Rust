@@ -313,37 +313,42 @@ impl BiomeColormaps {
         ]
     }
 
-    /// Returns `(temperature, downfall, special_kind)` for MC `26.3` synchronized biome IDs (`0..66`).
-    const fn biome_climate(biome_id: u32) -> (f32, f32, u8) {
-        // special_kind: 0=normal, 1=badlands, 2=dark_forest, 3=swamp, 4=cherry_grove, 5=pale_garden
-        match biome_id {
-            0 | 20 | 66 => (2.0, 0.0, 1),       // badlands
-            1 | 29 | 51 => (0.95, 0.9, 0),      // jungle / bamboo_jungle / sparse_jungle
-            4 | 37 => (0.6, 0.6, 0),            // birch_forest
-            5 => (0.5, 0.8, 4),                 // cherry_grove
-            8 | 21 | 22 => (0.7, 0.8, 0),       // dappled_forest / flower_forest / forest
-            9 => (0.7, 0.8, 2),                 // dark_forest
-            15 => (2.0, 0.0, 0),                // desert
-            24..=28 | 46..=49 => (0.0, 0.5, 0), // snowy / frozen / snowy_taiga
-            32 | 56 => (0.8, 0.9, 3),           // mangrove_swamp / swamp
-            33 => (0.5, 0.8, 0),                // meadow
-            38 | 39 | 57 => (0.25, 0.8, 0),     // taiga
-            40 => (0.7, 0.8, 5),                // pale_garden
-            41 | 55 => (0.8, 0.4, 0),           // plains / sunflower_plains
-            43 | 44 | 65 => (1.2, 0.0, 0),      // savanna
-            52 => (1.0, 0.3, 0),                // stony_peaks
-            62..=64 => (0.2, 0.3, 0),           // windswept hills
-            _ => (0.8, 0.4, 0),                 // default temperate plains
+    /// Returns `(temperature, downfall, special_kind)` for all 67 MC `26.3` synchronized biome IDs (`0..66`).
+    fn biome_climate(biome_id: u32) -> (f32, f32, u8) {
+        // special_kind: 0=normal, 1=badlands, 2=dark_forest, 3=swamp
+        if biome_id == solara_data::biomes::id::DARK_FOREST {
+            return (0.7, 0.8, 2);
+        }
+        if matches!(
+            biome_id,
+            solara_data::biomes::id::BADLANDS
+                | solara_data::biomes::id::ERODED_BADLANDS
+                | solara_data::biomes::id::WOODED_BADLANDS
+        ) {
+            return (2.0, 0.0, 1);
+        }
+        if matches!(
+            biome_id,
+            solara_data::biomes::id::SWAMP | solara_data::biomes::id::MANGROVE_SWAMP
+        ) {
+            return (0.8, 0.9, 3);
+        }
+        if let Some(def) = solara_data::biomes::biome_by_id(biome_id) {
+            (def.temperature, def.downfall, 0)
+        } else {
+            (0.8, 0.4, 0)
         }
     }
 
     pub fn grass_rgba(&self, biome_id: u32) -> [u8; 4] {
+        if let Some(rgb) = solara_data::biomes::biome_by_id(biome_id).and_then(|d| d.grass_override)
+        {
+            return [rgb[0], rgb[1], rgb[2], 255];
+        }
         let (temp, rain, special) = Self::biome_climate(biome_id);
         let rgb = match special {
             1 => [144, 129, 77],
             3 => [106, 112, 57],
-            4 => [182, 219, 97],
-            5 => [119, 130, 114],
             2 => {
                 let base = Self::sample_triangle(self.grass_map.as_deref(), temp, rain, false);
                 [
@@ -365,26 +370,59 @@ impl BiomeColormaps {
             "mangrove_leaves" => return [141, 177, 39, 255],
             _ => {}
         }
+        if let Some(rgb) =
+            solara_data::biomes::biome_by_id(biome_id).and_then(|d| d.foliage_override)
+        {
+            return [rgb[0], rgb[1], rgb[2], 255];
+        }
         let (temp, rain, special) = Self::biome_climate(biome_id);
         let rgb = match special {
             1 => [158, 129, 77],
             3 => [106, 112, 57],
-            4 => [182, 219, 97],
-            5 => [135, 141, 118],
             _ => Self::sample_triangle(self.foliage_map.as_deref(), temp, rain, true),
         };
         [rgb[0], rgb[1], rgb[2], 255]
     }
 
     pub fn water_rgba(&self, biome_id: u32) -> [u8; 4] {
-        match biome_id {
-            60 => [67, 213, 238, 204],               // warm_ocean
-            13 | 30 => [69, 173, 242, 204],          // lukewarm_ocean
-            6 | 10 => [61, 87, 214, 204],            // cold_ocean
-            12 | 23 | 25 | 49 => [57, 56, 201, 204], // frozen / snowy
-            32 | 56 => [97, 123, 100, 212],          // swamp / mangrove_swamp
-            _ => [63, 118, 228, 204],                // standard Overworld water (#3F76E4)
+        let alpha = if matches!(
+            biome_id,
+            solara_data::biomes::id::SWAMP | solara_data::biomes::id::MANGROVE_SWAMP
+        ) {
+            212
+        } else {
+            204
+        };
+        if let Some(def) = solara_data::biomes::biome_by_id(biome_id) {
+            [def.water_rgb[0], def.water_rgb[1], def.water_rgb[2], alpha]
+        } else {
+            [63, 118, 228, alpha]
         }
+    }
+
+    /// Returns normalized linear-ish sky RGB tint for MC `26.3` `biome_id`.
+    pub fn sky_rgb(&self, biome_id: u32) -> [f32; 3] {
+        let rgb = solara_data::biomes::biome_by_id(biome_id)
+            .map(|d| d.sky_rgb)
+            .unwrap_or([120, 167, 255]);
+        [
+            f32::from(rgb[0]) / 255.0,
+            f32::from(rgb[1]) / 255.0,
+            f32::from(rgb[2]) / 255.0,
+        ]
+    }
+
+    /// Returns optional biome-specific fog RGB tint (e.g., `pale_garden`, `sulfur_caves`, `dappled_forest`).
+    pub fn fog_rgb(&self, biome_id: u32) -> Option<[f32; 3]> {
+        solara_data::biomes::biome_by_id(biome_id)
+            .and_then(|d| d.fog_rgb)
+            .map(|rgb| {
+                [
+                    f32::from(rgb[0]) / 255.0,
+                    f32::from(rgb[1]) / 255.0,
+                    f32::from(rgb[2]) / 255.0,
+                ]
+            })
     }
 }
 
@@ -1424,5 +1462,22 @@ mod tests {
         let plains_grass = cmaps.grass_rgba(41);
         let badlands_grass = cmaps.grass_rgba(0);
         assert_ne!(plains_grass, badlands_grass);
+        // Phase 29: MC 26.3 extended biome colormaps, sky & fog tints
+        let cherry_grass = cmaps.grass_rgba(solara_data::biomes::id::CHERRY_GROVE);
+        let dappled_grass = cmaps.grass_rgba(solara_data::biomes::id::DAPPLED_FOREST);
+        let sulfur_water = cmaps.water_rgba(solara_data::biomes::id::SULFUR_CAVES);
+        assert_ne!(cherry_grass, plains_grass);
+        assert_ne!(dappled_grass, plains_grass);
+        assert_eq!(sulfur_water, [0x34, 0xBF, 0x89, 204]);
+        assert!(
+            cmaps
+                .fog_rgb(solara_data::biomes::id::SULFUR_CAVES)
+                .is_some()
+        );
+        assert!(
+            cmaps
+                .fog_rgb(solara_data::biomes::id::PALE_GARDEN)
+                .is_some()
+        );
     }
 }

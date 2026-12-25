@@ -2,7 +2,7 @@
 
 Unified **7-stage, 41-phase** playable-first roadmap covering both **`solara-client`** and **`solara-server`** in every phase.
 
-> **Current Status:** `Stage 0 (0–10)`, `Stage 1 (11–18)`, `Stage 2 (19–25)`, and `Stage 3 (26–28)` **Complete** (`23` workspace members, `143/143` tests passing).
+> **Current Status:** `Stage 0 (0–10)`, `Stage 1 (11–18)`, `Stage 2 (19–25)`, `Stage 3 (26–28)` & `Phase 29` (Stage 4) **Complete** (`23` workspace members, `148/148` tests passing).
 
 ---
 
@@ -54,7 +54,7 @@ Unified **7-stage, 41-phase** playable-first roadmap covering both **`solara-cli
 
 | Phase | Milestone | Status |
 | :---: | :--- | :---: |
-| `29` | Multi-noise router (`50+` surface/cave biomes, colormaps, ambient particles) & core structures (dungeons, mineshafts, geodes, temples, igloos, witch huts, ruined portals) | Planned |
+| `29` | Multi-noise router (`50+` surface/cave biomes, colormaps, ambient particles) & core structures (dungeons, mineshafts, geodes, temples, igloos, witch huts, ruined portals) | Done |
 | `30` | Jigsaw villages, `15` villager professions, trading/restock/gossip, wandering trader, iron golems, outposts, illagers, raids & totem | Planned |
 | `31` | Oceans, shipwrecks, treasure maps, monuments, guardians/lasers, conduits & tridents/riptide | Planned |
 | `32` | Woodland mansions, ancient cities, sculk system, darkness shader & Warden | Planned |

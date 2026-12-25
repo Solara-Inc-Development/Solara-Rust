@@ -280,6 +280,7 @@ pub struct ChunkSection {
     fluid_blocks: u16,
     blocks: PalettedBlocks,
     biome_id: u32,
+    biome_cells: Option<Box<[u32; 64]>>,
 }
 
 impl Default for ChunkSection {
@@ -295,11 +296,37 @@ impl ChunkSection {
             fluid_blocks: 0,
             blocks: PalettedBlocks::filled(generated_blocks::default_state::AIR),
             biome_id: 41, // 41 = minecraft:plains
+            biome_cells: None,
         }
     }
 
     pub fn set_biome_id(&mut self, biome_id: u32) {
         self.biome_id = biome_id;
+        self.biome_cells = None;
+    }
+
+    /// Sets a single `4x4x4` biome cell (`bx, by, bz` in `0..4`).
+    pub fn set_biome_cell(&mut self, bx: usize, by: usize, bz: usize, biome_id: u32) {
+        debug_assert!(bx < 4 && by < 4 && bz < 4);
+        let idx = (by << 4) | (bz << 2) | bx;
+        if let Some(cells) = &mut self.biome_cells {
+            cells[idx] = biome_id;
+        } else if biome_id != self.biome_id {
+            let mut cells = Box::new([self.biome_id; 64]);
+            cells[idx] = biome_id;
+            self.biome_cells = Some(cells);
+        }
+    }
+
+    /// Reads a single `4x4x4` biome cell (`bx, by, bz` in `0..4`).
+    #[inline]
+    pub fn get_biome_cell(&self, bx: usize, by: usize, bz: usize) -> u32 {
+        debug_assert!(bx < 4 && by < 4 && bz < 4);
+        if let Some(cells) = &self.biome_cells {
+            cells[(by << 4) | (bz << 2) | bx]
+        } else {
+            self.biome_id
+        }
     }
 
     #[inline]
@@ -351,11 +378,64 @@ impl ChunkSection {
         w.write_i16(self.non_air_blocks as i16);
         w.write_i16(self.fluid_blocks as i16);
         self.blocks.write_network(w, write_long_len_prefix);
-        // Single-valued biome container (4x4x4 cells, bits_per_entry = 0)
-        w.write_u8(0);
-        w.write_varint(self.biome_id as i32);
-        if write_long_len_prefix {
-            w.write_varint(0);
+        // PalettedContainerRO biomes (4x4x4 cells, max_indirect_bits = 3)
+        if let Some(cells) = &self.biome_cells {
+            let mut palette: Vec<u32> = Vec::new();
+            for &b in cells.iter() {
+                if !palette.contains(&b) {
+                    palette.push(b);
+                }
+            }
+            if palette.len() == 1 {
+                w.write_u8(0);
+                w.write_varint(palette[0] as i32);
+                if write_long_len_prefix {
+                    w.write_varint(0);
+                }
+            } else if palette.len() <= 8 {
+                let bits: u8 = if palette.len() <= 2 {
+                    1
+                } else if palette.len() <= 4 {
+                    2
+                } else {
+                    3
+                };
+                let mut storage = BitStorage::new(bits, 64);
+                for (i, &b) in cells.iter().enumerate() {
+                    let p_idx = palette.iter().position(|&x| x == b).unwrap_or(0) as u32;
+                    storage.set(i, p_idx);
+                }
+                w.write_u8(bits);
+                w.write_varint(palette.len() as i32);
+                for &entry in &palette {
+                    w.write_varint(entry as i32);
+                }
+                if write_long_len_prefix {
+                    w.write_varint(storage.longs().len() as i32);
+                }
+                for &word in storage.longs() {
+                    w.write_i64(word as i64);
+                }
+            } else {
+                // Direct encoding (7 bits covers 0..=127 > 67 biomes)
+                let mut storage = BitStorage::new(7, 64);
+                for (i, &b) in cells.iter().enumerate() {
+                    storage.set(i, b);
+                }
+                w.write_u8(7);
+                if write_long_len_prefix {
+                    w.write_varint(storage.longs().len() as i32);
+                }
+                for &word in storage.longs() {
+                    w.write_i64(word as i64);
+                }
+            }
+        } else {
+            w.write_u8(0);
+            w.write_varint(self.biome_id as i32);
+            if write_long_len_prefix {
+                w.write_varint(0);
+            }
         }
     }
 }
@@ -556,5 +636,35 @@ mod tests {
         assert!(!chunk.sections[0].is_empty());
         let encoded = chunk.encode_level_chunk_with_light(false);
         assert!(encoded.len() > 12_000);
+    }
+
+    #[test]
+    fn section_4x4x4_biome_palette_encodes_indirect_and_direct() {
+        let mut sec = ChunkSection::new_air();
+        sec.set_biome_id(solara_data::biomes::id::PLAINS);
+        sec.set_biome_cell(1, 0, 1, solara_data::biomes::id::LUSH_CAVES);
+        sec.set_biome_cell(2, 3, 2, solara_data::biomes::id::CHERRY_GROVE);
+        assert_eq!(
+            sec.get_biome_cell(1, 0, 1),
+            solara_data::biomes::id::LUSH_CAVES
+        );
+        assert_eq!(
+            sec.get_biome_cell(2, 3, 2),
+            solara_data::biomes::id::CHERRY_GROVE
+        );
+        assert_eq!(sec.get_biome_cell(0, 0, 0), solara_data::biomes::id::PLAINS);
+
+        let mut w = PacketWriter::new();
+        sec.write_network(&mut w, false);
+        assert!(w.as_slice().len() > 12);
+
+        // Trigger direct 7-bit encoding (>8 unique biomes in one section)
+        let mut sec_many = ChunkSection::new_air();
+        for i in 0..12u32 {
+            sec_many.set_biome_cell((i % 4) as usize, ((i / 4) % 4) as usize, 0, i);
+        }
+        let mut w2 = PacketWriter::new();
+        sec_many.write_network(&mut w2, false);
+        assert!(w2.as_slice().len() > 40);
     }
 }

@@ -7185,6 +7185,81 @@ impl ApplicationHandler for VoxelApp {
                                 targeted_block_props,
                             } => {
                                 if let Some(r) = &mut self.renderer {
+                                    let ambient = match biome_name.as_str() {
+                                        "minecraft:cherry_grove" => {
+                                            Some(client_particles::BiomeAmbient::CherryPetals)
+                                        }
+                                        "minecraft:pale_garden" => {
+                                            Some(client_particles::BiomeAmbient::PaleLeaves)
+                                        }
+                                        "minecraft:dappled_forest" => {
+                                            Some(client_particles::BiomeAmbient::AutumnLeaves)
+                                        }
+                                        "minecraft:lush_caves" => {
+                                            Some(client_particles::BiomeAmbient::SporeBlossom)
+                                        }
+                                        "minecraft:sulfur_caves" => {
+                                            Some(client_particles::BiomeAmbient::SulfurMist)
+                                        }
+                                        "minecraft:deep_dark" => {
+                                            Some(client_particles::BiomeAmbient::SculkMotes)
+                                        }
+                                        "minecraft:swamp" | "minecraft:mangrove_swamp" => {
+                                            Some(client_particles::BiomeAmbient::SwampFireflies)
+                                        }
+                                        "minecraft:desert"
+                                        | "minecraft:badlands"
+                                        | "minecraft:eroded_badlands"
+                                        | "minecraft:wooded_badlands" => {
+                                            Some(client_particles::BiomeAmbient::DesertDust)
+                                        }
+                                        "minecraft:snowy_plains"
+                                        | "minecraft:snowy_taiga"
+                                        | "minecraft:snowy_beach"
+                                        | "minecraft:snowy_slopes"
+                                        | "minecraft:frozen_peaks"
+                                        | "minecraft:frozen_river"
+                                        | "minecraft:frozen_ocean"
+                                        | "minecraft:deep_frozen_ocean"
+                                        | "minecraft:ice_spikes"
+                                        | "minecraft:grove" => {
+                                            Some(client_particles::BiomeAmbient::SnowFlakes)
+                                        }
+                                        "minecraft:nether_wastes" => {
+                                            Some(client_particles::BiomeAmbient::Nether(
+                                                client_particles::NetherBiomeAmbient::Wastes,
+                                            ))
+                                        }
+                                        "minecraft:soul_sand_valley" => Some(
+                                            client_particles::BiomeAmbient::Nether(
+                                                client_particles::NetherBiomeAmbient::SoulSandValley,
+                                            ),
+                                        ),
+                                        "minecraft:crimson_forest" => Some(
+                                            client_particles::BiomeAmbient::Nether(
+                                                client_particles::NetherBiomeAmbient::CrimsonForest,
+                                            ),
+                                        ),
+                                        "minecraft:warped_forest" => Some(
+                                            client_particles::BiomeAmbient::Nether(
+                                                client_particles::NetherBiomeAmbient::WarpedForest,
+                                            ),
+                                        ),
+                                        "minecraft:basalt_deltas" => Some(
+                                            client_particles::BiomeAmbient::Nether(
+                                                client_particles::NetherBiomeAmbient::BasaltDeltas,
+                                            ),
+                                        ),
+                                        "minecraft:the_end"
+                                        | "minecraft:end_highlands"
+                                        | "minecraft:end_midlands"
+                                        | "minecraft:end_barrens"
+                                        | "minecraft:small_end_islands" => {
+                                            Some(client_particles::BiomeAmbient::EndMotes)
+                                        }
+                                        _ => None,
+                                    };
+                                    r.particle_world.set_biome_ambient(ambient);
                                     let f3 = &mut r.hud_mut().f3;
                                     f3.sky_light = sky_light;
                                     f3.block_light = block_light;

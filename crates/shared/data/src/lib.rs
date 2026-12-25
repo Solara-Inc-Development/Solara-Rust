@@ -2,6 +2,7 @@
 //! blocks (`117` property schemas), items (`1,658`), entity types (`161`) + hitboxes,
 //! sound events (`1,991`), particles (`128`), and mob effects (`40`).
 
+pub mod biomes;
 pub mod generated_blocks;
 pub mod generated_effects;
 pub mod generated_entities;
@@ -10,6 +11,7 @@ pub mod generated_particles;
 pub mod generated_sounds;
 
 const _: () = {
+    assert!(biomes::TOTAL_BIOMES >= 67);
     assert!(generated_blocks::TOTAL_BLOCKS >= 1000);
     assert!(generated_items::TOTAL_ITEMS >= 1600);
     assert!(generated_sounds::TOTAL_SOUND_EVENTS >= 1900);
@@ -574,6 +576,16 @@ mod tests {
         assert_eq!(
             item_tool_spec(generated_items::id::IRON_PICKAXE),
             (ToolCategory::Pickaxe, ToolTier::Iron, 6.0)
+        );
+        assert_eq!(biomes::BIOMES.len(), 67);
+        assert_eq!(
+            biomes::biome_name_by_id(biomes::id::DAPPLED_FOREST),
+            "minecraft:dappled_forest"
+        );
+        assert_eq!(biomes::biome_by_key("sulfuric_missing"), None);
+        assert_eq!(
+            biomes::biome_by_key("sulfur_caves").map(|b| b.id),
+            Some(biomes::id::SULFUR_CAVES)
         );
     }
 }

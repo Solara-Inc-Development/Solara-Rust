@@ -81,6 +81,28 @@ impl ClientWorldMap {
             .unwrap_or(generated_blocks::default_state::AIR)
     }
 
+    /// Samples the `4x4x4` biome ID at world block coordinates `(x, y, z)`.
+    pub fn biome_at(&self, x: i32, y: i32, z: i32) -> u32 {
+        let Some(rel_y) = self.relative_y(y) else {
+            return solara_data::biomes::id::PLAINS;
+        };
+        let cpos = ChunkPos {
+            x: x.div_euclid(16),
+            z: z.div_euclid(16),
+        };
+        let Some(sections) = self.chunks.get(&cpos) else {
+            return solara_data::biomes::id::PLAINS;
+        };
+        let sec_idx = rel_y / 16;
+        let in_y = rel_y % 16;
+        let lx = x.rem_euclid(16) as usize;
+        let lz = z.rem_euclid(16) as usize;
+        sections
+            .get(sec_idx)
+            .map(|s| s.biome_id(lx, in_y, lz))
+            .unwrap_or(solara_data::biomes::id::PLAINS)
+    }
+
     pub fn set_block(
         &mut self,
         x: i32,

@@ -1,7 +1,127 @@
-//! Procedural Overworld surface & underground structures (watchtower ruins, desert wells,
-//! and deterministic Stronghold End Portal rooms).
+//! Procedural Overworld surface & underground structures:
+//! Stronghold End Portal rooms, Watchtower ruins, Desert wells, Monster Dungeons,
+//! Abandoned Mineshafts, Amethyst Geodes, Desert & Jungle Temples, Igloos, Witch Huts,
+//! and Ruined Portals.
 
+use crate::biomes::OverworldBiome;
 use crate::{ChunkPos, WorldChunk, generated_blocks};
+
+/// Core procedural Overworld structure types generated deterministically per chunk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum StructureKind {
+    Stronghold,
+    Dungeon,
+    Mineshaft,
+    AmethystGeode,
+    DesertTemple,
+    JungleTemple,
+    Igloo,
+    WitchHut,
+    RuinedPortal,
+    DesertWell,
+    WatchtowerRuin,
+}
+
+impl StructureKind {
+    pub const fn registry_name(self) -> &'static str {
+        match self {
+            Self::Stronghold => "minecraft:stronghold",
+            Self::Dungeon => "minecraft:monster_room",
+            Self::Mineshaft => "minecraft:mineshaft",
+            Self::AmethystGeode => "minecraft:amethyst_geode",
+            Self::DesertTemple => "minecraft:desert_pyramid",
+            Self::JungleTemple => "minecraft:jungle_pyramid",
+            Self::Igloo => "minecraft:igloo",
+            Self::WitchHut => "minecraft:swamp_hut",
+            Self::RuinedPortal => "minecraft:ruined_portal",
+            Self::DesertWell => "minecraft:desert_well",
+            Self::WatchtowerRuin => "minecraft:watchtower_ruin",
+        }
+    }
+}
+
+#[inline]
+fn struct_hash(seed: u64, cx: i32, cz: i32, salt: u64) -> u64 {
+    let mut h = seed
+        ^ salt
+        ^ (cx as i64 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        ^ (cz as i64 as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    h = (h ^ (h >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    h = (h ^ (h >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    h ^ (h >> 31)
+}
+
+#[inline]
+fn block_or(name: &str, fallback: u32) -> u32 {
+    generated_blocks::default_state_by_name(name).unwrap_or(fallback)
+}
+
+/// Deterministically selects which underground structure (if any) spawns inside `pos`.
+pub fn underground_structure_in_chunk(seed: u64, pos: ChunkPos) -> Option<StructureKind> {
+    if pos == stronghold_chunk_pos(seed) {
+        return Some(StructureKind::Stronghold);
+    }
+    if pos.x.abs() <= 1 && pos.z.abs() <= 1 {
+        return None;
+    }
+    let roll = struct_hash(seed, pos.x, pos.z, 0xD09E_0001) % 100;
+    if roll < 4 {
+        Some(StructureKind::Dungeon)
+    } else if roll < 7 {
+        Some(StructureKind::Mineshaft)
+    } else if roll < 11 {
+        Some(StructureKind::AmethystGeode)
+    } else {
+        None
+    }
+}
+
+/// Deterministically selects which surface structure (if any) spawns inside `pos` for `center_biome`.
+pub fn surface_structure_in_chunk(
+    seed: u64,
+    pos: ChunkPos,
+    center_biome: OverworldBiome,
+    center_y: i32,
+    sea_level: i32,
+) -> Option<StructureKind> {
+    if (pos.x.abs() <= 2 && pos.z.abs() <= 2) || center_y <= sea_level + 1 {
+        return None;
+    }
+    let roll = struct_hash(seed, pos.x, pos.z, 0x5720_C700) % 1000;
+    match center_biome {
+        OverworldBiome::Desert => {
+            if roll < 22 {
+                return Some(StructureKind::DesertTemple);
+            } else if roll < 42 {
+                return Some(StructureKind::DesertWell);
+            }
+        }
+        OverworldBiome::Jungle | OverworldBiome::BambooJungle | OverworldBiome::SparseJungle => {
+            if roll < 28 {
+                return Some(StructureKind::JungleTemple);
+            }
+        }
+        OverworldBiome::SnowyPlains | OverworldBiome::SnowyTaiga | OverworldBiome::IceSpikes => {
+            if roll < 32 {
+                return Some(StructureKind::Igloo);
+            }
+        }
+        OverworldBiome::Swamp | OverworldBiome::MangroveSwamp => {
+            if roll < 38 {
+                return Some(StructureKind::WitchHut);
+            }
+        }
+        OverworldBiome::Plains | OverworldBiome::SunflowerPlains if roll < 24 => {
+            return Some(StructureKind::WatchtowerRuin);
+        }
+        _ => {}
+    }
+    // Ruined portals can appear across most land biomes
+    if !center_biome.is_ocean() && (960..985).contains(&roll) {
+        return Some(StructureKind::RuinedPortal);
+    }
+    None
+}
 
 /// Stronghold chunk coordinates (`~128` blocks from spawn at a seed-derived angle).
 pub fn stronghold_chunk_pos(seed: u64) -> ChunkPos {
@@ -24,20 +144,19 @@ pub fn stronghold_portal_pos(seed: u64) -> (i32, i32, i32) {
 /// Stamps a self-contained Stronghold End Portal room inside a single chunk around `(7, base_y, 7)`
 /// with stone bricks, lava basin, iron bars, torches, and a 12-frame `end_portal_frame` ring.
 pub fn place_stronghold_portal_room(chunk: &mut WorldChunk, base_y: i32, seed: u64) {
-    let stone_bricks = generated_blocks::default_state_by_name("minecraft:stone_bricks")
-        .unwrap_or(generated_blocks::default_state::STONE);
-    let mossy = generated_blocks::default_state_by_name("minecraft:mossy_stone_bricks")
-        .unwrap_or(stone_bricks);
-    let cracked = generated_blocks::default_state_by_name("minecraft:cracked_stone_bricks")
-        .unwrap_or(stone_bricks);
-    let lava = generated_blocks::default_state_by_name("minecraft:lava")
-        .unwrap_or(generated_blocks::default_state::WATER);
-    let iron_bars =
-        generated_blocks::default_state_by_name("minecraft:iron_bars").unwrap_or(stone_bricks);
-    let frame_base = generated_blocks::default_state_by_name("minecraft:end_portal_frame")
-        .unwrap_or(stone_bricks);
-    let torch = generated_blocks::default_state_by_name("minecraft:torch")
-        .unwrap_or(generated_blocks::default_state::GLOWSTONE);
+    let stone_bricks = block_or(
+        "minecraft:stone_bricks",
+        generated_blocks::default_state::STONE,
+    );
+    let mossy = block_or("minecraft:mossy_stone_bricks", stone_bricks);
+    let cracked = block_or("minecraft:cracked_stone_bricks", stone_bricks);
+    let lava = block_or("minecraft:lava", generated_blocks::default_state::WATER);
+    let iron_bars = block_or("minecraft:iron_bars", stone_bricks);
+    let frame_base = block_or("minecraft:end_portal_frame", stone_bricks);
+    let torch = block_or(
+        "minecraft:torch",
+        generated_blocks::default_state::GLOWSTONE,
+    );
     let air = generated_blocks::default_state::AIR;
 
     let brick = |lx: usize, y: i32, lz: usize| {
@@ -52,7 +171,6 @@ pub fn place_stronghold_portal_room(chunk: &mut WorldChunk, base_y: i32, seed: u
         }
     };
 
-    // Enclosed 11x7x11 vaulted room inside (2..=12, base_y..=base_y+6, 2..=12)
     for lz in 2..=12usize {
         for lx in 2..=12usize {
             let wall = lx == 2 || lx == 12 || lz == 2 || lz == 12;
@@ -78,7 +196,6 @@ pub fn place_stronghold_portal_room(chunk: &mut WorldChunk, base_y: i32, seed: u
         }
     }
 
-    // Elevated dais around the central 3x3 portal lava basin
     for lz in 5..=9usize {
         for lx in 5..=9usize {
             let inside = (6..=8).contains(&lx) && (6..=8).contains(&lz);
@@ -86,11 +203,9 @@ pub fn place_stronghold_portal_room(chunk: &mut WorldChunk, base_y: i32, seed: u
         }
     }
 
-    // 12-block End Portal Frame ring at (base_y + 2) around center (7, 7)
     let make_frame = |facing: &str, idx: u64| {
         let with_dir = generated_blocks::with_state_property(frame_base, "facing", facing)
             .unwrap_or(frame_base);
-        // Deterministic ~15% pre-filled eye chance (at least 1 empty so player finishes it)
         let has_eye = idx > 0 && seed.wrapping_add(idx * 73).is_multiple_of(7);
         crate::portal::with_end_portal_frame_eye(with_dir, has_eye)
     };
@@ -101,10 +216,494 @@ pub fn place_stronghold_portal_room(chunk: &mut WorldChunk, base_y: i32, seed: u
         chunk.set_world_block(9, base_y + 2, s, make_frame("west", 9 + i as u64));
     }
 
-    // Corner torches illuminating the portal chamber
     for &(tx, tz) in &[(3usize, 3usize), (11, 3), (3, 11), (11, 11)] {
         chunk.set_world_block(tx, base_y + 1, tz, torch);
     }
+}
+
+/// Stamps a Monster Dungeon (`7x5x7`) with mossy/cobble walls, central spawner, and 2 loot chests.
+pub fn place_monster_dungeon(chunk: &mut WorldChunk, base_y: i32, seed: u64) {
+    let cobble = generated_blocks::default_state::COBBLESTONE;
+    let mossy = block_or("minecraft:mossy_cobblestone", cobble);
+    let spawner = block_or(
+        "minecraft:spawner",
+        generated_blocks::default_state::GLOWSTONE,
+    );
+    let chest = block_or(
+        "minecraft:chest",
+        generated_blocks::default_state::OAK_PLANKS,
+    );
+    let air = generated_blocks::default_state::AIR;
+
+    for lz in 4..=10usize {
+        for lx in 4..=10usize {
+            let floor_blk =
+                if struct_hash(seed, lx as i32, lz as i32, base_y as u64).is_multiple_of(3) {
+                    mossy
+                } else {
+                    cobble
+                };
+            chunk.set_world_block(lx, base_y, lz, floor_blk);
+            chunk.set_world_block(lx, base_y + 4, lz, cobble);
+            let wall = lx == 4 || lx == 10 || lz == 4 || lz == 10;
+            for dy in 1..=3 {
+                let doorway = lx == 7 && lz == 4 && dy <= 2;
+                let blk = if doorway {
+                    air
+                } else if wall {
+                    if (lx + lz + dy as usize).is_multiple_of(4) {
+                        mossy
+                    } else {
+                        cobble
+                    }
+                } else {
+                    air
+                };
+                chunk.set_world_block(lx, base_y + dy, lz, blk);
+            }
+        }
+    }
+    chunk.set_world_block(7, base_y + 1, 7, spawner);
+    chunk.set_world_block(5, base_y + 1, 9, chest);
+    chunk.set_world_block(9, base_y + 1, 5, chest);
+}
+
+/// Stamps an Abandoned Mineshaft cross-tunnel with oak support frames, rails, cobwebs, and a chest.
+pub fn place_abandoned_mineshaft(chunk: &mut WorldChunk, base_y: i32, seed: u64) {
+    let planks = generated_blocks::default_state::OAK_PLANKS;
+    let fence = block_or(
+        "minecraft:oak_fence",
+        generated_blocks::default_state::OAK_LOG,
+    );
+    let rail = block_or("minecraft:rail", generated_blocks::default_state::AIR);
+    let cobweb = block_or("minecraft:cobweb", generated_blocks::default_state::AIR);
+    let torch = block_or(
+        "minecraft:torch",
+        generated_blocks::default_state::GLOWSTONE,
+    );
+    let chest = block_or("minecraft:chest", planks);
+    let air = generated_blocks::default_state::AIR;
+
+    // North-South main gallery (x = 6..=8, z = 1..=14)
+    for lz in 1..=14usize {
+        for lx in 6..=8usize {
+            chunk.set_world_block(lx, base_y, lz, planks);
+            for dy in 1..=3 {
+                chunk.set_world_block(lx, base_y + dy, lz, air);
+            }
+        }
+        chunk.set_world_block(7, base_y + 1, lz, rail);
+        if lz == 3 || lz == 8 || lz == 12 {
+            chunk.set_world_block(6, base_y + 1, lz, fence);
+            chunk.set_world_block(6, base_y + 2, lz, fence);
+            chunk.set_world_block(8, base_y + 1, lz, fence);
+            chunk.set_world_block(8, base_y + 2, lz, fence);
+            for lx in 6..=8usize {
+                chunk.set_world_block(lx, base_y + 3, lz, planks);
+            }
+            chunk.set_world_block(7, base_y + 2, lz, torch);
+        }
+    }
+
+    // East-West branch tunnel (x = 1..=14, z = 6..=8)
+    for lx in 1..=14usize {
+        for lz in 6..=8usize {
+            chunk.set_world_block(lx, base_y, lz, planks);
+            for dy in 1..=3 {
+                chunk.set_world_block(lx, base_y + dy, lz, air);
+            }
+        }
+        chunk.set_world_block(lx, base_y + 1, 7, rail);
+    }
+
+    if struct_hash(seed, chunk.pos.x, chunk.pos.z, 0xA1B2).is_multiple_of(2) {
+        chunk.set_world_block(2, base_y + 1, 6, chest);
+    }
+    chunk.set_world_block(12, base_y + 2, 6, cobweb);
+    chunk.set_world_block(6, base_y + 2, 13, cobweb);
+}
+
+/// Stamps a hollow layered Amethyst Geode (`smooth_basalt` -> `calcite` -> `amethyst_block` + buds).
+pub fn place_amethyst_geode(chunk: &mut WorldChunk, center_y: i32, seed: u64) {
+    let smooth_basalt = block_or(
+        "minecraft:smooth_basalt",
+        generated_blocks::default_state::DEEPSLATE,
+    );
+    let calcite = block_or("minecraft:calcite", generated_blocks::default_state::STONE);
+    let amethyst_block = block_or(
+        "minecraft:amethyst_block",
+        generated_blocks::default_state::GLOWSTONE,
+    );
+    let budding = block_or("minecraft:budding_amethyst", amethyst_block);
+    let cluster = block_or("minecraft:amethyst_cluster", amethyst_block);
+    let air = generated_blocks::default_state::AIR;
+
+    for dy in -4..=4i32 {
+        for dz in -4..=4i32 {
+            for dx in -4..=4i32 {
+                let d2 = dx * dx + dy * dy + dz * dz;
+                let lx = (7 + dx) as usize;
+                let lz = (7 + dz) as usize;
+                let wy = center_y + dy;
+                // Keep a small breach on one side for discovery
+                if dx >= 2 && dz.abs() <= 1 && dy.abs() <= 1 {
+                    chunk.set_world_block(lx, wy, lz, air);
+                    continue;
+                }
+                if d2 <= 4 {
+                    // Hollow interior with occasional protruding clusters
+                    if d2 == 4 && struct_hash(seed, dx, dy, dz as u64).is_multiple_of(5) {
+                        chunk.set_world_block(lx, wy, lz, cluster);
+                    } else {
+                        chunk.set_world_block(lx, wy, lz, air);
+                    }
+                } else if d2 <= 8 {
+                    let blk = if struct_hash(seed, dx, dy, (dz + 9) as u64).is_multiple_of(7) {
+                        budding
+                    } else {
+                        amethyst_block
+                    };
+                    chunk.set_world_block(lx, wy, lz, blk);
+                } else if d2 <= 12 {
+                    chunk.set_world_block(lx, wy, lz, calcite);
+                } else if d2 <= 17 {
+                    chunk.set_world_block(lx, wy, lz, smooth_basalt);
+                }
+            }
+        }
+    }
+}
+
+/// Stamps a Desert Pyramid (`11x11`) with twin front towers, sandstone bands, and hidden treasure shaft.
+pub fn place_desert_pyramid(chunk: &mut WorldChunk, base_y: i32) {
+    let sandstone = block_or("minecraft:sandstone", generated_blocks::default_state::SAND);
+    let cut = block_or("minecraft:cut_sandstone", sandstone);
+    let orange_tc = block_or("minecraft:orange_terracotta", sandstone);
+    let blue_tc = block_or("minecraft:blue_terracotta", sandstone);
+    let tnt = block_or("minecraft:tnt", orange_tc);
+    let chest = block_or(
+        "minecraft:chest",
+        generated_blocks::default_state::OAK_PLANKS,
+    );
+    let plate = block_or(
+        "minecraft:stone_pressure_plate",
+        generated_blocks::default_state::AIR,
+    );
+    let air = generated_blocks::default_state::AIR;
+
+    // Foundation slab + stepped pyramid (centered at 7,7)
+    for step in 0..=4usize {
+        let lo = 2 + step;
+        let hi = 12 - step;
+        let wy = base_y + step as i32;
+        for lz in lo..=hi {
+            for lx in lo..=hi {
+                let edge = lx == lo || lx == hi || lz == lo || lz == hi;
+                let blk = if step == 0 || edge {
+                    if step == 2 && (lx + lz).is_multiple_of(2) {
+                        orange_tc
+                    } else if step >= 3 {
+                        cut
+                    } else {
+                        sandstone
+                    }
+                } else {
+                    air
+                };
+                chunk.set_world_block(lx, wy, lz, blk);
+            }
+        }
+    }
+    // Capstone & doorway
+    chunk.set_world_block(7, base_y + 5, 7, orange_tc);
+    chunk.set_world_block(7, base_y + 1, 2, air);
+    chunk.set_world_block(7, base_y + 2, 2, air);
+
+    // Front twin corner towers
+    for &(tx, tz) in &[(2usize, 2usize), (11usize, 2usize)] {
+        for dy in 1..=5 {
+            for dz in 0..=1 {
+                for dx in 0..=1 {
+                    let stripe = dy == 3 && (dx + dz == 0);
+                    chunk.set_world_block(
+                        tx + dx,
+                        base_y + dy,
+                        tz + dz,
+                        if stripe { orange_tc } else { cut },
+                    );
+                }
+            }
+        }
+    }
+
+    // Center floor emblem & hidden treasure chamber beneath
+    chunk.set_world_block(7, base_y, 7, blue_tc);
+    for dy in -4..=-1i32 {
+        for lz in 6..=8usize {
+            for lx in 6..=8usize {
+                let wall = lx == 6 || lx == 8 || lz == 6 || lz == 8;
+                let blk = if dy == -4 {
+                    sandstone
+                } else if wall && dy > -3 {
+                    cut
+                } else {
+                    air
+                };
+                chunk.set_world_block(lx, base_y + dy, lz, blk);
+            }
+        }
+    }
+    chunk.set_world_block(7, base_y - 3, 7, plate);
+    chunk.set_world_block(7, base_y - 4, 7, tnt);
+    chunk.set_world_block(6, base_y - 3, 7, chest);
+    chunk.set_world_block(8, base_y - 3, 7, chest);
+    chunk.set_world_block(7, base_y - 3, 8, chest);
+}
+
+/// Stamps a Jungle Temple (`9x9`) built from mossy & standard cobblestone with chests and dispenser.
+pub fn place_jungle_temple(chunk: &mut WorldChunk, base_y: i32, seed: u64) {
+    let cobble = generated_blocks::default_state::COBBLESTONE;
+    let mossy = block_or("minecraft:mossy_cobblestone", cobble);
+    let chiseled = block_or("minecraft:chiseled_stone_bricks", cobble);
+    let chest = block_or(
+        "minecraft:chest",
+        generated_blocks::default_state::OAK_PLANKS,
+    );
+    let dispenser = block_or("minecraft:dispenser", cobble);
+    let lever = block_or("minecraft:lever", generated_blocks::default_state::AIR);
+    let air = generated_blocks::default_state::AIR;
+
+    let pick = |lx: usize, y: i32, lz: usize| {
+        if struct_hash(seed, lx as i32, lz as i32, y as u64).is_multiple_of(2) {
+            mossy
+        } else {
+            cobble
+        }
+    };
+
+    for lz in 3..=11usize {
+        for lx in 3..=11usize {
+            chunk.set_world_block(lx, base_y, lz, pick(lx, base_y, lz));
+            let wall = lx == 3 || lx == 11 || lz == 3 || lz == 11;
+            for dy in 1..=4 {
+                let doorway = lx == 7 && lz == 3 && dy <= 2;
+                let window = (lx == 3 || lx == 11) && lz == 7 && dy == 3;
+                let blk = if doorway || window {
+                    air
+                } else if wall {
+                    pick(lx, base_y + dy, lz)
+                } else {
+                    air
+                };
+                chunk.set_world_block(lx, base_y + dy, lz, blk);
+            }
+            chunk.set_world_block(lx, base_y + 5, lz, pick(lx, base_y + 5, lz));
+        }
+    }
+    // Upper stepped roof shrine
+    for lz in 5..=9usize {
+        for lx in 5..=9usize {
+            let wall = lx == 5 || lx == 9 || lz == 5 || lz == 9;
+            chunk.set_world_block(lx, base_y + 6, lz, if wall { mossy } else { air });
+            chunk.set_world_block(lx, base_y + 7, lz, chiseled);
+        }
+    }
+    chunk.set_world_block(5, base_y + 1, 9, chest);
+    chunk.set_world_block(9, base_y + 1, 9, chest);
+    chunk.set_world_block(7, base_y + 2, 10, dispenser);
+    chunk.set_world_block(6, base_y + 2, 9, lever);
+}
+
+/// Stamps a cozy Snow Igloo dome with ice window, carpet, furnace, bed, crafting table,
+/// and a ~50% chance stone-brick secret basement beneath.
+pub fn place_igloo(chunk: &mut WorldChunk, base_y: i32, seed: u64) {
+    let snow = block_or(
+        "minecraft:snow_block",
+        generated_blocks::default_state::STONE,
+    );
+    let ice = block_or("minecraft:ice", generated_blocks::default_state::WATER);
+    let white_carpet = block_or(
+        "minecraft:white_carpet",
+        generated_blocks::default_state::AIR,
+    );
+    let red_carpet = block_or("minecraft:red_carpet", generated_blocks::default_state::AIR);
+    let crafting = block_or(
+        "minecraft:crafting_table",
+        generated_blocks::default_state::OAK_PLANKS,
+    );
+    let furnace = block_or(
+        "minecraft:furnace",
+        generated_blocks::default_state::COBBLESTONE,
+    );
+    let bed = block_or(
+        "minecraft:red_bed",
+        generated_blocks::default_state::OAK_PLANKS,
+    );
+    let air = generated_blocks::default_state::AIR;
+
+    for dy in 0..=4i32 {
+        for dz in -3..=3i32 {
+            for dx in -3..=3i32 {
+                let d2 = dx * dx + dy * dy + dz * dz;
+                let lx = (7 + dx) as usize;
+                let lz = (7 + dz) as usize;
+                if dy == 0 {
+                    chunk.set_world_block(lx, base_y, lz, snow);
+                } else if (6..=11).contains(&d2) {
+                    let window = dx.abs() == 3 && dz == 0 && dy == 2;
+                    chunk.set_world_block(lx, base_y + dy, lz, if window { ice } else { snow });
+                } else if d2 < 6 {
+                    chunk.set_world_block(lx, base_y + dy, lz, air);
+                }
+            }
+        }
+    }
+    // Front entrance tunnel
+    for lz in 3..=4usize {
+        chunk.set_world_block(6, base_y + 1, lz, snow);
+        chunk.set_world_block(8, base_y + 1, lz, snow);
+        chunk.set_world_block(7, base_y + 2, lz, snow);
+        chunk.set_world_block(7, base_y + 1, lz, air);
+        chunk.set_world_block(6, base_y + 2, lz, snow);
+        chunk.set_world_block(8, base_y + 2, lz, snow);
+    }
+    // Interior furnishings
+    chunk.set_world_block(7, base_y + 1, 7, red_carpet);
+    chunk.set_world_block(7, base_y + 1, 6, white_carpet);
+    chunk.set_world_block(6, base_y + 1, 8, crafting);
+    chunk.set_world_block(8, base_y + 1, 8, furnace);
+    chunk.set_world_block(6, base_y + 1, 7, bed);
+
+    // 50% chance secret stone-brick basement room
+    if struct_hash(seed, chunk.pos.x, chunk.pos.z, 0x1610_0001).is_multiple_of(2) {
+        let bricks = block_or("minecraft:stone_bricks", snow);
+        let ladder = block_or("minecraft:ladder", air);
+        let chest = block_or("minecraft:chest", crafting);
+        for dy in -5..=-1i32 {
+            chunk.set_world_block(7, base_y + dy, 9, ladder);
+        }
+        for lz in 6..=10usize {
+            for lx in 5..=9usize {
+                chunk.set_world_block(lx, base_y - 6, lz, bricks);
+                let wall = lx == 5 || lx == 9 || lz == 6 || lz == 10;
+                for dy in -5..=-3i32 {
+                    chunk.set_world_block(lx, base_y + dy, lz, if wall { bricks } else { air });
+                }
+            }
+        }
+        chunk.set_world_block(6, base_y - 5, 7, chest);
+    }
+}
+
+/// Stamps an elevated Swamp Witch Hut on oak log stilts with spruce planks, cauldron, & crafting table.
+pub fn place_witch_hut(chunk: &mut WorldChunk, base_y: i32) {
+    let spruce = block_or(
+        "minecraft:spruce_planks",
+        generated_blocks::default_state::OAK_PLANKS,
+    );
+    let oak_log = generated_blocks::default_state::OAK_LOG;
+    let fence = block_or("minecraft:oak_fence", spruce);
+    let cauldron = block_or(
+        "minecraft:cauldron",
+        generated_blocks::default_state::COBBLESTONE,
+    );
+    let crafting = block_or("minecraft:crafting_table", spruce);
+    let air = generated_blocks::default_state::AIR;
+    let hut_y = base_y + 2;
+
+    // 4 vertical stilts rooted down to ground
+    for &(sx, sz) in &[(5usize, 5usize), (9, 5), (5, 10), (9, 10)] {
+        for y in base_y..=(hut_y + 3) {
+            chunk.set_world_block(sx, y, sz, oak_log);
+        }
+    }
+    // Spruce floor, walls & small front porch
+    for lz in 5..=10usize {
+        for lx in 5..=9usize {
+            chunk.set_world_block(lx, hut_y, lz, spruce);
+            let porch = lz == 5;
+            let wall = lx == 5 || lx == 9 || lz == 6 || lz == 10;
+            for dy in 1..=2 {
+                if porch {
+                    chunk.set_world_block(lx, hut_y + dy, lz, air);
+                } else if wall {
+                    let door = lx == 7 && lz == 6;
+                    let win = (lx == 5 || lx == 9) && lz == 8 && dy == 2;
+                    chunk.set_world_block(
+                        lx,
+                        hut_y + dy,
+                        lz,
+                        if door || win { air } else { spruce },
+                    );
+                } else {
+                    chunk.set_world_block(lx, hut_y + dy, lz, air);
+                }
+            }
+            chunk.set_world_block(lx, hut_y + 3, lz, spruce);
+        }
+    }
+    chunk.set_world_block(6, hut_y + 1, 5, fence);
+    chunk.set_world_block(8, hut_y + 1, 5, fence);
+    chunk.set_world_block(6, hut_y + 1, 9, cauldron);
+    chunk.set_world_block(8, hut_y + 1, 9, crafting);
+}
+
+/// Stamps a Ruined Nether Portal (`obsidian` + `crying_obsidian` partial frame, netherrack/magma pad, chest).
+pub fn place_ruined_portal(chunk: &mut WorldChunk, base_y: i32, seed: u64) {
+    let obsidian = block_or(
+        "minecraft:obsidian",
+        generated_blocks::default_state::DEEPSLATE,
+    );
+    let crying = block_or("minecraft:crying_obsidian", obsidian);
+    let netherrack = block_or(
+        "minecraft:netherrack",
+        generated_blocks::default_state::STONE,
+    );
+    let magma = block_or("minecraft:magma_block", netherrack);
+    let gold = block_or(
+        "minecraft:gold_block",
+        generated_blocks::default_state::GLOWSTONE,
+    );
+    let chest = block_or(
+        "minecraft:chest",
+        generated_blocks::default_state::OAK_PLANKS,
+    );
+
+    // Corrupted netherrack & magma ground patch
+    for dz in -3..=3i32 {
+        for dx in -3..=3i32 {
+            if dx * dx + dz * dz <= 9 {
+                let lx = (7 + dx) as usize;
+                let lz = (7 + dz) as usize;
+                let blk = if struct_hash(seed, dx, dz, 0x99).is_multiple_of(5) {
+                    magma
+                } else {
+                    netherrack
+                };
+                chunk.set_world_block(lx, base_y, lz, blk);
+            }
+        }
+    }
+    // Partial obsidian portal arch (4 wide x 5 tall)
+    let pick_obs = |i: u64| {
+        if struct_hash(seed, i as i32, 0, 0xC2).is_multiple_of(4) {
+            crying
+        } else {
+            obsidian
+        }
+    };
+    for lx in 5..=8usize {
+        chunk.set_world_block(lx, base_y + 1, 7, pick_obs(lx as u64));
+    }
+    for dy in 2..=5 {
+        chunk.set_world_block(5, base_y + dy, 7, pick_obs(10 + dy as u64));
+        if dy <= 4 {
+            chunk.set_world_block(8, base_y + dy, 7, pick_obs(20 + dy as u64));
+        }
+    }
+    chunk.set_world_block(6, base_y + 5, 7, pick_obs(31));
+    chunk.set_world_block(7, base_y + 5, 7, gold);
+    chunk.set_world_block(6, base_y + 1, 5, chest);
 }
 
 /// Stamps a cozy 5x5 stone & oak watchtower cabin inside chunk interior `(5..=9, 5..=9)` at `base_y`.
@@ -140,8 +739,7 @@ pub fn place_watchtower_ruin(chunk: &mut WorldChunk, base_y: i32) {
 
 /// Stamps a classic 3x3 Desert Sandstone Well with fresh water in the center!
 pub fn place_desert_well(chunk: &mut WorldChunk, base_y: i32) {
-    let sandstone = generated_blocks::default_state_by_name("minecraft:sandstone")
-        .unwrap_or(generated_blocks::default_state::SAND);
+    let sandstone = block_or("minecraft:sandstone", generated_blocks::default_state::SAND);
     let water = generated_blocks::default_state::WATER;
     let glow = generated_blocks::default_state::GLOWSTONE;
 

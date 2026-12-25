@@ -310,7 +310,11 @@ fn spawn_async_server_pings(
     }
 }
 
-fn build_f3_world_info(world_map: &ClientWorldMap, target: Option<[i32; 3]>) -> RenderSceneUpdate {
+fn build_f3_world_info(
+    world_map: &ClientWorldMap,
+    player_eye: [f64; 3],
+    target: Option<[i32; 3]>,
+) -> RenderSceneUpdate {
     let (targeted_block_name, targeted_block_props) = if let Some([x, y, z]) = target {
         let st = world_map.get_block(x, y, z);
         let name = client_world::generated_blocks::block_by_state_id(st)
@@ -326,10 +330,16 @@ fn build_f3_world_info(world_map: &ClientWorldMap, target: Option<[i32; 3]>) -> 
     } else {
         (String::new(), Vec::new())
     };
+    let biome_id = world_map.biome_at(
+        player_eye[0].floor() as i32,
+        player_eye[1].floor() as i32,
+        player_eye[2].floor() as i32,
+    );
+    let biome_name = solara_data::biomes::biome_name_by_id(biome_id).to_string();
     RenderSceneUpdate::F3WorldInfo {
         sky_light: 15,
         block_light: 0,
-        biome_name: "minecraft:plains".into(),
+        biome_name,
         targeted_block: target,
         targeted_block_name,
         targeted_block_props,
@@ -638,6 +648,7 @@ fn spawn_live_network_bridge(
             apply_audio_options(&mut sfx, &initial_options);
             let mut portal_intensity = 0.0f32;
             let mut last_f3_target: Option<[i32; 3]> = None;
+            let mut last_f3_biome: u32 = u32::MAX;
             if let Some(assets) = &local_assets {
                 sfx.preload_from_asset_reader(&|k| assets.read_asset_bytes(k));
             }
@@ -883,9 +894,21 @@ fn spawn_live_network_bridge(
                                     let ray_hit = raycast_blocks(&world_map, effective_eye, look_dir, 6.0);
                                     let target = ray_hit.map(|h| [h.block_pos.0, h.block_pos.1, h.block_pos.2]);
                                     let _ = scene_tx.send(RenderSceneUpdate::TargetBlock(target));
-                                    if target != last_f3_target {
+                                    let player_biome_id = world_map.biome_at(
+                                        effective_eye[0].floor() as i32,
+                                        effective_eye[1].floor() as i32,
+                                        effective_eye[2].floor() as i32,
+                                    );
+                                    if target != last_f3_target
+                                        || player_biome_id != last_f3_biome
+                                    {
                                         last_f3_target = target;
-                                        let _ = scene_tx.send(build_f3_world_info(&world_map, target));
+                                        last_f3_biome = player_biome_id;
+                                        let _ = scene_tx.send(build_f3_world_info(
+                                            &world_map,
+                                            effective_eye,
+                                            target,
+                                        ));
                                     }
 
                                     let entity_blocking = raycast_entity_target(&entities, effective_eye, look_dir, 3.8).is_some();
@@ -1308,6 +1331,7 @@ fn spawn_live_network_bridge(
                                 last_paddles = (false, false);
                                 mining_tracker = ClientMiningTracker::new();
                                 last_f3_target = None;
+                                last_f3_biome = u32::MAX;
                                 let in_nether = dimension_name == "minecraft:the_nether";
                                 let in_end = dimension_name == "minecraft:the_end";
                                 portal_intensity = 0.0;
