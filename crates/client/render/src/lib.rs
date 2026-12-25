@@ -2045,6 +2045,105 @@ pub fn build_scene_entities_particles_and_outline_mesh_with_cracks(
                     shell,
                 );
             }
+            generated_entities::id::TNT => {
+                // Red/white banded primed TNT block
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.49, 0.0, -0.49),
+                    Vec3::new(0.49, 0.34, 0.49),
+                    [204, 48, 38, 255],
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.49, 0.34, -0.49),
+                    Vec3::new(0.49, 0.64, 0.49),
+                    [236, 232, 224, 255],
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.49, 0.64, -0.49),
+                    Vec3::new(0.49, 0.98, 0.49),
+                    [204, 48, 38, 255],
+                );
+            }
+            generated_entities::id::FALLING_BLOCK => {
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.49, 0.0, -0.49),
+                    Vec3::new(0.49, 0.98, 0.49),
+                    [214, 198, 146, 255],
+                );
+            }
+            generated_entities::id::ARMOR_STAND => {
+                let wood = [166, 134, 86, 255];
+                let base = [128, 128, 134, 255];
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.38, 0.0, -0.38),
+                    Vec3::new(0.38, 0.08, 0.38),
+                    base,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.18, 0.08, -0.05),
+                    Vec3::new(-0.08, 0.85, 0.05),
+                    wood,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(0.08, 0.08, -0.05),
+                    Vec3::new(0.18, 0.85, 0.05),
+                    wood,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.24, 0.85, -0.06),
+                    Vec3::new(0.24, 1.45, 0.06),
+                    wood,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.42, 1.32, -0.05),
+                    Vec3::new(0.42, 1.42, 0.05),
+                    wood,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.08, 1.45, -0.08),
+                    Vec3::new(0.08, 1.88, 0.08),
+                    wood,
+                );
+            }
             generated_entities::id::SHULKER_BULLET => {
                 push_oriented_box(
                     &mut verts,

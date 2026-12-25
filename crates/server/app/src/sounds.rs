@@ -708,6 +708,59 @@ pub fn broadcast_music_disc_sound(world: &LiveWorld, disc_item_id: u32, pos: (i3
     );
 }
 
+pub fn broadcast_explosion_sound(world: &LiveWorld, pos: [f64; 3], volume: f32) {
+    broadcast_pos_sound(
+        world,
+        sound_id::ENTITY_GENERIC_EXPLODE,
+        SoundSource::Blocks,
+        pos,
+        volume,
+        0.9,
+    );
+}
+
+pub fn broadcast_tnt_primed_sound(world: &LiveWorld, pos: [f64; 3]) {
+    broadcast_pos_sound(
+        world,
+        sound_id::ENTITY_TNT_PRIMED,
+        SoundSource::Blocks,
+        pos,
+        1.0,
+        1.0,
+    );
+}
+
+pub fn broadcast_creeper_primed_sound(world: &LiveWorld, pos: [f64; 3]) {
+    broadcast_pos_sound(
+        world,
+        sound_id::ENTITY_CREEPER_PRIMED,
+        SoundSource::Hostile,
+        pos,
+        1.0,
+        0.5,
+    );
+}
+
+pub fn broadcast_anvil_land_sound(world: &LiveWorld, pos: (i32, i32, i32)) {
+    broadcast_pos_sound(
+        world,
+        sound_id::BLOCK_ANVIL_LAND,
+        SoundSource::Blocks,
+        [pos.0 as f64 + 0.5, pos.1 as f64 + 0.5, pos.2 as f64 + 0.5],
+        0.8,
+        1.0,
+    );
+}
+
+pub fn broadcast_armor_stand_sound(world: &LiveWorld, kind: u8, pos: [f64; 3]) {
+    let sid = match kind {
+        0 => sound_id::ENTITY_ARMOR_STAND_PLACE,
+        1 => sound_id::ENTITY_ARMOR_STAND_HIT,
+        _ => sound_id::ENTITY_ARMOR_STAND_BREAK,
+    };
+    broadcast_pos_sound(world, sid, SoundSource::Blocks, pos, 0.8, 1.0);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -40,6 +40,10 @@ use server_world::fluids::{
 };
 use server_world::mining::crack_stage_from_progress;
 use server_world::nether::NetherGenerator;
+use server_world::physics_sim::{
+    CHAIN_TNT_FUSE_TICKS, CREEPER_FUSE_TICKS, CREEPER_POWER, CRYSTAL_POWER, TNT_POWER,
+    explosion_entity_impact, falling_block_impact_damage, is_falling_block, solve_explosion,
+};
 use server_world::portal::{
     NETHER_SEARCH_RADIUS, OVERWORLD_SEARCH_RADIUS, PortalAxis, build_safe_portal_ops,
     is_nether_portal,
@@ -350,6 +354,51 @@ impl Default for HopperBlockEntity {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct PrimedTnt {
+    pub entity_id: i32,
+    pub uuid: Uuid,
+    pub position: [f64; 3],
+    pub velocity: [f64; 3],
+    pub fuse_ticks: u16,
+}
+
+#[derive(Debug, Clone)]
+pub struct FallingBlockEntity {
+    pub entity_id: i32,
+    pub uuid: Uuid,
+    pub state_id: u32,
+    pub position: [f64; 3],
+    pub velocity: [f64; 3],
+    pub fall_distance: f64,
+}
+
+#[derive(Debug, Clone)]
+pub struct ArmorStandEntity {
+    pub entity_id: i32,
+    pub uuid: Uuid,
+    pub position: [f64; 3],
+    pub yaw_deg: f32,
+    pub armor: [ItemStack; 4],
+    pub mainhand: ItemStack,
+    pub hits: u8,
+}
+
+#[derive(Debug, Default)]
+pub struct PhysicsTickOutcome {
+    pub block_changes: Vec<((i32, i32, i32), u32)>,
+    pub dropped_blocks: Vec<((i32, i32, i32), u32)>,
+    pub spawned_entities: Vec<(i32, Uuid, u32, [f64; 3], f32)>,
+    pub moved_entities: Vec<(i32, [f64; 3], f32)>,
+    pub removed_entities: Vec<i32>,
+    pub explosion_sounds: Vec<([f64; 3], f32)>,
+    pub tnt_primed_sounds: Vec<[f64; 3]>,
+    pub creeper_primed_sounds: Vec<[f64; 3]>,
+    pub anvil_lands: Vec<(i32, i32, i32)>,
+    pub hurt_players: Vec<(i32, PlayerVitals)>,
+    pub relight_chunks: Vec<ChunkPos>,
+}
+
 #[derive(Debug, Default)]
 struct AutomationTracker {
     pistons: HashSet<(i32, i32, i32)>,
@@ -454,6 +503,11 @@ pub struct LiveWorld {
     dispensers: RwLock<HashMap<(i32, i32, i32), [ItemStack; 9]>>,
     crafters: RwLock<HashMap<(i32, i32, i32), [ItemStack; 9]>>,
     jukeboxes: RwLock<HashMap<(i32, i32, i32), u32>>,
+    primed_tnts: RwLock<HashMap<i32, PrimedTnt>>,
+    falling_blocks: RwLock<HashMap<i32, FallingBlockEntity>>,
+    armor_stands: RwLock<HashMap<i32, ArmorStandEntity>>,
+    creeper_fuses: RwLock<HashMap<i32, u16>>,
+    pending_gravity_checks: std::sync::Mutex<HashSet<(i32, i32, i32)>>,
     automation: std::sync::Mutex<AutomationTracker>,
     fireballs: RwLock<Vec<WorldFireball>>,
     eyes_of_ender: RwLock<Vec<WorldEyeOfEnder>>,
@@ -641,6 +695,11 @@ impl LiveWorld {
             dispensers: RwLock::new(HashMap::new()),
             crafters: RwLock::new(HashMap::new()),
             jukeboxes: RwLock::new(HashMap::new()),
+            primed_tnts: RwLock::new(HashMap::new()),
+            falling_blocks: RwLock::new(HashMap::new()),
+            armor_stands: RwLock::new(HashMap::new()),
+            creeper_fuses: RwLock::new(HashMap::new()),
+            pending_gravity_checks: std::sync::Mutex::new(HashSet::new()),
             automation: std::sync::Mutex::new(AutomationTracker::default()),
             fireballs: RwLock::new(Vec::new()),
             eyes_of_ender: RwLock::new(Vec::new()),
@@ -2033,6 +2092,440 @@ impl LiveWorld {
                 out.block_changes.push(wchg);
             }
         }
+        out
+    }
+
+    /// Queues gravity checks for `(x, y..=y+2, z)` so sand/gravel/anvils above broken/exploded cells fall.
+    pub fn queue_gravity_around(&self, pos: (i32, i32, i32)) {
+        let mut g = self
+            .pending_gravity_checks
+            .lock()
+            .expect("pending_gravity_checks lock");
+        for dy in 0..=2 {
+            g.insert((pos.0, pos.1 + dy, pos.2));
+        }
+    }
+
+    /// Spawns a Primed TNT entity at block `pos`, replacing the TNT block with air.
+    pub fn prime_tnt(
+        &self,
+        pos: (i32, i32, i32),
+        fuse_ticks: u16,
+        next_eid: &std::sync::atomic::AtomicI32,
+    ) -> Option<PrimedTnt> {
+        let st = self.get_block(pos.0, pos.1, pos.2);
+        if server_world::placement::bare_block_name(st) != "tnt" {
+            return None;
+        }
+        let air = generated_blocks::default_state::AIR;
+        if !self.set_block(pos.0, pos.1, pos.2, air) {
+            return None;
+        }
+        let eid = next_eid.fetch_add(1, Ordering::Relaxed);
+        let tnt = PrimedTnt {
+            entity_id: eid,
+            uuid: Uuid::new_v4(),
+            position: [pos.0 as f64 + 0.5, pos.1 as f64, pos.2 as f64 + 0.5],
+            velocity: [0.02, 0.2, 0.02],
+            fuse_ticks,
+        };
+        self.primed_tnts
+            .write()
+            .expect("primed_tnts lock")
+            .insert(eid, tnt.clone());
+        self.queue_gravity_around(pos);
+        Some(tnt)
+    }
+
+    /// Executes a raycasted explosion immediately, updating blocks, chaining TNT, spawning fire,
+    /// and damaging nearby Survival players & mobs.
+    pub fn execute_explosion(
+        &self,
+        origin: [f64; 3],
+        power: f32,
+        spawn_fire: bool,
+        seed: u32,
+        next_eid: &std::sync::atomic::AtomicI32,
+    ) -> PhysicsTickOutcome {
+        let mut out = PhysicsTickOutcome::default();
+        let air = generated_blocks::default_state::AIR;
+        let plan = solve_explosion(origin, power, spawn_fire, seed, &|x, y, z| {
+            self.get_block(x, y, z)
+        });
+        let mut relight = HashSet::new();
+
+        for (bpos, old_st) in plan.destroyed_blocks {
+            if self.set_block(bpos.0, bpos.1, bpos.2, air) {
+                out.block_changes.push((bpos, air));
+                if server_world::lighting::block_emission(old_st) > 0 {
+                    relight.insert(ChunkPos {
+                        x: bpos.0.div_euclid(16),
+                        z: bpos.2.div_euclid(16),
+                    });
+                }
+                if seed
+                    .wrapping_add((bpos.0 ^ bpos.2) as u32)
+                    .is_multiple_of(3)
+                {
+                    out.dropped_blocks.push((bpos, old_st));
+                }
+                self.queue_gravity_around(bpos);
+            }
+        }
+        for tpos in plan.primed_tnts {
+            if let Some(tnt) = self.prime_tnt(tpos, CHAIN_TNT_FUSE_TICKS, next_eid) {
+                out.block_changes.push((tpos, air));
+                out.spawned_entities.push((
+                    tnt.entity_id,
+                    tnt.uuid,
+                    solara_data::generated_entities::id::TNT,
+                    tnt.position,
+                    0.0,
+                ));
+                out.tnt_primed_sounds.push(tnt.position);
+            }
+        }
+        if spawn_fire && let Some(fire_st) = generated_blocks::default_state_by_name("fire") {
+            for fpos in plan.fire_blocks {
+                if generated_blocks::is_air_state(self.get_block(fpos.0, fpos.1, fpos.2))
+                    && self.set_block(fpos.0, fpos.1, fpos.2, fire_st)
+                {
+                    out.block_changes.push((fpos, fire_st));
+                    relight.insert(ChunkPos {
+                        x: fpos.0.div_euclid(16),
+                        z: fpos.2.div_euclid(16),
+                    });
+                }
+            }
+        }
+
+        // Damage nearby Survival players
+        {
+            let mut pguard = self.players.write().expect("players lock");
+            for p in pguard.values_mut() {
+                if p.game_mode != GameMode::Survival {
+                    continue;
+                }
+                if let Some((dmg, _knock)) = explosion_entity_impact(origin, power, p.position) {
+                    let applied = p.vitals.apply_damage(dmg);
+                    if applied > 0.0 {
+                        out.hurt_players.push((p.entity_id, p.vitals));
+                    }
+                }
+            }
+        }
+        // Damage nearby mobs
+        {
+            let mut mguard = self.mobs.write().expect("mobs lock");
+            let dead: Vec<i32> = mguard
+                .values_mut()
+                .filter_map(|m| {
+                    let (dmg, _) = explosion_entity_impact(origin, power, m.position)?;
+                    m.health -= dmg;
+                    (m.health <= 0.0).then_some(m.entity_id)
+                })
+                .collect();
+            for mid in dead {
+                mguard.remove(&mid);
+                out.removed_entities.push(mid);
+            }
+        }
+
+        out.explosion_sounds
+            .push((origin, (power * 0.5).clamp(1.0, 4.0)));
+        out.relight_chunks = relight.into_iter().collect();
+        out
+    }
+
+    /// Places a new Armor Stand entity at `pos`.
+    pub fn place_armor_stand(
+        &self,
+        pos: [f64; 3],
+        yaw_deg: f32,
+        next_eid: &std::sync::atomic::AtomicI32,
+    ) -> ArmorStandEntity {
+        let eid = next_eid.fetch_add(1, Ordering::Relaxed);
+        let stand = ArmorStandEntity {
+            entity_id: eid,
+            uuid: Uuid::new_v4(),
+            position: pos,
+            yaw_deg,
+            armor: [ItemStack::EMPTY; 4],
+            mainhand: ItemStack::EMPTY,
+            hits: 0,
+        };
+        self.armor_stands
+            .write()
+            .expect("armor_stands lock")
+            .insert(eid, stand.clone());
+        stand
+    }
+
+    /// Swaps an armor piece or hand item onto an existing Armor Stand.
+    pub fn interact_armor_stand(
+        &self,
+        entity_id: i32,
+        held: ItemStack,
+    ) -> Option<(ItemStack, [ItemStack; 4], ItemStack)> {
+        let mut agu = self.armor_stands.write().expect("armor_stands lock");
+        let stand = agu.get_mut(&entity_id)?;
+        let prev = if let Some((slot_idx, _)) = held.armor_slot_and_defense() {
+            let old = stand.armor[slot_idx];
+            stand.armor[slot_idx] = if held.is_empty() {
+                ItemStack::EMPTY
+            } else {
+                held.with_count(1)
+            };
+            old
+        } else {
+            let old = stand.mainhand;
+            stand.mainhand = if held.is_empty() {
+                ItemStack::EMPTY
+            } else {
+                held.with_count(1)
+            };
+            old
+        };
+        Some((prev, stand.armor, stand.mainhand))
+    }
+
+    /// Damages an Armor Stand; returns `Some(drops)` when broken on 2nd hit.
+    pub fn damage_armor_stand(&self, entity_id: i32) -> Option<([f64; 3], Option<Vec<ItemStack>>)> {
+        let mut agu = self.armor_stands.write().expect("armor_stands lock");
+        let stand = agu.get_mut(&entity_id)?;
+        stand.hits += 1;
+        let pos = stand.position;
+        if stand.hits >= 2 {
+            let removed = agu.remove(&entity_id)?;
+            let mut drops = vec![ItemStack::new(
+                solara_data::generated_items::id::ARMOR_STAND,
+                1,
+            )];
+            drops.extend(removed.armor.into_iter().filter(|s| !s.is_empty()));
+            if !removed.mainhand.is_empty() {
+                drops.push(removed.mainhand);
+            }
+            Some((pos, Some(drops)))
+        } else {
+            Some((pos, None))
+        }
+    }
+
+    /// Steps Primed TNT fuses, Creeper proximity fuses, gravity Falling Blocks & redstone-triggered TNT.
+    pub fn step_physics_entities(
+        &self,
+        tick_number: u64,
+        next_eid: &std::sync::atomic::AtomicI32,
+    ) -> PhysicsTickOutcome {
+        let mut out = PhysicsTickOutcome::default();
+        let air = generated_blocks::default_state::AIR;
+        let cmp_snapshot = self
+            .redstone
+            .lock()
+            .expect("redstone lock")
+            .comparator_power
+            .clone();
+
+        // 1. Check pending gravity cells (convert unsupported sand/gravel/anvil into FallingBlockEntity)
+        let pending_g: Vec<(i32, i32, i32)> = self
+            .pending_gravity_checks
+            .lock()
+            .expect("pending_gravity_checks lock")
+            .drain()
+            .collect();
+        for gpos in pending_g {
+            let st = self.get_block(gpos.0, gpos.1, gpos.2);
+            if !is_falling_block(st) {
+                continue;
+            }
+            let below = self.get_block(gpos.0, gpos.1 - 1, gpos.2);
+            if server_world::placement::is_replaceable_state(below)
+                && self.set_block(gpos.0, gpos.1, gpos.2, air)
+            {
+                let eid = next_eid.fetch_add(1, Ordering::Relaxed);
+                let fb = FallingBlockEntity {
+                    entity_id: eid,
+                    uuid: Uuid::new_v4(),
+                    state_id: st,
+                    position: [gpos.0 as f64 + 0.5, gpos.1 as f64, gpos.2 as f64 + 0.5],
+                    velocity: [0.0, 0.0, 0.0],
+                    fall_distance: 0.0,
+                };
+                self.falling_blocks
+                    .write()
+                    .expect("falling_blocks lock")
+                    .insert(eid, fb.clone());
+                out.block_changes.push((gpos, air));
+                out.spawned_entities.push((
+                    fb.entity_id,
+                    fb.uuid,
+                    solara_data::generated_entities::id::FALLING_BLOCK,
+                    fb.position,
+                    0.0,
+                ));
+                self.queue_gravity_around((gpos.0, gpos.1 + 1, gpos.2));
+            }
+        }
+
+        // 2. Step Primed TNT physics & detonation
+        let mut tnt_explosions = Vec::new();
+        {
+            let mut tg = self.primed_tnts.write().expect("primed_tnts lock");
+            let ids: Vec<i32> = tg.keys().copied().collect();
+            for tid in ids {
+                let Some(tnt) = tg.get_mut(&tid) else {
+                    continue;
+                };
+                tnt.velocity[1] -= 0.04;
+                let nx = tnt.position[0] + tnt.velocity[0];
+                let ny = tnt.position[1] + tnt.velocity[1];
+                let nz = tnt.position[2] + tnt.velocity[2];
+                if !server_world::placement::is_replaceable_state(self.get_block(
+                    nx.floor() as i32,
+                    ny.floor() as i32,
+                    nz.floor() as i32,
+                )) {
+                    tnt.velocity = [tnt.velocity[0] * 0.7, 0.0, tnt.velocity[2] * 0.7];
+                } else {
+                    tnt.position = [nx, ny, nz];
+                }
+                tnt.velocity[0] *= 0.98;
+                tnt.velocity[2] *= 0.98;
+                if tnt.fuse_ticks <= 1 {
+                    let pos = tnt.position;
+                    tg.remove(&tid);
+                    out.removed_entities.push(tid);
+                    tnt_explosions.push((pos, TNT_POWER));
+                } else {
+                    tnt.fuse_ticks -= 1;
+                    out.moved_entities.push((tid, tnt.position, 0.0));
+                }
+            }
+        }
+
+        // 3. Step Falling Blocks
+        {
+            let mut fg = self.falling_blocks.write().expect("falling_blocks lock");
+            let ids: Vec<i32> = fg.keys().copied().collect();
+            for fid in ids {
+                let Some(fb) = fg.get_mut(&fid) else {
+                    continue;
+                };
+                fb.velocity[1] = (fb.velocity[1] - 0.04).max(-2.5);
+                let ny = fb.position[1] + fb.velocity[1];
+                let bx = fb.position[0].floor() as i32;
+                let by = ny.floor() as i32;
+                let bz = fb.position[2].floor() as i32;
+                let below = self.get_block(bx, by, bz);
+                if server_world::placement::is_replaceable_state(below) && ny > -63.0 {
+                    fb.fall_distance += (fb.position[1] - ny).max(0.0);
+                    fb.position[1] = ny;
+                    out.moved_entities.push((fid, fb.position, 0.0));
+                } else {
+                    let land_pos = (bx, by + 1, bz);
+                    let fb_copy = fb.clone();
+                    fg.remove(&fid);
+                    out.removed_entities.push(fid);
+                    let existing = self.get_block(land_pos.0, land_pos.1, land_pos.2);
+                    if server_world::placement::is_replaceable_state(existing)
+                        && self.set_block(land_pos.0, land_pos.1, land_pos.2, fb_copy.state_id)
+                    {
+                        out.block_changes.push((land_pos, fb_copy.state_id));
+                    } else {
+                        out.dropped_blocks.push((land_pos, fb_copy.state_id));
+                    }
+                    let dmg = falling_block_impact_damage(fb_copy.state_id, fb_copy.fall_distance);
+                    if dmg > 0.0 {
+                        out.anvil_lands.push(land_pos);
+                        let mut pguard = self.players.write().expect("players lock");
+                        for p in pguard.values_mut() {
+                            if p.game_mode == GameMode::Survival
+                                && (p.position[0] - fb_copy.position[0]).abs() < 0.85
+                                && (p.position[2] - fb_copy.position[2]).abs() < 0.85
+                                && (p.position[1] - land_pos.1 as f64).abs() < 1.5
+                                && p.vitals.apply_damage(dmg) > 0.0
+                            {
+                                out.hurt_players.push((p.entity_id, p.vitals));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. Creeper proximity fuse -> explosion!
+        let survival_players: Vec<[f64; 3]> = self
+            .players
+            .read()
+            .expect("players lock")
+            .values()
+            .filter(|p| p.game_mode == GameMode::Survival)
+            .map(|p| p.position)
+            .collect();
+        let creeper_snapshot: Vec<(i32, [f64; 3])> = self
+            .mobs
+            .read()
+            .expect("mobs lock")
+            .values()
+            .filter(|m| m.kind == MobKind::Creeper)
+            .map(|m| (m.entity_id, m.position))
+            .collect();
+        let mut creeper_detonate = Vec::new();
+        {
+            let mut cf = self.creeper_fuses.write().expect("creeper_fuses lock");
+            for (cid, cpos) in creeper_snapshot {
+                let min_d2 = survival_players
+                    .iter()
+                    .map(|pp| {
+                        let dx = pp[0] - cpos[0];
+                        let dy = pp[1] - cpos[1];
+                        let dz = pp[2] - cpos[2];
+                        dx * dx + dy * dy + dz * dz
+                    })
+                    .fold(f64::INFINITY, f64::min);
+                if let Some(fuse) = cf.get_mut(&cid) {
+                    if min_d2 > 36.0 {
+                        cf.remove(&cid);
+                    } else if *fuse <= 1 {
+                        cf.remove(&cid);
+                        creeper_detonate.push((cid, cpos));
+                    } else {
+                        *fuse -= 1;
+                    }
+                } else if min_d2 <= 9.0 {
+                    cf.insert(cid, CREEPER_FUSE_TICKS);
+                    out.creeper_primed_sounds.push(cpos);
+                }
+            }
+        }
+        for (cid, cpos) in creeper_detonate {
+            self.mobs.write().expect("mobs lock").remove(&cid);
+            out.removed_entities.push(cid);
+            tnt_explosions.push((cpos, CREEPER_POWER));
+        }
+
+        // 5. Execute all detonations (and keep redstone power TNT priming snappy)
+        for (idx, (pos, power)) in tnt_explosions.into_iter().enumerate() {
+            let sub = self.execute_explosion(
+                pos,
+                power,
+                false,
+                (tick_number as u32)
+                    .wrapping_mul(31)
+                    .wrapping_add(idx as u32 + 1),
+                next_eid,
+            );
+            out.block_changes.extend(sub.block_changes);
+            out.dropped_blocks.extend(sub.dropped_blocks);
+            out.spawned_entities.extend(sub.spawned_entities);
+            out.removed_entities.extend(sub.removed_entities);
+            out.explosion_sounds.extend(sub.explosion_sounds);
+            out.tnt_primed_sounds.extend(sub.tnt_primed_sounds);
+            out.hurt_players.extend(sub.hurt_players);
+            out.relight_chunks.extend(sub.relight_chunks);
+        }
+
+        let _ = (CRYSTAL_POWER, cmp_snapshot);
         out
     }
 

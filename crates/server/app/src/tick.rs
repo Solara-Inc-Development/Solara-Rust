@@ -425,6 +425,93 @@ pub fn run_parallel_region_tick(
     for (cpos, ok) in auto_out.crafter_sounds {
         crate::sounds::broadcast_crafter_sound(state.world, ok, cpos);
     }
+
+    // Step explosions (primed TNT, Creepers, chain blasts) & gravity Falling Blocks
+    let phys_out = state
+        .world
+        .step_physics_entities(tick_number, &state.next_entity_id);
+    for ((wx, wy, wz), new_st) in phys_out.block_changes {
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::BLOCK_UPDATE,
+            encode_block_update(wx, wy, wz, new_st),
+        );
+    }
+    for cpos in phys_out.relight_chunks {
+        if let Some(cpkt) = state.world.reencode_chunk_packet(cpos) {
+            state.world.broadcast_all(
+                generated_packets::play::clientbound::LEVEL_CHUNK_WITH_LIGHT,
+                cpkt,
+            );
+        }
+    }
+    for (eid, uuid, etype, pos, yaw) in phys_out.spawned_entities {
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::ADD_ENTITY,
+            encode_add_entity(eid, uuid, etype as i32, pos, yaw, 0.0),
+        );
+    }
+    for (eid, pos, yaw) in phys_out.moved_entities {
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::TELEPORT_ENTITY,
+            encode_teleport_entity(eid, pos, yaw, 0.0, false),
+        );
+    }
+    if !phys_out.removed_entities.is_empty() {
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::REMOVE_ENTITIES,
+            encode_remove_entities(&phys_out.removed_entities),
+        );
+    }
+    for ((wx, wy, wz), broken_st) in phys_out.dropped_blocks {
+        if let Some(binfo) = generated_blocks::block_by_state_id(broken_st)
+            && let Some((item_id, count)) = server_entity::block_survival_drop(binfo.name)
+        {
+            let drop_eid = state
+                .next_entity_id
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let drop = state.world.spawn_item_drop(
+                drop_eid,
+                item_id,
+                count,
+                [wx as f64 + 0.5, wy as f64 + 0.35, wz as f64 + 0.5],
+            );
+            state.world.broadcast_all(
+                generated_packets::play::clientbound::ADD_ENTITY,
+                encode_add_entity(
+                    drop.entity_id,
+                    drop.uuid,
+                    server_entity::WorldItemDrop::PROTOCOL_ENTITY_TYPE,
+                    drop.position,
+                    0.0,
+                    0.0,
+                ),
+            );
+        }
+    }
+    for (epos, vol) in phys_out.explosion_sounds {
+        crate::sounds::broadcast_explosion_sound(state.world, epos, vol);
+    }
+    for tpos in phys_out.tnt_primed_sounds {
+        crate::sounds::broadcast_tnt_primed_sound(state.world, tpos);
+    }
+    for cpos in phys_out.creeper_primed_sounds {
+        crate::sounds::broadcast_creeper_primed_sound(state.world, cpos);
+    }
+    for apos in phys_out.anvil_lands {
+        crate::sounds::broadcast_anvil_land_sound(state.world, apos);
+    }
+    for (pid, vitals) in phys_out.hurt_players {
+        state.world.send_to_player(
+            pid,
+            generated_packets::play::clientbound::SET_HEALTH,
+            encode_set_health(vitals.health, vitals.food, vitals.saturation),
+        );
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::HURT_ANIMATION,
+            encode_hurt_animation(pid, 0.0),
+        );
+        crate::sounds::broadcast_player_hurt_sound(state.world, pid);
+    }
     for ((wx, wy, wz), washed_st) in fluid_out.washed_drops {
         if let Some(binfo) = generated_blocks::block_by_state_id(washed_st)
             && let Some((item_id, count)) = server_entity::block_survival_drop(binfo.name)

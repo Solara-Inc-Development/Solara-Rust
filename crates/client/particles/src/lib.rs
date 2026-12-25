@@ -340,6 +340,48 @@ impl ParticleWorld {
             }
         }
     }
+    /// Spawns bright orange/yellow blast flash, billowing smoke, and flying debris particles.
+    pub fn spawn_explosion(&mut self, origin: Vec3, power: f32) {
+        let count = ((power * 8.0) as usize).clamp(16, 48);
+        for i in 0..count {
+            let ox = (self.next_f32() - 0.5) * power * 0.6;
+            let oy = (self.next_f32() - 0.5) * power * 0.5;
+            let oz = (self.next_f32() - 0.5) * power * 0.6;
+            let vx = ox * 3.8 + (self.next_f32() - 0.5) * 3.2;
+            let vy = 1.0 + self.next_f32() * 4.5;
+            let vz = oz * 3.8 + (self.next_f32() - 0.5) * 3.2;
+            let (color, size, grav, life) = if i % 3 == 0 {
+                (
+                    [255, 178, 56, 255],
+                    0.22,
+                    -0.1,
+                    0.28 + self.next_f32() * 0.18,
+                )
+            } else if i % 3 == 1 {
+                (
+                    [86, 84, 88, 225],
+                    0.28,
+                    -0.05,
+                    0.65 + self.next_f32() * 0.55,
+                )
+            } else {
+                (
+                    [228, 226, 220, 240],
+                    0.18,
+                    0.65,
+                    0.45 + self.next_f32() * 0.35,
+                )
+            };
+            self.push_capped(Particle {
+                pos: origin + Vec3::new(ox, oy, oz),
+                vel: Vec3::new(vx, vy, vz),
+                half_extents: Vec3::splat(size),
+                color,
+                gravity_scale: grav,
+                life_left: life,
+            });
+        }
+    }
 }
 
 #[cfg(test)]
@@ -351,8 +393,9 @@ mod tests {
         let mut pw = ParticleWorld::new();
         pw.set_nether_biome(Some(NetherBiomeAmbient::CrimsonForest));
         pw.spawn_portal_sparkles(Vec3::new(0.0, 46.0, 0.0), 10);
+        pw.spawn_explosion(Vec3::new(0.0, 46.0, 0.0), 4.0);
         pw.step(0.1, Vec3::new(0.0, 46.0, 0.0));
-        assert!(pw.particles().len() >= 10);
+        assert!(pw.particles().len() >= 32);
         pw.set_nether_biome(None);
         for _ in 0..35 {
             pw.step(0.1, Vec3::ZERO);
