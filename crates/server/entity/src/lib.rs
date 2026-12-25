@@ -7,6 +7,7 @@ pub mod dragon;
 pub mod item_drop;
 pub mod mob;
 pub mod vehicle;
+pub mod village;
 pub mod vitals;
 pub mod xp_orb;
 
@@ -19,6 +20,10 @@ pub use dragon::{
 pub use item_drop::{WorldItemDrop, block_survival_drop};
 pub use mob::{MobKind, WorldMob, check_wither_summon_pattern};
 pub use vehicle::{VehicleKind, VehicleStepOutcome, WorldVehicle};
+pub use village::{
+    ActiveRaid, MerchantTrade, RaidStatus, RaiderType, VILLAGER_LEVEL_XP, VillagerState,
+    check_totem_save, raid_wave_roster, trades_for_profession_tier, wandering_trader_trades,
+};
 pub use vitals::{MAX_FOOD, MAX_HEALTH, PlayerVitals};
 pub use xp_orb::WorldXpOrb;
 
@@ -232,5 +237,60 @@ mod tests {
             ..Default::default()
         };
         assert!(stats.format_summary().contains("123m"));
+    }
+
+    #[test]
+    fn phase30_villager_trades_gossip_raids_and_totem_work() {
+        use solara_data::{VillagerProfession, VillagerType};
+        use uuid::Uuid;
+
+        assert_eq!(VillagerProfession::ALL.len(), 15);
+        for prof in VillagerProfession::ALL {
+            if prof.can_trade() {
+                assert!(
+                    !trades_for_profession_tier(prof, 1, 1).is_empty(),
+                    "{prof:?} should have tier 1 trades"
+                );
+                assert!(prof.workstation_block_key().is_some());
+            } else {
+                assert!(trades_for_profession_tier(prof, 1, 1).is_empty());
+            }
+        }
+
+        let player_id = Uuid::new_v4();
+        let mut farmer = VillagerState::new(VillagerProfession::Farmer, VillagerType::Plains, 7);
+        assert_eq!(farmer.level, 1);
+        let initial_len = farmer.trades.len();
+        // Trade repeatedly to level up from Novice -> Apprentice
+        for _ in 0..5 {
+            farmer.record_trade(0, player_id, 7);
+        }
+        assert!(farmer.level >= 2);
+        assert!(farmer.trades.len() > initial_len);
+        assert!(farmer.reputation_for(player_id) > 0);
+        // Hero of the Village discounts cost A
+        let base_cost = farmer.trades[0].cost_a_count;
+        let disc = farmer.trades[0].effective_cost_a(20, Some(2));
+        assert!(disc < base_cost);
+        // Restock resets uses
+        farmer.trades[0].uses = farmer.trades[0].max_uses;
+        assert!(farmer.restock_if_due(24_000 + 3_000));
+        assert_eq!(farmer.trades[0].uses, 0);
+
+        // Wandering trader & raid waves
+        let wt = VillagerState::new_wandering_trader(42);
+        assert_eq!(wt.trades.len(), 6);
+        let mut raid = ActiveRaid::new((0, 64, 0), 2, player_id);
+        assert_eq!(raid.total_waves, 5);
+        raid.wave = 5;
+        raid.status = RaidStatus::Ongoing;
+        raid.raider_entity_ids.push(901);
+        raid.on_raider_removed(901);
+        assert_eq!(raid.status, RaidStatus::Victory);
+        assert!(raid_wave_roster(5).contains(&RaiderType::Evoker));
+        assert_eq!(MobKind::Evoker.death_loot(), (item_id::TOTEM_OF_UNDYING, 1));
+        assert_eq!(check_totem_save(0, item_id::TOTEM_OF_UNDYING), Some(true));
+        assert_eq!(check_totem_save(item_id::TOTEM_OF_UNDYING, 0), Some(false));
+        assert_eq!(check_totem_save(item_id::STONE, 0), None);
     }
 }

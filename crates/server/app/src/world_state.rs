@@ -7,9 +7,10 @@ use server_block_entity::{
 };
 use server_effects::{PlayerEffects, is_instantaneous, potion_color, potion_effects};
 use server_entity::{
-    DRAGON_XP_REWARD, EndCrystal, EnderDragonFight, MobKind, PlayerAdvancements, PlayerStats,
-    PlayerVitals, VehicleKind, WorldItemDrop, WorldMob, WorldVehicle, WorldXpOrb,
-    check_wither_summon_pattern, compute_melee_knockback,
+    ActiveRaid, DRAGON_XP_REWARD, EndCrystal, EnderDragonFight, MobKind, PlayerAdvancements,
+    PlayerStats, PlayerVitals, RaidStatus, RaiderType, VehicleKind, VillagerState, WorldItemDrop,
+    WorldMob, WorldVehicle, WorldXpOrb, check_totem_save, check_wither_summon_pattern,
+    compute_melee_knockback, raid_wave_roster,
 };
 use server_inventory::{
     ClickMode, EnchantingOffers, ItemStack, MenuKind, PlayerInventory, WindowSlotView,
@@ -118,6 +119,8 @@ pub struct OpenContainerState {
     pub menu: MenuKind,
     pub block_pos: Option<(i32, i32, i32)>,
     pub partner_pos: Option<(i32, i32, i32)>,
+    pub merchant_entity_id: Option<i32>,
+    pub selected_trade_idx: Option<usize>,
     pub craft_grid: [ItemStack; 9],
     pub station_slots: [ItemStack; 4],
     pub anvil_rename: String,
@@ -139,6 +142,8 @@ impl Default for OpenContainerState {
             menu: MenuKind::Player,
             block_pos: None,
             partner_pos: None,
+            merchant_entity_id: None,
+            selected_trade_idx: None,
             craft_grid: [ItemStack::EMPTY; 9],
             station_slots: [ItemStack::EMPTY; 4],
             anvil_rename: String::new(),
@@ -274,11 +279,22 @@ pub enum MobInteractOutcome {
         mob_id: i32,
         updated_held: Option<(usize, ItemStack)>,
     },
+    OpenMerchant {
+        container_id: i32,
+        state_id: i32,
+        title: String,
+        offers: Vec<server_protocol::survival::MerchantOfferWire>,
+        level: i32,
+        xp: i32,
+        is_wandering: bool,
+        slots: Vec<ItemStack>,
+    },
 }
 
 pub type DragonFinalizeOutcome = (Vec<(i32, i32, i32, u32)>, [f64; 3], i32);
 pub type WitherSummonOutcome = (WorldMob, [(i32, i32, i32); 7]);
 pub type BeaconPulse = ((i32, i32, i32), u32, Option<u32>, f64, i32, u8);
+pub type TradeSelectOutcome = (i32, i32, Vec<ItemStack>, Option<(&'static str, bool)>);
 
 pub type FishingLootCatch = (u32, u8, i32);
 pub type MountEquipmentUpdate = (i32, bool, u32);
@@ -470,6 +486,12 @@ pub struct WorldTickOutcome {
     pub spawned_shulker_bullets: Vec<WorldShulkerBullet>,
     pub moved_shulker_bullets: Vec<WorldShulkerBullet>,
     pub removed_shulker_bullets: Vec<i32>,
+    pub raid_boss_adds: Vec<(Uuid, String, f32)>,
+    pub raid_boss_updates: Vec<(Uuid, String, f32)>,
+    pub raid_boss_removals: Vec<Uuid>,
+    pub spawned_raiders: Vec<WorldMob>,
+    pub totem_pops: Vec<(i32, PlayerVitals)>,
+    pub hero_awards: Vec<(i32, &'static str)>,
 }
 
 /// Thread-safe multi-core procedural Overworld chunk store, zero-copy `Bytes` packet cache,
@@ -514,6 +536,8 @@ pub struct LiveWorld {
     ender_pearls: RwLock<Vec<WorldEnderPearl>>,
     shulker_bullets: RwLock<Vec<WorldShulkerBullet>>,
     dragon_fight: RwLock<Option<EnderDragonFight>>,
+    villagers: RwLock<HashMap<i32, VillagerState>>,
+    active_raid: RwLock<Option<ActiveRaid>>,
     mount_chests: RwLock<HashMap<i32, [ItemStack; 15]>>,
     fluid_queue: std::sync::Mutex<FluidTickQueue>,
     redstone: std::sync::Mutex<RedstoneEngine>,
@@ -612,6 +636,7 @@ impl LiveWorld {
 
         // Seed starter mobs in Overworld & Endermen + Ender Dragon fight in The End.
         let mut initial_mobs = HashMap::new();
+        let mut initial_villagers = HashMap::new();
         let mut dragon_fight = None;
         if dimension_kind == DimensionKind::Overworld {
             let starter_spawns = [
@@ -625,6 +650,11 @@ impl LiveWorld {
                 (8, MobKind::Creeper, -22, -18),
                 (9, MobKind::Horse, 10, 6),
                 (10, MobKind::Donkey, -10, 8),
+                (11, MobKind::Villager, 6, -4),
+                (12, MobKind::Villager, -6, -6),
+                (13, MobKind::Villager, 10, -10),
+                (14, MobKind::IronGolem, 2, -8),
+                (15, MobKind::WanderingTrader, -12, -2),
             ];
             for (id, kind, wx, wz) in starter_spawns {
                 let sy = (generator.surface_height(wx, wz) + 1) as f64;
@@ -632,6 +662,23 @@ impl LiveWorld {
                     id,
                     WorldMob::new(id, kind, [wx as f64 + 0.5, sy, wz as f64 + 0.5]),
                 );
+                if kind == MobKind::Villager {
+                    let prof = match id {
+                        11 => solara_data::VillagerProfession::Farmer,
+                        12 => solara_data::VillagerProfession::Librarian,
+                        _ => solara_data::VillagerProfession::Weaponsmith,
+                    };
+                    initial_villagers.insert(
+                        id,
+                        VillagerState::new(
+                            prof,
+                            solara_data::VillagerType::Plains,
+                            seed ^ id as u64,
+                        ),
+                    );
+                } else if kind == MobKind::WanderingTrader {
+                    initial_villagers.insert(id, VillagerState::new_wandering_trader(seed));
+                }
             }
         } else if dimension_kind == DimensionKind::End {
             let enderman_spots = [(14, 10), (-16, 8), (12, -18), (-14, -14), (24, -4)];
@@ -706,6 +753,8 @@ impl LiveWorld {
             ender_pearls: RwLock::new(Vec::new()),
             shulker_bullets: RwLock::new(Vec::new()),
             dragon_fight: RwLock::new(dragon_fight),
+            villagers: RwLock::new(initial_villagers),
+            active_raid: RwLock::new(None),
             mount_chests: RwLock::new(HashMap::new()),
             fluid_queue: std::sync::Mutex::new(FluidTickQueue::new()),
             redstone: std::sync::Mutex::new(RedstoneEngine::new()),
@@ -3679,7 +3728,215 @@ impl LiveWorld {
             .write()
             .expect("mobs lock")
             .insert(entity_id, mob.clone());
+        if kind == MobKind::Villager {
+            let prof_idx = ((entity_id.unsigned_abs() % 13) + 1) as u8;
+            let prof = solara_data::VillagerProfession::from_id(prof_idx);
+            self.villagers.write().expect("villagers lock").insert(
+                entity_id,
+                VillagerState::new(
+                    prof,
+                    solara_data::VillagerType::Plains,
+                    self.seed ^ entity_id as u64,
+                ),
+            );
+        } else if kind == MobKind::WanderingTrader {
+            self.villagers.write().expect("villagers lock").insert(
+                entity_id,
+                VillagerState::new_wandering_trader(self.seed ^ entity_id as u64),
+            );
+        }
         mob
+    }
+
+    /// Returns `(position, uuid)` of an online player if connected.
+    pub fn player_pos_and_uuid(&self, entity_id: i32) -> Option<([f64; 3], Uuid)> {
+        let pguard = self.players.read().expect("players lock");
+        let p = pguard.get(&entity_id)?;
+        Some((p.position, p.uuid))
+    }
+
+    /// Starts a new village raid centered at `center`. Returns `(boss_uuid, title, progress)` if started.
+    pub fn start_raid(
+        &self,
+        center: (i32, i32, i32),
+        bad_omen_level: u8,
+        starter_uuid: Uuid,
+    ) -> Option<(Uuid, String, f32)> {
+        let mut guard = self.active_raid.write().expect("active_raid lock");
+        if guard.is_some() {
+            return None;
+        }
+        let raid = ActiveRaid::new(center, bad_omen_level.max(1), starter_uuid);
+        let res = (raid.boss_uuid, raid.boss_title(), 0.0);
+        *guard = Some(raid);
+        Some(res)
+    }
+
+    /// Handles `c2s::SELECT_TRADE` (`0x34`) inside an open `MenuKind::Merchant` screen.
+    pub fn apply_player_select_trade(
+        &self,
+        entity_id: i32,
+        trade_idx: usize,
+    ) -> Option<TradeSelectOutcome> {
+        let mut pguard = self.players.write().expect("players lock");
+        let p = pguard.get_mut(&entity_id)?;
+        if p.container.menu != MenuKind::Merchant {
+            return None;
+        }
+        let mid = p.container.merchant_entity_id?;
+        let hero_lvl = p
+            .effects
+            .amplifier_of(solara_data::generated_effects::id::HERO_OF_THE_VILLAGE)
+            .map(|a| a + 1);
+        let trade = {
+            let vguard = self.villagers.read().expect("villagers lock");
+            let v = vguard.get(&mid)?;
+            let offers = v.personalized_trades(p.uuid, hero_lvl);
+            offers.get(trade_idx)?.clone()
+        };
+        if trade.is_out_of_stock() {
+            return None;
+        }
+        p.container.selected_trade_idx = Some(trade_idx);
+        // Auto-populate payment slots if player carries required cost items
+        let need_a = trade.effective_cost_a(0, hero_lvl);
+        let need_a_item = trade.cost_a_item;
+        let have_a = p.inventory.count_item(need_a_item);
+        let have_b = match trade.cost_b_item {
+            Some(bid) if trade.cost_b_count > 0 => p.inventory.count_item(bid),
+            _ => u32::MAX,
+        };
+        let mut adv_grant = None;
+        if have_a >= u32::from(need_a) && have_b >= u32::from(trade.cost_b_count) {
+            let _ = p.inventory.consume_item(need_a_item, need_a);
+            if let Some(bid) = trade.cost_b_item
+                && trade.cost_b_count > 0
+            {
+                let _ = p.inventory.consume_item(bid, trade.cost_b_count);
+            }
+            let _ = p
+                .inventory
+                .insert(ItemStack::new(trade.result_item, trade.result_count));
+            p.stats.trades_completed += 1;
+            let first_trade = p.advancements.grant("minecraft:adventure/trade");
+            drop(pguard);
+            let leveled = self
+                .villagers
+                .write()
+                .expect("villagers lock")
+                .get_mut(&mid)
+                .is_some_and(|v| v.record_trade(trade_idx, Uuid::nil(), self.seed));
+            if first_trade.is_some() {
+                adv_grant = Some(("minecraft:adventure/trade", leveled));
+            } else if leveled {
+                adv_grant = Some(("", true));
+            }
+            let mut pguard = self.players.write().expect("players lock");
+            let p = pguard.get_mut(&entity_id)?;
+            p.container.state_id = p.container.state_id.wrapping_add(1);
+            let view = WindowSlotView {
+                menu: MenuKind::Merchant,
+                player_inv: &mut p.inventory,
+                container_slots: &mut p.container.station_slots[..3],
+                craft_grid: &mut p.container.craft_grid,
+                carried: &mut p.container.carried,
+                drag_slots: &mut p.container.drag_slots,
+                drag_button: &mut p.container.drag_button,
+            };
+            return Some((
+                p.container.container_id,
+                p.container.state_id,
+                view.snapshot_all_slots(),
+                adv_grant,
+            ));
+        }
+        p.container.state_id = p.container.state_id.wrapping_add(1);
+        let view = WindowSlotView {
+            menu: MenuKind::Merchant,
+            player_inv: &mut p.inventory,
+            container_slots: &mut p.container.station_slots[..3],
+            craft_grid: &mut p.container.craft_grid,
+            carried: &mut p.container.carried,
+            drag_slots: &mut p.container.drag_slots,
+            drag_button: &mut p.container.drag_button,
+        };
+        Some((
+            p.container.container_id,
+            p.container.state_id,
+            view.snapshot_all_slots(),
+            None,
+        ))
+    }
+
+    /// Checks whether a player holds a Totem of Undying on fatal damage and saves them!
+    /// Returns `Some(updated_vitals)` if saved.
+    pub fn try_consume_totem_of_undying(&self, player_id: i32) -> Option<PlayerVitals> {
+        let mut pguard = self.players.write().expect("players lock");
+        let p = pguard.get_mut(&player_id)?;
+        if !p.vitals.is_dead() {
+            return None;
+        }
+        let main_id = p.inventory.held_stack().item_id;
+        let off_id = p.inventory.offhand.item_id;
+        let used_offhand = check_totem_save(main_id, off_id)?;
+        if used_offhand {
+            p.inventory.offhand = ItemStack::EMPTY;
+        } else {
+            let slot = p.inventory.selected_hotbar.min(8);
+            let _ = p.inventory.consume_slot(slot, 1);
+        }
+        p.vitals.health = 1.0;
+        let _ = p.effects.clear();
+        p.effects.apply(effect_id::REGENERATION, 1, 900);
+        p.effects.apply(effect_id::ABSORPTION, 1, 100);
+        p.effects.apply(effect_id::FIRE_RESISTANCE, 0, 800);
+        let _ = p.advancements.grant("minecraft:adventure/totem_of_undying");
+        Some(p.vitals)
+    }
+
+    /// Returns a fresh `MerchantOfferWire` snapshot for the currently open merchant of `entity_id`.
+    pub fn current_merchant_offers(
+        &self,
+        entity_id: i32,
+    ) -> Option<(
+        i32,
+        Vec<server_protocol::survival::MerchantOfferWire>,
+        i32,
+        i32,
+        bool,
+    )> {
+        let pguard = self.players.read().expect("players lock");
+        let p = pguard.get(&entity_id)?;
+        if p.container.menu != MenuKind::Merchant {
+            return None;
+        }
+        let mid = p.container.merchant_entity_id?;
+        let cid = p.container.container_id;
+        let hero_lvl = p
+            .effects
+            .amplifier_of(solara_data::generated_effects::id::HERO_OF_THE_VILLAGE)
+            .map(|a| a + 1);
+        let vguard = self.villagers.read().expect("villagers lock");
+        let v = vguard.get(&mid)?;
+        let offers = v
+            .personalized_trades(p.uuid, hero_lvl)
+            .into_iter()
+            .map(|t| server_protocol::survival::MerchantOfferWire {
+                cost_a_item: t.cost_a_item,
+                cost_a_count: t.cost_a_count,
+                cost_b_item: t.cost_b_item,
+                cost_b_count: t.cost_b_count,
+                result_item: t.result_item,
+                result_count: t.result_count,
+                uses: t.uses,
+                max_uses: t.max_uses,
+                xp_reward: t.xp_reward,
+                special_price_diff: t.special_price_diff,
+                price_multiplier: t.price_multiplier,
+                demand: t.demand,
+            })
+            .collect();
+        Some((cid, offers, i32::from(v.level), v.xp, v.is_wandering))
     }
 
     pub fn spawn_item_drop(
@@ -3847,6 +4104,8 @@ impl LiveWorld {
             menu: effective_menu,
             block_pos: Some(primary_pos),
             partner_pos,
+            merchant_entity_id: None,
+            selected_trade_idx: None,
             craft_grid: [ItemStack::EMPTY; 9],
             station_slots: [ItemStack::EMPTY; 4],
             anvil_rename: String::new(),
@@ -4097,6 +4356,25 @@ impl LiveWorld {
                     slots: view.snapshot_all_slots(),
                     furnace_data: None,
                     extra_data: extra,
+                })
+            }
+            MenuKind::Merchant => {
+                let view = WindowSlotView {
+                    menu,
+                    player_inv: &mut p.inventory,
+                    container_slots: &mut p.container.station_slots[..3],
+                    craft_grid: &mut p.container.craft_grid,
+                    carried: &mut p.container.carried,
+                    drag_slots: &mut p.container.drag_slots,
+                    drag_button: &mut p.container.drag_button,
+                };
+                Some(OpenedContainerSnapshot {
+                    container_id: cid,
+                    state_id,
+                    menu,
+                    slots: view.snapshot_all_slots(),
+                    furnace_data: None,
+                    extra_data: Vec::new(),
                 })
             }
             MenuKind::Smithing => {
@@ -4586,6 +4864,18 @@ impl LiveWorld {
                     ]);
                     drops
                 }
+                MenuKind::Merchant => {
+                    let mut view = WindowSlotView {
+                        menu,
+                        player_inv: &mut p.inventory,
+                        container_slots: &mut p.container.station_slots[..3],
+                        craft_grid: &mut p.container.craft_grid,
+                        carried: &mut p.container.carried,
+                        drag_slots: &mut p.container.drag_slots,
+                        drag_button: &mut p.container.drag_button,
+                    };
+                    view.apply_click(slot_num, button_num, mode)
+                }
                 MenuKind::Smithing => {
                     let mut view = WindowSlotView {
                         menu,
@@ -4839,6 +5129,16 @@ impl LiveWorld {
                 }
                 .snapshot_all_slots()
             }
+            MenuKind::Merchant => WindowSlotView {
+                menu,
+                player_inv: &mut p.inventory,
+                container_slots: &mut p.container.station_slots[..3],
+                craft_grid: &mut p.container.craft_grid,
+                carried: &mut p.container.carried,
+                drag_slots: &mut p.container.drag_slots,
+                drag_button: &mut p.container.drag_button,
+            }
+            .snapshot_all_slots(),
             MenuKind::Smithing => WindowSlotView {
                 menu,
                 player_inv: &mut p.inventory,
@@ -5083,6 +5383,80 @@ impl LiveWorld {
             + (ppos[1] - mob.position[1]).powi(2)
             + (ppos[2] - mob.position[2]).powi(2);
         if dist_sq > 6.5 * 6.5 {
+            return None;
+        }
+
+        // 0.2 Villager & Wandering Trader opening Merchant screen
+        if mob.kind.is_villager_like() {
+            let v_opt = self
+                .villagers
+                .read()
+                .expect("villagers lock")
+                .get(&target_eid)
+                .cloned();
+            drop(mguard);
+            if let Some(v) = v_opt
+                && (v.is_wandering || v.profession.can_trade())
+            {
+                let mut pguard = self.players.write().expect("players lock");
+                let p = pguard.get_mut(&player_id)?;
+                let cid = p.next_window_id;
+                p.next_window_id = if cid >= 100 { 1 } else { cid + 1 };
+                p.container.container_id = cid;
+                p.container.state_id = p.container.state_id.wrapping_add(1);
+                p.container.menu = MenuKind::Merchant;
+                p.container.block_pos = None;
+                p.container.merchant_entity_id = Some(target_eid);
+                p.container.selected_trade_idx = None;
+                p.container.station_slots = [ItemStack::EMPTY; 4];
+                let hero_lvl = p
+                    .effects
+                    .amplifier_of(solara_data::generated_effects::id::HERO_OF_THE_VILLAGE)
+                    .map(|a| a + 1);
+                let offers = v
+                    .personalized_trades(p.uuid, hero_lvl)
+                    .into_iter()
+                    .map(|t| server_protocol::survival::MerchantOfferWire {
+                        cost_a_item: t.cost_a_item,
+                        cost_a_count: t.cost_a_count,
+                        cost_b_item: t.cost_b_item,
+                        cost_b_count: t.cost_b_count,
+                        result_item: t.result_item,
+                        result_count: t.result_count,
+                        uses: t.uses,
+                        max_uses: t.max_uses,
+                        xp_reward: t.xp_reward,
+                        special_price_diff: t.special_price_diff,
+                        price_multiplier: t.price_multiplier,
+                        demand: t.demand,
+                    })
+                    .collect();
+                let slots = WindowSlotView {
+                    menu: MenuKind::Merchant,
+                    player_inv: &mut p.inventory,
+                    container_slots: &mut p.container.station_slots[..3],
+                    craft_grid: &mut p.container.craft_grid,
+                    carried: &mut p.container.carried,
+                    drag_slots: &mut p.container.drag_slots,
+                    drag_button: &mut p.container.drag_button,
+                }
+                .snapshot_all_slots();
+                let title = if v.is_wandering {
+                    "Wandering Trader".to_string()
+                } else {
+                    v.profession.display_name().to_string()
+                };
+                return Some(MobInteractOutcome::OpenMerchant {
+                    container_id: cid,
+                    state_id: p.container.state_id,
+                    title,
+                    offers,
+                    level: i32::from(v.level),
+                    xp: v.xp,
+                    is_wandering: v.is_wandering,
+                    slots,
+                });
+            }
             return None;
         }
 
@@ -5441,6 +5815,15 @@ impl LiveWorld {
         let died = snapshot.health <= 0.0;
         if died {
             guard.remove(&mob_id);
+            self.villagers
+                .write()
+                .expect("villagers lock")
+                .remove(&mob_id);
+            if snapshot.kind.is_raider()
+                && let Some(raid) = self.active_raid.write().expect("active_raid lock").as_mut()
+            {
+                raid.on_raider_removed(mob_id);
+            }
         }
         Some((snapshot, hurt_yaw, died))
     }
@@ -5959,6 +6342,154 @@ impl LiveWorld {
             }
         }
 
+        // Periodic Villager restock (every 200 ticks = 10s)
+        if tick_number.is_multiple_of(200) {
+            let dt = self.day_time.load(Ordering::Relaxed);
+            for v in self.villagers.write().expect("villagers lock").values_mut() {
+                let _ = v.restock_if_due(dt);
+            }
+        }
+
+        // Active Village Raid state machine (waves, spawning, bossbar, victory rewards)
+        let mut raid_victory_players: Vec<Uuid> = Vec::new();
+        {
+            let mut rguard = self.active_raid.write().expect("active_raid lock");
+            if let Some(raid) = rguard.as_mut() {
+                match raid.status {
+                    RaidStatus::Preparing => {
+                        if raid.prep_ticks > 0 {
+                            raid.prep_ticks -= 1;
+                            if raid.prep_ticks.is_multiple_of(10) {
+                                out.raid_boss_updates.push((
+                                    raid.boss_uuid,
+                                    raid.boss_title(),
+                                    raid.progress_from_remaining_hp(0.0),
+                                ));
+                            }
+                        } else {
+                            raid.wave += 1;
+                            raid.status = RaidStatus::Ongoing;
+                            let roster = raid_wave_roster(raid.wave);
+                            let mut total_hp = 0.0f32;
+                            let mut mguard = self.mobs.write().expect("mobs lock");
+                            for (i, rtype) in roster.into_iter().enumerate() {
+                                let kind = match rtype {
+                                    RaiderType::Pillager => MobKind::Pillager,
+                                    RaiderType::Vindicator => MobKind::Vindicator,
+                                    RaiderType::Witch => MobKind::Witch,
+                                    RaiderType::Ravager => MobKind::Ravager,
+                                    RaiderType::Evoker => MobKind::Evoker,
+                                };
+                                let angle = (i as f64) * 1.1 + f64::from(raid.wave) * 0.7;
+                                let rx = raid.center.0 as f64 + angle.cos() * 16.0;
+                                let rz = raid.center.2 as f64 + angle.sin() * 16.0;
+                                let ry = (self
+                                    .generator
+                                    .surface_height(rx.floor() as i32, rz.floor() as i32)
+                                    + 1) as f64;
+                                let eid = 760_000 + i32::from(raid.wave) * 100 + i as i32;
+                                let m = WorldMob::new(eid, kind, [rx, ry, rz]);
+                                total_hp += kind.max_health();
+                                mguard.insert(eid, m.clone());
+                                raid.raider_entity_ids.push(eid);
+                                out.spawned_raiders.push(m);
+                            }
+                            raid.wave_total_hp = total_hp.max(1.0);
+                            out.raid_boss_updates
+                                .push((raid.boss_uuid, raid.boss_title(), 1.0));
+                        }
+                    }
+                    RaidStatus::Ongoing => {
+                        if tick_number.is_multiple_of(10) {
+                            let mguard = self.mobs.read().expect("mobs lock");
+                            let rem_hp: f32 = raid
+                                .raider_entity_ids
+                                .iter()
+                                .filter_map(|id| mguard.get(id).map(|m| m.health))
+                                .sum();
+                            out.raid_boss_updates.push((
+                                raid.boss_uuid,
+                                raid.boss_title(),
+                                raid.progress_from_remaining_hp(rem_hp),
+                            ));
+                        }
+                    }
+                    RaidStatus::Victory => {
+                        if raid.celebration_ticks == 200 {
+                            raid_victory_players.extend(raid.participants.iter().copied());
+                            out.raid_boss_updates
+                                .push((raid.boss_uuid, raid.boss_title(), 1.0));
+                        }
+                        if raid.celebration_ticks > 0 {
+                            raid.celebration_ticks -= 1;
+                        } else {
+                            out.raid_boss_removals.push(raid.boss_uuid);
+                            *rguard = None;
+                        }
+                    }
+                    RaidStatus::Loss => {
+                        out.raid_boss_removals.push(raid.boss_uuid);
+                        *rguard = None;
+                    }
+                }
+            }
+        }
+        if !raid_victory_players.is_empty() {
+            let mut pguard = self.players.write().expect("players lock");
+            for p in pguard.values_mut() {
+                if raid_victory_players.contains(&p.uuid) {
+                    p.effects.apply(
+                        solara_data::generated_effects::id::HERO_OF_THE_VILLAGE,
+                        0,
+                        48_000,
+                    );
+                    p.stats.raids_won += 1;
+                    let _ = p
+                        .advancements
+                        .grant("minecraft:adventure/hero_of_the_village");
+                    out.applied_effects.push((
+                        p.entity_id,
+                        solara_data::generated_effects::id::HERO_OF_THE_VILLAGE,
+                        0,
+                        48_000,
+                    ));
+                    out.hero_awards.push((p.entity_id, "Hero of the Village"));
+                }
+            }
+        }
+
+        // Iron Golems attack nearby hostile raiders/monsters
+        if tick_number.is_multiple_of(20) {
+            let mut mguard = self.mobs.write().expect("mobs lock");
+            let golems: Vec<(i32, [f64; 3])> = mguard
+                .values()
+                .filter(|m| m.kind == MobKind::IronGolem)
+                .map(|m| (m.entity_id, m.position))
+                .collect();
+            let mut killed_by_golem = Vec::new();
+            for (_gid, gpos) in golems {
+                if let Some((&tid, target)) = mguard.iter_mut().find(|(_, m)| {
+                    m.kind.is_hostile()
+                        && (m.position[0] - gpos[0]).powi(2) + (m.position[2] - gpos[2]).powi(2)
+                            <= 6.0 * 6.0
+                }) {
+                    target.health = (target.health - 15.0).max(0.0);
+                    let died = target.health <= 0.0;
+                    if died {
+                        killed_by_golem.push((tid, target.kind));
+                    }
+                }
+            }
+            for (tid, kind) in killed_by_golem {
+                mguard.remove(&tid);
+                if kind.is_raider()
+                    && let Some(raid) = self.active_raid.write().expect("active_raid lock").as_mut()
+                {
+                    raid.on_raider_removed(tid);
+                }
+            }
+        }
+
         // Step active Nether/Wither/Dragon fireballs & collect hits
         let mut pending_fireball_hits: Vec<(i32, [f64; 3], f32, i32)> = Vec::new();
         {
@@ -6047,6 +6578,29 @@ impl LiveWorld {
                                 compute_melee_knockback(mpos, victim.position, 0.35);
                             victim.position[0] += kb[0];
                             victim.position[2] += kb[2];
+                            if victim.vitals.is_dead()
+                                && let Some(off) = check_totem_save(
+                                    victim.inventory.held_stack().item_id,
+                                    victim.inventory.offhand.item_id,
+                                )
+                            {
+                                if off {
+                                    victim.inventory.offhand = ItemStack::EMPTY;
+                                } else {
+                                    let _ = victim
+                                        .inventory
+                                        .consume_slot(victim.inventory.selected_hotbar.min(8), 1);
+                                }
+                                victim.vitals.health = 1.0;
+                                let _ = victim.effects.clear();
+                                victim.effects.apply(effect_id::REGENERATION, 1, 900);
+                                victim.effects.apply(effect_id::ABSORPTION, 1, 100);
+                                victim.effects.apply(effect_id::FIRE_RESISTANCE, 0, 800);
+                                let _ = victim
+                                    .advancements
+                                    .grant("minecraft:adventure/totem_of_undying");
+                                out.totem_pops.push((victim.entity_id, victim.vitals));
+                            }
                             out.zombie_hits.push((victim.clone(), hurt_yaw));
                         }
                     }

@@ -113,8 +113,76 @@ pub use solara_protocol::packets::{
     BossBarOverlay, DATA_COMPONENT_CUSTOM_NAME_ID, DATA_COMPONENT_DAMAGE_ID,
     DATA_COMPONENT_ENCHANTMENTS_ID, DATA_COMPONENT_POTION_CONTENTS_ID,
     DATA_COMPONENT_REPAIR_COST_ID, DATA_COMPONENT_STORED_ENCHANTMENTS_ID, DATA_COMPONENT_TRIM_ID,
-    decode_set_beacon, encode_set_beacon,
+    decode_select_trade, decode_set_beacon, encode_select_trade, encode_set_beacon,
 };
+
+/// Wire description of a single offer inside `ClientboundMerchantOffersPacket` (`s2c::MERCHANT_OFFERS = 0x35`).
+#[derive(Debug, Clone, Copy)]
+pub struct MerchantOfferWire {
+    pub cost_a_item: u32,
+    pub cost_a_count: u8,
+    pub cost_b_item: Option<u32>,
+    pub cost_b_count: u8,
+    pub result_item: u32,
+    pub result_count: u8,
+    pub uses: i32,
+    pub max_uses: i32,
+    pub xp_reward: i32,
+    pub special_price_diff: i32,
+    pub price_multiplier: f32,
+    pub demand: i32,
+}
+
+/// Encodes `ClientboundMerchantOffersPacket` (`s2c::MERCHANT_OFFERS = 0x35`) for MC `26.3`.
+pub fn encode_merchant_offers(
+    container_id: i32,
+    offers: &[MerchantOfferWire],
+    villager_level: i32,
+    villager_xp: i32,
+    show_progress: bool,
+    can_restock: bool,
+) -> Vec<u8> {
+    let mut w = PacketWriter::with_capacity(32 + offers.len() * 48);
+    w.write_varint(container_id);
+    w.write_varint(offers.len() as i32);
+    for o in offers {
+        // baseCostA (ItemCost: item_id, count, 0 components)
+        w.write_varint(o.cost_a_item as i32);
+        w.write_varint(i32::from(o.cost_a_count));
+        w.write_varint(0);
+        // result (optional ItemStack)
+        write_optional_item_stack_full(
+            &mut w,
+            WireItemStack {
+                item_id: o.result_item,
+                count: o.result_count,
+                ..Default::default()
+            },
+        );
+        // optional costB
+        match o.cost_b_item {
+            Some(bid) if o.cost_b_count > 0 => {
+                w.write_bool(true);
+                w.write_varint(bid as i32);
+                w.write_varint(i32::from(o.cost_b_count));
+                w.write_varint(0);
+            }
+            _ => w.write_bool(false),
+        }
+        w.write_bool(o.uses >= o.max_uses);
+        w.write_i32(o.uses);
+        w.write_i32(o.max_uses);
+        w.write_i32(o.xp_reward);
+        w.write_i32(o.special_price_diff);
+        w.write_f32(o.price_multiplier);
+        w.write_i32(o.demand);
+    }
+    w.write_varint(villager_level);
+    w.write_varint(villager_xp);
+    w.write_bool(show_progress);
+    w.write_bool(can_restock);
+    w.into_inner()
+}
 
 /// Full wire view of an `ItemStack` carrying MC `26.3` item data components.
 #[derive(Debug, Clone, Copy, Default)]
@@ -253,6 +321,19 @@ pub fn encode_boss_event_progress(uuid: uuid::Uuid, progress: f32) -> Vec<u8> {
     w.write_uuid(uuid);
     w.write_varint(2); // OperationType.UPDATE_PROGRESS
     w.write_f32(progress.clamp(0.0, 1.0));
+    w.into_inner()
+}
+
+/// Encodes `ClientboundBossEventPacket` UPDATE_NAME operation.
+pub fn encode_boss_event_name(uuid: uuid::Uuid, title: &str) -> Vec<u8> {
+    let mut w = PacketWriter::with_capacity(24 + title.len());
+    w.write_uuid(uuid);
+    w.write_varint(3); // OperationType.UPDATE_NAME
+    w.write_u8(0x08); // TAG_String network NBT Component
+    let bytes = title.as_bytes();
+    let len = bytes.len().min(u16::MAX as usize);
+    w.write_u16(len as u16);
+    w.write_slice(&bytes[..len]);
     w.into_inner()
 }
 

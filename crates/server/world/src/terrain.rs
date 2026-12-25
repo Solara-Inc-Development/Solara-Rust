@@ -6,8 +6,9 @@ use crate::biomes::{OverworldBiome, OverworldNoiseParams, SurfaceBiome};
 use crate::structures::{
     StructureKind, place_abandoned_mineshaft, place_amethyst_geode, place_desert_pyramid,
     place_desert_well, place_igloo, place_jungle_temple, place_monster_dungeon,
-    place_ruined_portal, place_stronghold_portal_room, place_watchtower_ruin, place_witch_hut,
-    stronghold_portal_pos, surface_structure_in_chunk, underground_structure_in_chunk,
+    place_pillager_outpost, place_ruined_portal, place_stronghold_portal_room, place_village,
+    place_watchtower_ruin, place_witch_hut, stronghold_portal_pos, surface_structure_in_chunk,
+    underground_structure_in_chunk,
 };
 use crate::{ChunkPos, WorldChunk, generated_blocks};
 use rayon::prelude::*;
@@ -530,6 +531,10 @@ impl TerrainGenerator {
                     StructureKind::RuinedPortal => {
                         place_ruined_portal(&mut chunk, center_y, self.seed)
                     }
+                    StructureKind::Village => {
+                        place_village(&mut chunk, center_y, center_surface, self.seed)
+                    }
+                    StructureKind::PillagerOutpost => place_pillager_outpost(&mut chunk, center_y),
                     _ => {}
                 }
                 return chunk;

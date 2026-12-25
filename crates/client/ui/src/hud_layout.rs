@@ -130,6 +130,7 @@ pub enum ContainerMenuKind {
     Generic3x3,
     Crafter,
     Hopper,
+    Merchant,
     Furnace,
     Smoker,
     BlastFurnace,
@@ -161,6 +162,7 @@ impl ContainerMenuKind {
             14 => Some(Self::Furnace),
             15 => Some(Self::Grindstone),
             16 => Some(Self::Hopper),
+            19 => Some(Self::Merchant),
             20 => Some(Self::ShulkerBox),
             21 => Some(Self::Smithing),
             22 => Some(Self::Smoker),
@@ -179,9 +181,12 @@ impl ContainerMenuKind {
             Self::Enchantment => 38,
             Self::BrewingStand => 41,
             Self::Smithing => 40,
-            Self::Anvil | Self::Grindstone | Self::Furnace | Self::Smoker | Self::BlastFurnace => {
-                39
-            }
+            Self::Anvil
+            | Self::Grindstone
+            | Self::Furnace
+            | Self::Smoker
+            | Self::BlastFurnace
+            | Self::Merchant => 39,
             Self::Mount { columns } => 2 + (columns as usize) * 3 + 36,
         }
     }
@@ -195,6 +200,19 @@ pub enum ContainerExtraHit {
     BeaconSecondary(u32),
     BeaconConfirm,
     BeaconCancel,
+    SelectTrade(usize),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MerchantOfferUi {
+    pub cost_a_label: String,
+    pub cost_a_count: u8,
+    pub cost_a_effective: u8,
+    pub cost_b_label: Option<String>,
+    pub cost_b_count: u8,
+    pub result_label: String,
+    pub result_count: u8,
+    pub out_of_stock: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -355,6 +373,10 @@ pub struct ContainerWindowModel {
     pub beacon_data: [i16; 3], // [levels, primary, secondary]
     pub beacon_sel_primary: Option<u32>,
     pub beacon_sel_secondary: Option<u32>,
+    pub merchant_offers: Vec<MerchantOfferUi>,
+    pub merchant_level: u8,
+    pub merchant_xp: i32,
+    pub merchant_selected: Option<usize>,
     pub glint_time: f32,
     pub cursor_px: [f32; 2],
     pub hovered_slot: Option<usize>,
@@ -481,6 +503,13 @@ pub fn container_slot_rects(sw: f32, sh: f32, menu: ContainerMenuKind) -> Vec<(u
             out.push((0, [gx + 158.0, py + 122.0, cell, cell])); // payment ingot/gem
             py + 168.0
         }
+        ContainerMenuKind::Merchant => {
+            let cy = py + 76.0;
+            out.push((0, [gx + 64.0, cy, cell, cell])); // buy A
+            out.push((1, [gx + 112.0, cy, cell, cell])); // buy B
+            out.push((2, [gx + 216.0, cy, cell, cell])); // result
+            py + 168.0
+        }
         ContainerMenuKind::Smithing => {
             let cy = py + 76.0;
             out.push((0, [gx + 28.0, cy, cell, cell])); // template
@@ -592,7 +621,8 @@ pub fn container_slot_rects(sw: f32, sh: f32, menu: ContainerMenuKind) -> Vec<(u
         | ContainerMenuKind::Grindstone
         | ContainerMenuKind::Furnace
         | ContainerMenuKind::Smoker
-        | ContainerMenuKind::BlastFurnace => 3,
+        | ContainerMenuKind::BlastFurnace
+        | ContainerMenuKind::Merchant => 3,
         ContainerMenuKind::Mount { columns } => 2 + (columns as usize) * 3,
     };
     for row in 0..3usize {
@@ -704,6 +734,17 @@ pub fn hit_test_container_extra(
             }
             if point_in_rect(cursor, [px + 322.0, py + 122.0, 62.0, 30.0]) {
                 return Some(ContainerExtraHit::BeaconCancel);
+            }
+            None
+        }
+        ContainerMenuKind::Merchant => {
+            let [px, py, _pw, _ph] = container_panel_bounds(sw, sh, ContainerMenuKind::Merchant);
+            let tx = (px - 224.0).max(8.0);
+            for (i, _offer) in container.merchant_offers.iter().take(7).enumerate() {
+                let row = [tx + 8.0, py + 34.0 + (i as f32) * 34.0, 208.0, 30.0];
+                if point_in_rect(cursor, row) {
+                    return Some(ContainerExtraHit::SelectTrade(i));
+                }
             }
             None
         }
@@ -2294,6 +2335,56 @@ pub fn build_full_ui_vertices(m: &HudModel) -> Vec<UiVertex> {
                 1.9,
                 "->",
                 [218, 200, 246, 245],
+            );
+        }
+
+        // Merchant / Villager Trading Panel (left trade list + tier badge + click-to-trade)
+        if m.container.menu == ContainerMenuKind::Merchant {
+            let tx = (px - 224.0).max(8.0);
+            push_rect_px(&mut out, sw, sh, [tx, py, 224.0, ph], [28, 30, 36, 238]);
+            push_rect_px(&mut out, sw, sh, [tx, py, 224.0, 2.0], [186, 178, 152, 240]);
+            push_text_px(
+                &mut out,
+                (sw, sh),
+                (tx + 12.0, py + 10.0),
+                1.35,
+                &format!("TRADES (LVL {})", m.container.merchant_level.max(1)),
+                [242, 230, 176, 255],
+            );
+            for (i, offer) in m.container.merchant_offers.iter().take(7).enumerate() {
+                let ry = py + 34.0 + (i as f32) * 34.0;
+                let selected = m.container.merchant_selected == Some(i);
+                let bg = if offer.out_of_stock {
+                    [58, 42, 42, 210]
+                } else if selected {
+                    [64, 96, 72, 235]
+                } else {
+                    [48, 52, 62, 220]
+                };
+                push_rect_px(&mut out, sw, sh, [tx + 8.0, ry, 208.0, 30.0], bg);
+                let a_end = offer.cost_a_label.len().min(6);
+                let r_end = offer.result_label.len().min(7);
+                let label = format!(
+                    "{}x{} -> {}x{}",
+                    offer.cost_a_effective,
+                    &offer.cost_a_label[..a_end],
+                    offer.result_count,
+                    &offer.result_label[..r_end],
+                );
+                let tc = if offer.out_of_stock {
+                    [180, 110, 110, 240]
+                } else {
+                    [236, 240, 246, 255]
+                };
+                push_text_px(&mut out, (sw, sh), (tx + 14.0, ry + 8.0), 1.15, &label, tc);
+            }
+            push_text_px(
+                &mut out,
+                (sw, sh),
+                (px + 188.0, py + 84.0),
+                1.6,
+                "->",
+                [226, 216, 178, 245],
             );
         }
 

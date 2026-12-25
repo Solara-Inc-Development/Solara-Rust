@@ -63,15 +63,15 @@ use server_protocol::survival::{
     decode_container_click, decode_container_close, decode_interact_entity, decode_move_vehicle,
     decode_paddle_boat, decode_place_recipe, decode_player_command,
     decode_recipe_book_change_settings, decode_recipe_book_seen_recipe, decode_rename_item,
-    decode_set_beacon, decode_use_item_rot, encode_animate, encode_block_destruction,
-    encode_boss_event_add, encode_boss_event_progress, encode_boss_event_remove,
-    encode_command_suggestions, encode_container_close, encode_container_set_content_full,
-    encode_container_set_data, encode_container_set_slot_full, encode_entity_event,
-    encode_hurt_animation, encode_level_event, encode_mount_screen_open, encode_open_screen,
-    encode_place_ghost_recipe, encode_recipe_book_add, encode_recipe_book_settings,
-    encode_remove_mob_effect, encode_respawn, encode_set_experience, encode_set_health,
-    encode_set_player_inventory_slot_full, encode_set_time_26_3, encode_update_mob_effect,
-    player_command_action,
+    decode_select_trade, decode_set_beacon, decode_use_item_rot, encode_animate,
+    encode_block_destruction, encode_boss_event_add, encode_boss_event_progress,
+    encode_boss_event_remove, encode_command_suggestions, encode_container_close,
+    encode_container_set_content_full, encode_container_set_data, encode_container_set_slot_full,
+    encode_entity_event, encode_hurt_animation, encode_level_event, encode_merchant_offers,
+    encode_mount_screen_open, encode_open_screen, encode_place_ghost_recipe,
+    encode_recipe_book_add, encode_recipe_book_settings, encode_remove_mob_effect, encode_respawn,
+    encode_set_experience, encode_set_health, encode_set_player_inventory_slot_full,
+    encode_set_time_26_3, encode_update_mob_effect, player_command_action,
 };
 use server_protocol::velocity::{
     VELOCITY_MAX_SUPPORTED_VERSION, VELOCITY_PLAYER_INFO_CHANNEL, verify_velocity_player_info,
@@ -1182,6 +1182,33 @@ async fn execute_command(
                 ),
             )
             .await?;
+        }
+        "raid" => {
+            let p_info = state.world.player_pos_and_uuid(entity_id);
+            if let Some((pos, uuid)) = p_info {
+                let center = (
+                    pos[0].floor() as i32,
+                    pos[1].floor() as i32,
+                    pos[2].floor() as i32,
+                );
+                let lvl = parts.get(1).and_then(|s| s.parse::<u8>().ok()).unwrap_or(1);
+                if let Some((boss_uuid, title, prog)) = state.world.start_raid(center, lvl, uuid) {
+                    state.world.broadcast_all(
+                        s2c::BOSS_EVENT,
+                        encode_boss_event_add(
+                            boss_uuid,
+                            &title,
+                            prog,
+                            BossBarColor::Red,
+                            BossBarOverlay::Notched10,
+                            BOSS_FLAG_DARKEN_SCREEN | BOSS_FLAG_PLAY_MUSIC | BOSS_FLAG_CREATE_FOG,
+                        ),
+                    );
+                    send_chat(conn, &format!("Raid started! ({title})")).await?;
+                } else {
+                    send_chat(conn, "A raid is already active.").await?;
+                }
+            }
         }
         "give" => {
             let Some(&first) = parts.get(1) else {
@@ -5592,6 +5619,56 @@ async fn handle_play(
                                 .await?;
                             }
                         }
+                        c2s::SELECT_TRADE => {
+                            let mut r = PacketReader::new(&payload);
+                            let idx = decode_select_trade(&mut r)? as usize;
+                            if let Some((cid, state_id, slots, adv_opt)) =
+                                state.world.apply_player_select_trade(entity_id, idx)
+                            {
+                                let wire_slots: Vec<WireItemStack<'_>> =
+                                    slots.iter().map(to_wire_item).collect();
+                                conn.send_packet(
+                                    s2c::CONTAINER_SET_CONTENT,
+                                    &encode_container_set_content_full(
+                                        cid,
+                                        state_id,
+                                        &wire_slots,
+                                        WireItemStack::EMPTY,
+                                    ),
+                                )
+                                .await?;
+                                if let Some((mcid, offers, lvl, xp, is_wand)) =
+                                    state.world.current_merchant_offers(entity_id)
+                                {
+                                    conn.send_packet(
+                                        s2c::MERCHANT_OFFERS,
+                                        &encode_merchant_offers(
+                                            mcid, &offers, lvl, xp, !is_wand, !is_wand,
+                                        ),
+                                    )
+                                    .await?;
+                                }
+                                if let Some((adv_key, leveled)) = adv_opt {
+                                    if adv_key == "minecraft:adventure/trade" {
+                                        conn.send_packet(
+                                            s2c::SYSTEM_CHAT,
+                                            &encode_system_chat(
+                                                "Advancement Made: [What a Deal!]",
+                                                false,
+                                            ),
+                                        )
+                                        .await?;
+                                    }
+                                    if leveled {
+                                        conn.send_packet(
+                                            s2c::SYSTEM_CHAT,
+                                            &encode_system_chat("Villager leveled up!", false),
+                                        )
+                                        .await?;
+                                    }
+                                }
+                            }
+                        }
                         c2s::SET_BEACON => {
                             let mut r = PacketReader::new(&payload);
                             let (primary, secondary) = decode_set_beacon(&mut r)?;
@@ -5925,6 +6002,50 @@ async fn handle_play(
                                                 )
                                                 .await?;
                                             }
+                                        }
+                                        MobInteractOutcome::OpenMerchant {
+                                            container_id,
+                                            state_id,
+                                            title,
+                                            offers,
+                                            level,
+                                            xp,
+                                            is_wandering,
+                                            slots,
+                                        } => {
+                                            conn.send_packet(
+                                                s2c::OPEN_SCREEN,
+                                                &encode_open_screen(
+                                                    container_id,
+                                                    solara_data::MENU_MERCHANT_ID,
+                                                    &title,
+                                                ),
+                                            )
+                                            .await?;
+                                            let wire_slots: Vec<WireItemStack<'_>> =
+                                                slots.iter().map(to_wire_item).collect();
+                                            conn.send_packet(
+                                                s2c::CONTAINER_SET_CONTENT,
+                                                &encode_container_set_content_full(
+                                                    container_id,
+                                                    state_id,
+                                                    &wire_slots,
+                                                    WireItemStack::EMPTY,
+                                                ),
+                                            )
+                                            .await?;
+                                            conn.send_packet(
+                                                s2c::MERCHANT_OFFERS,
+                                                &encode_merchant_offers(
+                                                    container_id,
+                                                    &offers,
+                                                    level,
+                                                    xp,
+                                                    !is_wandering,
+                                                    !is_wandering,
+                                                ),
+                                            )
+                                            .await?;
                                         }
                                         MobInteractOutcome::LeashedMob {
                                             mob_id,

@@ -17,8 +17,8 @@ pub struct UiVertex {
 
 pub use hud_layout::{
     AdvancementEntryUi, AdvancementToastView, BossBarView, ContainerExtraHit, ContainerMenuKind,
-    ContainerWindowModel, F3DebugInfo, HudModel, QUICK_CRAFT_RECIPES, RecipeBookEntryUi,
-    RecipeBookHitAction, RecipeBookModel, UiSlotDisplay, anvil_rename_box_rect,
+    ContainerWindowModel, F3DebugInfo, HudModel, MerchantOfferUi, QUICK_CRAFT_RECIPES,
+    RecipeBookEntryUi, RecipeBookHitAction, RecipeBookModel, UiSlotDisplay, anvil_rename_box_rect,
     build_full_ui_vertices, container_slot_rects, durability_bar_color_and_ratio,
     enchant_offer_rects, format_enchantment_line, hit_test_container_extra,
     hit_test_container_slot, hit_test_recipe_book, is_inside_container_panel,
@@ -263,5 +263,31 @@ mod tests {
             remaining_sec: 4.0,
         });
         assert!(build_full_ui_vertices(&model).len() > 2000);
+
+        // Phase 30: Merchant / Villager trading GUI layout
+        model.container.open = true;
+        model.container.menu = ContainerMenuKind::Merchant;
+        assert_eq!(
+            ContainerMenuKind::from_protocol_id(19),
+            Some(ContainerMenuKind::Merchant)
+        );
+        assert_eq!(
+            container_slot_rects(1280.0, 720.0, ContainerMenuKind::Merchant).len(),
+            39
+        );
+        model.container.merchant_level = 2;
+        model.container.merchant_offers = vec![MerchantOfferUi {
+            cost_a_label: "EMERALD".into(),
+            cost_a_count: 3,
+            cost_a_effective: 2,
+            cost_b_label: None,
+            cost_b_count: 0,
+            result_label: "BREAD".into(),
+            result_count: 6,
+            out_of_stock: false,
+        }];
+        let mverts = build_full_ui_vertices(&model);
+        assert!(!mverts.is_empty());
+        assert_eq!(mverts.len() % 3, 0);
     }
 }

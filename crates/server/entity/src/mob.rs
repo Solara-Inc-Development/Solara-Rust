@@ -25,6 +25,14 @@ pub enum MobKind {
     Endermite,
     EnderDragon,
     Shulker,
+    Villager,
+    WanderingTrader,
+    IronGolem,
+    Pillager,
+    Vindicator,
+    Evoker,
+    Ravager,
+    Witch,
 }
 
 impl MobKind {
@@ -57,6 +65,14 @@ impl MobKind {
             "endermite" => Some(Self::Endermite),
             "ender_dragon" => Some(Self::EnderDragon),
             "shulker" => Some(Self::Shulker),
+            "villager" => Some(Self::Villager),
+            "wandering_trader" => Some(Self::WanderingTrader),
+            "iron_golem" => Some(Self::IronGolem),
+            "pillager" => Some(Self::Pillager),
+            "vindicator" => Some(Self::Vindicator),
+            "evoker" => Some(Self::Evoker),
+            "ravager" => Some(Self::Ravager),
+            "witch" => Some(Self::Witch),
             _ => None,
         }
     }
@@ -84,6 +100,14 @@ impl MobKind {
             Self::Endermite => entity_id::ENDERMITE as i32,
             Self::EnderDragon => entity_id::ENDER_DRAGON as i32,
             Self::Shulker => entity_id::SHULKER as i32,
+            Self::Villager => entity_id::VILLAGER as i32,
+            Self::WanderingTrader => entity_id::WANDERING_TRADER as i32,
+            Self::IronGolem => entity_id::IRON_GOLEM as i32,
+            Self::Pillager => entity_id::PILLAGER as i32,
+            Self::Vindicator => entity_id::VINDICATOR as i32,
+            Self::Evoker => entity_id::EVOKER as i32,
+            Self::Ravager => entity_id::RAVAGER as i32,
+            Self::Witch => entity_id::WITCH as i32,
         }
     }
 
@@ -108,6 +132,10 @@ impl MobKind {
             Self::Endermite => 8.0,
             Self::EnderDragon => 200.0,
             Self::Wither => 300.0,
+            Self::Villager | Self::WanderingTrader => 20.0,
+            Self::IronGolem | Self::Ravager => 100.0,
+            Self::Pillager | Self::Vindicator | Self::Evoker => 24.0,
+            Self::Witch => 26.0,
         }
     }
 
@@ -136,7 +164,23 @@ impl MobKind {
                 | Self::Endermite
                 | Self::EnderDragon
                 | Self::Shulker
+                | Self::Pillager
+                | Self::Vindicator
+                | Self::Evoker
+                | Self::Ravager
+                | Self::Witch
         )
+    }
+
+    pub const fn is_raider(self) -> bool {
+        matches!(
+            self,
+            Self::Pillager | Self::Vindicator | Self::Evoker | Self::Ravager | Self::Witch
+        )
+    }
+
+    pub const fn is_villager_like(self) -> bool {
+        matches!(self, Self::Villager | Self::WanderingTrader)
     }
 
     pub const fn is_flying(self) -> bool {
@@ -164,6 +208,9 @@ impl MobKind {
             Self::Skeleton | Self::Blaze => 0.105,
             Self::Ghast => 0.08,
             Self::Wither | Self::EnderDragon => 0.14,
+            Self::Vindicator => 0.15,
+            Self::Ravager | Self::IronGolem => 0.12,
+            Self::Pillager | Self::Evoker | Self::Witch => 0.11,
             _ => 0.065,
         }
     }
@@ -179,6 +226,11 @@ impl MobKind {
             Self::Blaze => 4.0,
             Self::Zombie => 3.0,
             Self::Spider | Self::Skeleton => 2.5,
+            Self::IronGolem => 15.0,
+            Self::Ravager => 12.0,
+            Self::Vindicator => 7.0,
+            Self::Pillager | Self::Evoker => 4.0,
+            Self::Witch => 3.0,
             _ => 0.0,
         }
     }
@@ -205,6 +257,13 @@ impl MobKind {
             Self::Endermite => (item_id::ENDER_PEARL, 1),
             Self::EnderDragon => (item_id::DRAGON_EGG, 1),
             Self::Shulker => (item_id::SHULKER_SHELL, 1),
+            Self::Villager | Self::WanderingTrader => (item_id::EMERALD, 0),
+            Self::IronGolem => (item_id::IRON_INGOT, 3),
+            Self::Pillager => (item_id::ARROW, 2),
+            Self::Vindicator => (item_id::EMERALD, 1),
+            Self::Evoker => (item_id::TOTEM_OF_UNDYING, 1),
+            Self::Ravager => (item_id::SADDLE, 1),
+            Self::Witch => (item_id::REDSTONE, 2),
         }
     }
 
@@ -223,7 +282,13 @@ impl MobKind {
             | Self::Hoglin
             | Self::WitherSkeleton
             | Self::Enderman
-            | Self::Shulker => 5,
+            | Self::Shulker
+            | Self::Pillager
+            | Self::Vindicator
+            | Self::Witch => 5,
+            Self::Evoker => 10,
+            Self::Ravager => 20,
+            Self::Villager | Self::WanderingTrader | Self::IronGolem => 0,
             Self::Endermite => 3,
             Self::Pig
             | Self::Cow

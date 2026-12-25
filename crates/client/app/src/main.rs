@@ -1212,6 +1212,16 @@ fn spawn_live_network_bridge(
                                         )
                                         .await;
                                 }
+                                Ok(ClientWindowAction::SelectTrade { slot_index }) => {
+                                    let _ = conn
+                                        .send_packet(
+                                            c2s::SELECT_TRADE,
+                                            &client_protocol::config_play::encode_select_trade(
+                                                slot_index,
+                                            ),
+                                        )
+                                        .await;
+                                }
                                 Ok(ClientWindowAction::ContainerClose(cid)) => {
                                     let _ = conn.send_packet(
                                         c2s::CONTAINER_CLOSE,
@@ -1550,6 +1560,11 @@ fn spawn_live_network_bridge(
                                     let _ = scene_tx.send(RenderSceneUpdate::LoveHeartParticles(e.feet_pos));
                                 }
                             }
+                            PlayServerEvent::EntityEvent { status: 35, .. } => {
+                                let _ = scene_tx.send(RenderSceneUpdate::ChatLine(
+                                    "Totem of Undying saved you!".to_string(),
+                                ));
+                            }
                             PlayServerEvent::BlockDestruction { breaker_id, pos, progress } => {
                                 let _ = scene_tx.send(RenderSceneUpdate::RemoteCrackOverlay {
                                     breaker_id,
@@ -1715,6 +1730,46 @@ fn spawn_live_network_bridge(
                             }
                             PlayServerEvent::BossEvent { uuid, op } => {
                                 let _ = scene_tx.send(RenderSceneUpdate::BossEvent { uuid, op });
+                            }
+                            PlayServerEvent::MerchantOffers {
+                                offers,
+                                villager_level,
+                                villager_xp,
+                                ..
+                            } => {
+                                let ui_offers = offers
+                                    .into_iter()
+                                    .map(|o| {
+                                        let label_for = |id: u32| -> String {
+                                            solara_data::generated_items::by_id(id)
+                                                .map(|d| {
+                                                    d.key
+                                                        .strip_prefix("minecraft:")
+                                                        .unwrap_or(d.key)
+                                                        .to_ascii_uppercase()
+                                                })
+                                                .unwrap_or_else(|| "ITEM".into())
+                                        };
+                                        let eff = (i32::from(o.cost_a_count)
+                                            + o.special_price_diff)
+                                            .clamp(1, 64) as u8;
+                                        client_ui::MerchantOfferUi {
+                                            cost_a_label: label_for(o.cost_a_item),
+                                            cost_a_count: o.cost_a_count,
+                                            cost_a_effective: eff,
+                                            cost_b_label: o.cost_b_item.map(label_for),
+                                            cost_b_count: o.cost_b_count,
+                                            result_label: label_for(o.result_item),
+                                            result_count: o.result_count,
+                                            out_of_stock: o.out_of_stock,
+                                        }
+                                    })
+                                    .collect();
+                                let _ = scene_tx.send(RenderSceneUpdate::MerchantOffers {
+                                    offers: ui_offers,
+                                    villager_level: villager_level.clamp(1, 5) as u8,
+                                    villager_xp,
+                                });
                             }
                             PlayServerEvent::RecipeBookSettings(s) => {
                                 let _ = scene_tx.send(RenderSceneUpdate::RecipeBookSettings {

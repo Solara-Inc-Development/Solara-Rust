@@ -178,6 +178,11 @@ pub enum RenderSceneUpdate {
         amplifier: u8,
         duration_ticks: i32,
     },
+    MerchantOffers {
+        offers: Vec<client_ui::MerchantOfferUi>,
+        villager_level: u8,
+        villager_xp: i32,
+    },
     MobEffectRemove(u32),
     FluidEnv {
         head_in_water: bool,
@@ -287,6 +292,9 @@ pub enum ClientWindowAction {
     SetBeacon {
         primary: Option<u32>,
         secondary: Option<u32>,
+    },
+    SelectTrade {
+        slot_index: i32,
     },
     ContainerClose(i32),
     PlaceRecipe {
@@ -2084,6 +2092,297 @@ pub fn build_scene_entities_particles_and_outline_mesh_with_cracks(
                     Vec3::new(-0.49, 0.0, -0.49),
                     Vec3::new(0.49, 0.98, 0.49),
                     [214, 198, 146, 255],
+                );
+            }
+            generated_entities::id::VILLAGER | generated_entities::id::WANDERING_TRADER => {
+                let is_wandering = e.entity_type == generated_entities::id::WANDERING_TRADER;
+                let robe = if is_wandering {
+                    [44, 78, 138, 255]
+                } else {
+                    [138, 98, 66, 255]
+                };
+                let trim = if is_wandering {
+                    [224, 192, 68, 255]
+                } else {
+                    [92, 66, 44, 255]
+                };
+                let skin = [194, 146, 114, 255];
+                // Robe legs + torso
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.26, 0.0, -0.18),
+                    Vec3::new(0.26, 1.28, 0.18),
+                    robe,
+                );
+                // Folded arms across chest
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.34, 0.78, 0.04),
+                    Vec3::new(0.34, 1.04, 0.28),
+                    trim,
+                );
+                // Head + iconic big nose
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.25, 1.28, -0.25),
+                    Vec3::new(0.25, 1.88, 0.25),
+                    skin,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.07, 1.24, 0.24),
+                    Vec3::new(0.07, 1.50, 0.36),
+                    [168, 118, 90, 255],
+                );
+                if is_wandering {
+                    push_oriented_box(
+                        &mut verts,
+                        &mut indices,
+                        e.feet_pos,
+                        yaw_rad,
+                        Vec3::new(-0.28, 1.62, -0.28),
+                        Vec3::new(0.28, 1.94, 0.28),
+                        robe,
+                    );
+                }
+            }
+            generated_entities::id::IRON_GOLEM => {
+                let iron = [212, 210, 204, 255];
+                let dark = [154, 150, 144, 255];
+                let vine = [78, 128, 62, 255];
+                let swing = (e.entity_id as f32 * 0.7).sin() * 0.05;
+                // Wide heavy legs
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.42, 0.0, -0.18),
+                    Vec3::new(-0.08, 1.0, 0.18),
+                    dark,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(0.08, 0.0, -0.18),
+                    Vec3::new(0.42, 1.0, 0.18),
+                    dark,
+                );
+                // Massive broad torso with vine accent
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.56, 1.0, -0.34),
+                    Vec3::new(0.56, 2.08, 0.34),
+                    iron,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.58, 1.55, 0.31),
+                    Vec3::new(-0.18, 1.95, 0.37),
+                    vine,
+                );
+                // Long swinging arms
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.84, 0.36 + swing, -0.16),
+                    Vec3::new(-0.56, 2.08, 0.18),
+                    iron,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(0.56, 0.36 - swing, -0.16),
+                    Vec3::new(0.84, 2.08, 0.18),
+                    iron,
+                );
+                // Head + long iron nose + red glowing eyes
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.26, 2.08, -0.24),
+                    Vec3::new(0.26, 2.70, 0.28),
+                    iron,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.07, 1.98, 0.27),
+                    Vec3::new(0.07, 2.34, 0.40),
+                    dark,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.18, 2.36, 0.27),
+                    Vec3::new(-0.08, 2.46, 0.31),
+                    [196, 44, 44, 255],
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(0.08, 2.36, 0.27),
+                    Vec3::new(0.18, 2.46, 0.31),
+                    [196, 44, 44, 255],
+                );
+            }
+            generated_entities::id::PILLAGER
+            | generated_entities::id::VINDICATOR
+            | generated_entities::id::EVOKER
+            | generated_entities::id::WITCH => {
+                let is_witch = e.entity_type == generated_entities::id::WITCH;
+                let coat = match e.entity_type {
+                    generated_entities::id::PILLAGER => [92, 62, 54, 255],
+                    generated_entities::id::VINDICATOR => [72, 92, 108, 255],
+                    generated_entities::id::EVOKER => [58, 56, 62, 255],
+                    _ => [78, 54, 98, 255],
+                };
+                let skin = [148, 154, 154, 255];
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.26, 0.0, -0.18),
+                    Vec3::new(0.26, 1.28, 0.18),
+                    coat,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.25, 1.28, -0.25),
+                    Vec3::new(0.25, 1.88, 0.25),
+                    skin,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.07, 1.24, 0.24),
+                    Vec3::new(0.07, 1.50, 0.36),
+                    [128, 134, 134, 255],
+                );
+                if is_witch {
+                    // Pointed witch hat brim + cone
+                    push_oriented_box(
+                        &mut verts,
+                        &mut indices,
+                        e.feet_pos,
+                        yaw_rad,
+                        Vec3::new(-0.34, 1.86, -0.34),
+                        Vec3::new(0.34, 1.94, 0.34),
+                        [44, 34, 52, 255],
+                    );
+                    push_oriented_box(
+                        &mut verts,
+                        &mut indices,
+                        e.feet_pos,
+                        yaw_rad,
+                        Vec3::new(-0.18, 1.94, -0.18),
+                        Vec3::new(0.18, 2.28, 0.18),
+                        [44, 34, 52, 255],
+                    );
+                } else if e.entity_type == generated_entities::id::EVOKER {
+                    // Gold trim sash
+                    push_oriented_box(
+                        &mut verts,
+                        &mut indices,
+                        e.feet_pos,
+                        yaw_rad,
+                        Vec3::new(-0.27, 0.90, 0.16),
+                        Vec3::new(0.27, 1.18, 0.21),
+                        [214, 182, 56, 255],
+                    );
+                }
+            }
+            generated_entities::id::RAVAGER => {
+                let hide = [102, 102, 106, 255];
+                let dark = [64, 62, 68, 255];
+                let horn = [194, 186, 166, 255];
+                // 4 sturdy pillar legs
+                for &(lx, lz) in &[(-0.58, -0.58), (0.30, -0.58), (-0.58, 0.36), (0.30, 0.36)] {
+                    push_oriented_box(
+                        &mut verts,
+                        &mut indices,
+                        e.feet_pos,
+                        yaw_rad,
+                        Vec3::new(lx, 0.0, lz),
+                        Vec3::new(lx + 0.28, 0.92, lz + 0.28),
+                        dark,
+                    );
+                }
+                // Heavy armored body
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.74, 0.88, -0.78),
+                    Vec3::new(0.74, 1.96, 0.72),
+                    hide,
+                );
+                // Bull head + sweeping horns
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.52, 0.92, 0.68),
+                    Vec3::new(0.52, 1.98, 1.48),
+                    dark,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.68, 1.56, 1.06),
+                    Vec3::new(-0.48, 1.72, 1.62),
+                    horn,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(0.48, 1.56, 1.06),
+                    Vec3::new(0.68, 1.72, 1.62),
+                    horn,
                 );
             }
             generated_entities::id::ARMOR_STAND => {
@@ -5828,6 +6127,16 @@ impl ApplicationHandler for VoxelApp {
                                     r.rebuild_hud();
                                     return;
                                 }
+                                ContainerExtraHit::SelectTrade(idx) => {
+                                    r.hud_mut().container.merchant_selected = Some(idx);
+                                    if let Some(b) = &self.bridge {
+                                        let _ = b.action_tx.send(ClientWindowAction::SelectTrade {
+                                            slot_index: idx as i32,
+                                        });
+                                    }
+                                    r.rebuild_hud();
+                                    return;
+                                }
                             }
                         } else if r.hud_model.container.anvil_rename_focused {
                             r.hud_mut().container.anvil_rename_focused = false;
@@ -7043,6 +7352,19 @@ impl ApplicationHandler for VoxelApp {
                             } => {
                                 if let Some(r) = &mut self.renderer {
                                     r.apply_mob_effect(effect_id, amplifier, duration_ticks);
+                                    hud_dirty = true;
+                                }
+                            }
+                            RenderSceneUpdate::MerchantOffers {
+                                offers,
+                                villager_level,
+                                villager_xp,
+                            } => {
+                                if let Some(r) = &mut self.renderer {
+                                    let c = &mut r.hud_mut().container;
+                                    c.merchant_offers = offers;
+                                    c.merchant_level = villager_level;
+                                    c.merchant_xp = villager_xp;
                                     hud_dirty = true;
                                 }
                             }

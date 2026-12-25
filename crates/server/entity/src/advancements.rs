@@ -18,6 +18,13 @@ pub const CORE_ADVANCEMENTS: &[(&str, &str)] = &[
     ("minecraft:end/find_end_city", "The City at the End"),
     ("minecraft:end/elytra", "Sky's the Limit"),
     ("minecraft:end/levitate", "Great View From Up Here"),
+    ("minecraft:adventure/trade", "What a Deal!"),
+    ("minecraft:adventure/voluntary_exile", "Voluntary Exile"),
+    (
+        "minecraft:adventure/hero_of_the_village",
+        "Hero of the Village",
+    ),
+    ("minecraft:adventure/totem_of_undying", "Postmortal"),
 ];
 
 pub fn advancement_title(key: &str) -> &'static str {
@@ -74,18 +81,22 @@ pub struct PlayerStats {
     pub times_slept: u64,
     pub dragons_slain: u64,
     pub pearls_thrown: u64,
+    pub trades_completed: u64,
+    pub raids_won: u64,
 }
 
 impl PlayerStats {
     pub fn format_summary(&self) -> String {
         format!(
-            "Mined: {} | Kills: {} | Deaths: {} | Dist: {}m | Dragons: {} | Pearls: {}",
+            "Mined: {} | Kills: {} | Deaths: {} | Dist: {}m | Dragons: {} | Pearls: {} | Trades: {} | Raids: {}",
             self.blocks_mined,
             self.mobs_killed,
             self.deaths,
             self.distance_cm / 100,
             self.dragons_slain,
             self.pearls_thrown,
+            self.trades_completed,
+            self.raids_won,
         )
     }
 }

@@ -623,8 +623,27 @@ pub use solara_protocol::packets::{
     BossBarOverlay, BossEventOp, DATA_COMPONENT_CUSTOM_NAME_ID, DATA_COMPONENT_DAMAGE_ID,
     DATA_COMPONENT_ENCHANTMENTS_ID, DATA_COMPONENT_GLINT_OVERRIDE_ID, DATA_COMPONENT_MAX_DAMAGE_ID,
     DATA_COMPONENT_POTION_CONTENTS_ID, DATA_COMPONENT_REPAIR_COST_ID,
-    DATA_COMPONENT_STORED_ENCHANTMENTS_ID, DATA_COMPONENT_TRIM_ID, encode_set_beacon,
+    DATA_COMPONENT_STORED_ENCHANTMENTS_ID, DATA_COMPONENT_TRIM_ID, encode_select_trade,
+    encode_set_beacon,
 };
+
+/// Wire representation of a single offer inside `ClientboundMerchantOffersPacket` (`0x35`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct MerchantOfferWireClient {
+    pub cost_a_item: u32,
+    pub cost_a_count: u8,
+    pub cost_b_item: Option<u32>,
+    pub cost_b_count: u8,
+    pub result_item: u32,
+    pub result_count: u8,
+    pub out_of_stock: bool,
+    pub uses: i32,
+    pub max_uses: i32,
+    pub xp_reward: i32,
+    pub special_price_diff: i32,
+    pub price_multiplier: f32,
+    pub demand: i32,
+}
 
 /// Rich decoded MC `26.3` `ItemStack` carrying damage, enchantments, repair cost, potion contents, trim, glint & custom name.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -1271,6 +1290,14 @@ pub enum PlayServerEvent {
         value: i16,
     },
     ContainerClose(i32),
+    MerchantOffers {
+        container_id: i32,
+        offers: Vec<MerchantOfferWireClient>,
+        villager_level: i32,
+        villager_xp: i32,
+        show_progress: bool,
+        can_restock: bool,
+    },
     BossEvent {
         uuid: Uuid,
         op: BossEventOp,
@@ -1847,6 +1874,69 @@ pub async fn handle_play_packet(
             let entity_id = r.read_i32()?;
             let status = r.read_i8()?;
             return Ok(PlayServerEvent::EntityEvent { entity_id, status });
+        }
+        s2c::MERCHANT_OFFERS => {
+            let mut r = PacketReader::new(&payload);
+            let container_id = r.read_varint()?;
+            let count = r.read_varint()?.clamp(0, 64) as usize;
+            let mut offers = Vec::with_capacity(count);
+            for _ in 0..count {
+                let cost_a_item = r.read_varint()?.max(0) as u32;
+                let cost_a_count = r.read_varint()?.clamp(0, 64) as u8;
+                let comp_a = r.read_varint()?.clamp(0, 64) as usize;
+                for _ in 0..comp_a {
+                    let _ = r.read_varint()?;
+                    let _ = r.read_varint()?;
+                }
+                let result = read_optional_item_stack_full(&mut r)?;
+                let has_b = r.read_bool()?;
+                let (cost_b_item, cost_b_count) = if has_b {
+                    let bid = r.read_varint()?.max(0) as u32;
+                    let bcnt = r.read_varint()?.clamp(0, 64) as u8;
+                    let comp_b = r.read_varint()?.clamp(0, 64) as usize;
+                    for _ in 0..comp_b {
+                        let _ = r.read_varint()?;
+                        let _ = r.read_varint()?;
+                    }
+                    (Some(bid), bcnt)
+                } else {
+                    (None, 0)
+                };
+                let out_of_stock = r.read_bool()?;
+                let uses = r.read_i32()?;
+                let max_uses = r.read_i32()?;
+                let xp_reward = r.read_i32()?;
+                let special_price_diff = r.read_i32()?;
+                let price_multiplier = r.read_f32()?;
+                let demand = r.read_i32()?;
+                offers.push(MerchantOfferWireClient {
+                    cost_a_item,
+                    cost_a_count,
+                    cost_b_item,
+                    cost_b_count,
+                    result_item: result.item_id,
+                    result_count: result.count,
+                    out_of_stock,
+                    uses,
+                    max_uses,
+                    xp_reward,
+                    special_price_diff,
+                    price_multiplier,
+                    demand,
+                });
+            }
+            let villager_level = r.read_varint()?;
+            let villager_xp = r.read_varint()?;
+            let show_progress = r.read_bool()?;
+            let can_restock = r.read_bool()?;
+            return Ok(PlayServerEvent::MerchantOffers {
+                container_id,
+                offers,
+                villager_level,
+                villager_xp,
+                show_progress,
+                can_restock,
+            });
         }
         s2c::SET_PLAYER_INVENTORY => {
             let mut r = PacketReader::new(&payload);

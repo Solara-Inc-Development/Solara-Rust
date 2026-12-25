@@ -15,11 +15,13 @@ use server_protocol::entities::{
 };
 use server_protocol::generated_packets;
 use server_protocol::survival::{
-    encode_block_destruction, encode_boss_event_progress, encode_boss_event_remove,
-    encode_container_set_data, encode_container_set_slot_full, encode_hurt_animation,
-    encode_level_event, encode_move_vehicle, encode_remove_mob_effect, encode_set_experience,
-    encode_set_health, encode_set_player_inventory_slot_full, encode_set_time_26_3,
-    encode_take_item_entity, encode_update_mob_effect,
+    BOSS_FLAG_CREATE_FOG, BOSS_FLAG_DARKEN_SCREEN, BOSS_FLAG_PLAY_MUSIC, BossBarColor,
+    BossBarOverlay, encode_block_destruction, encode_boss_event_add, encode_boss_event_name,
+    encode_boss_event_progress, encode_boss_event_remove, encode_container_set_data,
+    encode_container_set_slot_full, encode_entity_event, encode_hurt_animation, encode_level_event,
+    encode_move_vehicle, encode_remove_mob_effect, encode_set_experience, encode_set_health,
+    encode_set_player_inventory_slot_full, encode_set_time_26_3, encode_take_item_entity,
+    encode_update_mob_effect,
 };
 use server_world::farming::{inspect_crop_state, is_farmland_state, step_farming_random_tick};
 use server_world::terrain::worker_threads;
@@ -662,6 +664,66 @@ pub fn run_parallel_region_tick(
         state.world.broadcast_all(
             generated_packets::play::clientbound::BOSS_EVENT,
             encode_boss_event_remove(boss_uuid),
+        );
+    }
+    for (boss_uuid, title, progress) in outcome.raid_boss_adds {
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::BOSS_EVENT,
+            encode_boss_event_add(
+                boss_uuid,
+                &title,
+                progress,
+                BossBarColor::Red,
+                BossBarOverlay::Notched10,
+                BOSS_FLAG_DARKEN_SCREEN | BOSS_FLAG_PLAY_MUSIC | BOSS_FLAG_CREATE_FOG,
+            ),
+        );
+    }
+    for (boss_uuid, title, progress) in outcome.raid_boss_updates {
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::BOSS_EVENT,
+            encode_boss_event_progress(boss_uuid, progress),
+        );
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::BOSS_EVENT,
+            encode_boss_event_name(boss_uuid, &title),
+        );
+    }
+    for boss_uuid in outcome.raid_boss_removals {
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::BOSS_EVENT,
+            encode_boss_event_remove(boss_uuid),
+        );
+    }
+    for raider in outcome.spawned_raiders {
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::ADD_ENTITY,
+            encode_add_entity(
+                raider.entity_id,
+                raider.uuid,
+                raider.kind.protocol_entity_type(),
+                raider.position,
+                raider.yaw_deg,
+                0.0,
+            ),
+        );
+    }
+    for (pid, vitals) in outcome.totem_pops {
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::ENTITY_EVENT,
+            encode_entity_event(pid, 35),
+        );
+        state.world.send_direct(
+            pid,
+            generated_packets::play::clientbound::SET_HEALTH,
+            encode_set_health(vitals.health, vitals.food, vitals.saturation),
+        );
+    }
+    for (pid, title) in outcome.hero_awards {
+        state.world.send_direct(
+            pid,
+            generated_packets::play::clientbound::SYSTEM_CHAT,
+            encode_system_chat(&format!("Raid Victory! Earned {title}!"), false),
         );
     }
     for pearl in outcome.moved_pearls {

@@ -90,6 +90,18 @@ pub const fn entity_hitbox(entity_type: u32) -> (f32, f32) {
         generated_entities::id::SHULKER_BULLET => (0.3125, 0.3125),
         generated_entities::id::ENDERMAN => (0.6, 2.9),
         generated_entities::id::ENDERMITE => (0.4, 0.3),
+        generated_entities::id::VILLAGER
+        | generated_entities::id::WANDERING_TRADER
+        | generated_entities::id::ZOMBIE_VILLAGER
+        | generated_entities::id::PILLAGER
+        | generated_entities::id::VINDICATOR
+        | generated_entities::id::EVOKER
+        | generated_entities::id::WITCH => (0.6, 1.95),
+        generated_entities::id::IRON_GOLEM => (1.4, 2.7),
+        generated_entities::id::SNOW_GOLEM => (0.7, 1.9),
+        generated_entities::id::RAVAGER => (1.95, 2.2),
+        generated_entities::id::TRADER_LLAMA => (0.9, 1.87),
+        generated_entities::id::EVOKER_FANGS => (0.5, 0.8),
         _ => (0.8, 1.5),
     }
 }
@@ -517,6 +529,207 @@ pub const fn is_valid_beacon_primary(effect_id: u32, pyramid_level: u8) -> bool 
         generated_effects::id::RESISTANCE | generated_effects::id::JUMP_BOOST => pyramid_level >= 2,
         generated_effects::id::STRENGTH => pyramid_level >= 3,
         _ => false,
+    }
+}
+
+/// Official MC `26.3` `Registries.MENU` protocol ID for `minecraft:merchant`.
+pub const MENU_MERCHANT_ID: i32 = 19;
+
+/// Official MC `26.3` `Registries.VILLAGER_PROFESSION` (`0..=14`, 15 entries).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[repr(u8)]
+pub enum VillagerProfession {
+    #[default]
+    None = 0,
+    Armorer = 1,
+    Butcher = 2,
+    Cartographer = 3,
+    Cleric = 4,
+    Farmer = 5,
+    Fisherman = 6,
+    Fletcher = 7,
+    Leatherworker = 8,
+    Librarian = 9,
+    Mason = 10,
+    Nitwit = 11,
+    Shepherd = 12,
+    Toolsmith = 13,
+    Weaponsmith = 14,
+}
+
+impl VillagerProfession {
+    pub const ALL: [Self; 15] = [
+        Self::None,
+        Self::Armorer,
+        Self::Butcher,
+        Self::Cartographer,
+        Self::Cleric,
+        Self::Farmer,
+        Self::Fisherman,
+        Self::Fletcher,
+        Self::Leatherworker,
+        Self::Librarian,
+        Self::Mason,
+        Self::Nitwit,
+        Self::Shepherd,
+        Self::Toolsmith,
+        Self::Weaponsmith,
+    ];
+
+    pub const fn from_id(id: u8) -> Self {
+        match id {
+            1 => Self::Armorer,
+            2 => Self::Butcher,
+            3 => Self::Cartographer,
+            4 => Self::Cleric,
+            5 => Self::Farmer,
+            6 => Self::Fisherman,
+            7 => Self::Fletcher,
+            8 => Self::Leatherworker,
+            9 => Self::Librarian,
+            10 => Self::Mason,
+            11 => Self::Nitwit,
+            12 => Self::Shepherd,
+            13 => Self::Toolsmith,
+            14 => Self::Weaponsmith,
+            _ => Self::None,
+        }
+    }
+
+    pub const fn display_name(self) -> &'static str {
+        match self {
+            Self::None => "Villager",
+            Self::Armorer => "Armorer",
+            Self::Butcher => "Butcher",
+            Self::Cartographer => "Cartographer",
+            Self::Cleric => "Cleric",
+            Self::Farmer => "Farmer",
+            Self::Fisherman => "Fisherman",
+            Self::Fletcher => "Fletcher",
+            Self::Leatherworker => "Leatherworker",
+            Self::Librarian => "Librarian",
+            Self::Mason => "Mason",
+            Self::Nitwit => "Nitwit",
+            Self::Shepherd => "Shepherd",
+            Self::Toolsmith => "Toolsmith",
+            Self::Weaponsmith => "Weaponsmith",
+        }
+    }
+
+    pub const fn workstation_block_key(self) -> Option<&'static str> {
+        match self {
+            Self::Armorer => Some("minecraft:blast_furnace"),
+            Self::Butcher => Some("minecraft:smoker"),
+            Self::Cartographer => Some("minecraft:cartography_table"),
+            Self::Cleric => Some("minecraft:brewing_stand"),
+            Self::Farmer => Some("minecraft:composter"),
+            Self::Fisherman => Some("minecraft:barrel"),
+            Self::Fletcher => Some("minecraft:fletching_table"),
+            Self::Leatherworker => Some("minecraft:cauldron"),
+            Self::Librarian => Some("minecraft:lectern"),
+            Self::Mason => Some("minecraft:stonecutter"),
+            Self::Shepherd => Some("minecraft:loom"),
+            Self::Toolsmith => Some("minecraft:smithing_table"),
+            Self::Weaponsmith => Some("minecraft:grindstone"),
+            Self::None | Self::Nitwit => None,
+        }
+    }
+
+    pub fn from_workstation_key(key: &str) -> Option<Self> {
+        let short = key.strip_prefix("minecraft:").unwrap_or(key);
+        match short {
+            "blast_furnace" => Some(Self::Armorer),
+            "smoker" => Some(Self::Butcher),
+            "cartography_table" => Some(Self::Cartographer),
+            "brewing_stand" => Some(Self::Cleric),
+            "composter" => Some(Self::Farmer),
+            "barrel" => Some(Self::Fisherman),
+            "fletching_table" => Some(Self::Fletcher),
+            "cauldron" | "water_cauldron" | "lava_cauldron" | "powder_snow_cauldron" => {
+                Some(Self::Leatherworker)
+            }
+            "lectern" => Some(Self::Librarian),
+            "stonecutter" => Some(Self::Mason),
+            "loom" => Some(Self::Shepherd),
+            "smithing_table" => Some(Self::Toolsmith),
+            "grindstone" => Some(Self::Weaponsmith),
+            _ => None,
+        }
+    }
+
+    pub const fn robe_color(self) -> [u8; 4] {
+        match self {
+            Self::None => [124, 92, 64, 255],
+            Self::Armorer => [88, 92, 98, 255],
+            Self::Butcher => [186, 178, 170, 255],
+            Self::Cartographer => [198, 186, 152, 255],
+            Self::Cleric => [138, 62, 168, 255],
+            Self::Farmer => [168, 134, 72, 255],
+            Self::Fisherman => [76, 118, 132, 255],
+            Self::Fletcher => [146, 118, 76, 255],
+            Self::Leatherworker => [118, 78, 48, 255],
+            Self::Librarian => [192, 176, 156, 255],
+            Self::Mason => [132, 128, 124, 255],
+            Self::Nitwit => [68, 128, 68, 255],
+            Self::Shepherd => [174, 158, 138, 255],
+            Self::Toolsmith => [72, 76, 86, 255],
+            Self::Weaponsmith => [62, 62, 68, 255],
+        }
+    }
+
+    pub const fn can_trade(self) -> bool {
+        !matches!(self, Self::None | Self::Nitwit)
+    }
+}
+
+/// Official MC `26.3` `Registries.VILLAGER_TYPE` (`0..=6`, 7 biome outfits).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[repr(u8)]
+pub enum VillagerType {
+    Desert = 0,
+    Jungle = 1,
+    #[default]
+    Plains = 2,
+    Savanna = 3,
+    Snow = 4,
+    Swamp = 5,
+    Taiga = 6,
+}
+
+impl VillagerType {
+    pub const fn from_id(id: u8) -> Self {
+        match id {
+            0 => Self::Desert,
+            1 => Self::Jungle,
+            3 => Self::Savanna,
+            4 => Self::Snow,
+            5 => Self::Swamp,
+            6 => Self::Taiga,
+            _ => Self::Plains,
+        }
+    }
+
+    pub fn from_biome_key(biome_key: &str) -> Self {
+        let k = biome_key.strip_prefix("minecraft:").unwrap_or(biome_key);
+        if k.contains("desert") || k.contains("badlands") {
+            Self::Desert
+        } else if k.contains("jungle") {
+            Self::Jungle
+        } else if k.contains("savanna") {
+            Self::Savanna
+        } else if k.contains("snow")
+            || k.contains("ice")
+            || k.contains("frozen")
+            || k.contains("grove")
+        {
+            Self::Snow
+        } else if k.contains("swamp") {
+            Self::Swamp
+        } else if k.contains("taiga") {
+            Self::Taiga
+        } else {
+            Self::Plains
+        }
     }
 }
 

@@ -18,6 +18,8 @@ pub enum StructureKind {
     Igloo,
     WitchHut,
     RuinedPortal,
+    Village,
+    PillagerOutpost,
     DesertWell,
     WatchtowerRuin,
 }
@@ -34,6 +36,8 @@ impl StructureKind {
             Self::Igloo => "minecraft:igloo",
             Self::WitchHut => "minecraft:swamp_hut",
             Self::RuinedPortal => "minecraft:ruined_portal",
+            Self::Village => "minecraft:village",
+            Self::PillagerOutpost => "minecraft:pillager_outpost",
             Self::DesertWell => "minecraft:desert_well",
             Self::WatchtowerRuin => "minecraft:watchtower_ruin",
         }
@@ -94,6 +98,8 @@ pub fn surface_structure_in_chunk(
                 return Some(StructureKind::DesertTemple);
             } else if roll < 42 {
                 return Some(StructureKind::DesertWell);
+            } else if (42..56).contains(&roll) {
+                return Some(StructureKind::Village);
             }
         }
         OverworldBiome::Jungle | OverworldBiome::BambooJungle | OverworldBiome::SparseJungle => {
@@ -104,6 +110,8 @@ pub fn surface_structure_in_chunk(
         OverworldBiome::SnowyPlains | OverworldBiome::SnowyTaiga | OverworldBiome::IceSpikes => {
             if roll < 32 {
                 return Some(StructureKind::Igloo);
+            } else if (32..46).contains(&roll) {
+                return Some(StructureKind::Village);
             }
         }
         OverworldBiome::Swamp | OverworldBiome::MangroveSwamp => {
@@ -111,8 +119,21 @@ pub fn surface_structure_in_chunk(
                 return Some(StructureKind::WitchHut);
             }
         }
-        OverworldBiome::Plains | OverworldBiome::SunflowerPlains if roll < 24 => {
-            return Some(StructureKind::WatchtowerRuin);
+        OverworldBiome::Plains | OverworldBiome::SunflowerPlains => {
+            if roll < 18 {
+                return Some(StructureKind::WatchtowerRuin);
+            } else if (18..36).contains(&roll) {
+                return Some(StructureKind::Village);
+            } else if (36..48).contains(&roll) {
+                return Some(StructureKind::PillagerOutpost);
+            }
+        }
+        OverworldBiome::Savanna | OverworldBiome::Taiga => {
+            if roll < 18 {
+                return Some(StructureKind::Village);
+            } else if (18..28).contains(&roll) {
+                return Some(StructureKind::PillagerOutpost);
+            }
         }
         _ => {}
     }
@@ -767,4 +788,227 @@ pub fn place_desert_well(chunk: &mut WorldChunk, base_y: i32) {
             );
         }
     }
+}
+
+/// Stamps a modular Jigsaw-style biome Village chunk with central bell meeting well,
+/// gravel/sandstone path roads, villager house with bed + door + job workstation, and crop plot.
+pub fn place_village(chunk: &mut WorldChunk, base_y: i32, biome: OverworldBiome, seed: u64) {
+    let air = generated_blocks::default_state::AIR;
+    let (wall_blk, roof_blk, log_blk, path_blk) = match biome {
+        OverworldBiome::Desert => (
+            block_or("minecraft:sandstone", generated_blocks::default_state::SAND),
+            block_or(
+                "minecraft:cut_sandstone",
+                generated_blocks::default_state::SAND,
+            ),
+            block_or(
+                "minecraft:smooth_sandstone",
+                generated_blocks::default_state::SAND,
+            ),
+            block_or(
+                "minecraft:smooth_sandstone",
+                generated_blocks::default_state::SAND,
+            ),
+        ),
+        OverworldBiome::Savanna => (
+            block_or(
+                "minecraft:acacia_planks",
+                generated_blocks::default_state::OAK_PLANKS,
+            ),
+            block_or(
+                "minecraft:terracotta",
+                generated_blocks::default_state::COBBLESTONE,
+            ),
+            block_or(
+                "minecraft:acacia_log",
+                generated_blocks::default_state::OAK_LOG,
+            ),
+            block_or("minecraft:dirt_path", generated_blocks::default_state::DIRT),
+        ),
+        OverworldBiome::SnowyPlains | OverworldBiome::SnowyTaiga | OverworldBiome::IceSpikes => (
+            block_or(
+                "minecraft:spruce_planks",
+                generated_blocks::default_state::OAK_PLANKS,
+            ),
+            block_or(
+                "minecraft:snow_block",
+                generated_blocks::default_state::STONE,
+            ),
+            block_or(
+                "minecraft:spruce_log",
+                generated_blocks::default_state::OAK_LOG,
+            ),
+            block_or(
+                "minecraft:gravel",
+                generated_blocks::default_state::COBBLESTONE,
+            ),
+        ),
+        OverworldBiome::Taiga => (
+            block_or(
+                "minecraft:spruce_planks",
+                generated_blocks::default_state::OAK_PLANKS,
+            ),
+            generated_blocks::default_state::COBBLESTONE,
+            block_or(
+                "minecraft:spruce_log",
+                generated_blocks::default_state::OAK_LOG,
+            ),
+            block_or("minecraft:dirt_path", generated_blocks::default_state::DIRT),
+        ),
+        _ => (
+            generated_blocks::default_state::OAK_PLANKS,
+            generated_blocks::default_state::COBBLESTONE,
+            generated_blocks::default_state::OAK_LOG,
+            block_or("minecraft:dirt_path", generated_blocks::default_state::DIRT),
+        ),
+    };
+    let cobble = generated_blocks::default_state::COBBLESTONE;
+    let glass = block_or("minecraft:glass_pane", air);
+    let bed = block_or("minecraft:yellow_bed", wall_blk);
+    let torch = block_or(
+        "minecraft:torch",
+        generated_blocks::default_state::GLOWSTONE,
+    );
+    let bell = block_or("minecraft:bell", generated_blocks::default_state::GLOWSTONE);
+    let farmland = block_or("minecraft:farmland", generated_blocks::default_state::DIRT);
+    let wheat = block_or("minecraft:wheat", air);
+    let water = generated_blocks::default_state::WATER;
+
+    let workstations = [
+        "minecraft:composter",
+        "minecraft:blast_furnace",
+        "minecraft:smoker",
+        "minecraft:lectern",
+        "minecraft:smithing_table",
+        "minecraft:grindstone",
+        "minecraft:fletching_table",
+        "minecraft:cauldron",
+        "minecraft:cartography_table",
+        "minecraft:brewing_stand",
+        "minecraft:loom",
+        "minecraft:barrel",
+        "minecraft:stonecutter",
+    ];
+    let ws_idx =
+        (struct_hash(seed, chunk.pos.x, chunk.pos.z, 0x7111_A6E0) as usize) % workstations.len();
+    let workstation = block_or(workstations[ws_idx], wall_blk);
+
+    // Cross path road so adjacent village chunks link cleanly
+    for i in 0..16usize {
+        chunk.set_world_block(i, base_y, 7, path_blk);
+        chunk.set_world_block(i, base_y, 8, path_blk);
+        chunk.set_world_block(7, base_y, i, path_blk);
+        chunk.set_world_block(8, base_y, i, path_blk);
+    }
+
+    // House quadrant (2..=6, 2..=6)
+    for lz in 2..=6usize {
+        for lx in 2..=6usize {
+            chunk.set_world_block(lx, base_y, lz, cobble);
+            let corner = (lx == 2 || lx == 6) && (lz == 2 || lz == 6);
+            let wall = lx == 2 || lx == 6 || lz == 2 || lz == 6;
+            for dy in 1..=3 {
+                let door = lx == 4 && lz == 6 && dy <= 2;
+                let window = (lx == 2 || lx == 6) && lz == 4 && dy == 2;
+                let blk = if door {
+                    air
+                } else if window {
+                    glass
+                } else if corner {
+                    log_blk
+                } else if wall {
+                    wall_blk
+                } else {
+                    air
+                };
+                chunk.set_world_block(lx, base_y + dy, lz, blk);
+            }
+            chunk.set_world_block(lx, base_y + 4, lz, roof_blk);
+        }
+    }
+    chunk.set_world_block(3, base_y + 1, 3, bed);
+    chunk.set_world_block(5, base_y + 1, 3, workstation);
+    chunk.set_world_block(4, base_y + 3, 4, torch);
+
+    // Meeting plaza with village bell (11, base_y+2, 3)
+    chunk.set_world_block(11, base_y, 3, cobble);
+    chunk.set_world_block(11, base_y + 1, 3, cobble);
+    chunk.set_world_block(11, base_y + 2, 3, bell);
+
+    // Compact village farm plot (10..=14, 10..=14)
+    for lz in 10..=14usize {
+        for lx in 10..=14usize {
+            if lx == 12 && lz == 12 {
+                chunk.set_world_block(lx, base_y, lz, water);
+                chunk.set_world_block(lx, base_y + 1, lz, air);
+            } else {
+                chunk.set_world_block(lx, base_y, lz, farmland);
+                chunk.set_world_block(lx, base_y + 1, lz, wheat);
+            }
+        }
+    }
+    chunk.set_world_block(10, base_y + 1, 10, log_blk);
+    chunk.set_world_block(14, base_y + 1, 14, log_blk);
+}
+
+/// Stamps a Pillager Outpost watchtower (dark oak & cobblestone, fenced battlements, chest).
+pub fn place_pillager_outpost(chunk: &mut WorldChunk, base_y: i32) {
+    let dark_oak_log = block_or(
+        "minecraft:dark_oak_log",
+        generated_blocks::default_state::OAK_LOG,
+    );
+    let dark_oak_planks = block_or(
+        "minecraft:dark_oak_planks",
+        generated_blocks::default_state::OAK_PLANKS,
+    );
+    let dark_oak_fence = block_or("minecraft:dark_oak_fence", dark_oak_planks);
+    let cobble = generated_blocks::default_state::COBBLESTONE;
+    let chest = block_or("minecraft:chest", dark_oak_planks);
+    let lantern = block_or(
+        "minecraft:lantern",
+        generated_blocks::default_state::GLOWSTONE,
+    );
+    let air = generated_blocks::default_state::AIR;
+
+    for lz in 4..=10usize {
+        for lx in 4..=10usize {
+            chunk.set_world_block(lx, base_y, lz, cobble);
+            chunk.set_world_block(lx, base_y + 1, lz, cobble);
+            let corner = (lx == 4 || lx == 10) && (lz == 4 || lz == 10);
+            let wall = lx == 4 || lx == 10 || lz == 4 || lz == 10;
+            for dy in 2..=9 {
+                let is_floor = dy == 5 || dy == 9;
+                let door = lx == 7 && lz == 4 && (dy == 2 || dy == 3);
+                let blk = if is_floor {
+                    dark_oak_planks
+                } else if door {
+                    air
+                } else if corner {
+                    dark_oak_log
+                } else if wall && (dy == 2 || dy == 6) {
+                    dark_oak_planks
+                } else if wall && dy == 7 && (lx + lz).is_multiple_of(2) {
+                    dark_oak_fence
+                } else {
+                    air
+                };
+                chunk.set_world_block(lx, base_y + dy, lz, blk);
+            }
+            if wall {
+                chunk.set_world_block(lx, base_y + 10, lz, dark_oak_fence);
+            }
+            chunk.set_world_block(
+                lx,
+                base_y + 12,
+                lz,
+                if lx == 4 || lx == 10 || lz == 4 || lz == 10 {
+                    dark_oak_planks
+                } else {
+                    dark_oak_log
+                },
+            );
+        }
+    }
+    chunk.set_world_block(7, base_y + 10, 7, chest);
+    chunk.set_world_block(7, base_y + 11, 7, lantern);
 }

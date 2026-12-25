@@ -638,6 +638,19 @@ impl LoginCustomQueryAnswerC2s {
     }
 }
 
+/// Encodes `ServerboundSelectTradePacket` (`c2s::SELECT_TRADE = 0x34`).
+pub fn encode_select_trade(slot_index: i32) -> Vec<u8> {
+    let mut w = PacketWriter::with_capacity(5);
+    w.write_varint(slot_index.max(0));
+    w.into_inner()
+}
+
+/// Decodes `ServerboundSelectTradePacket` (`c2s::SELECT_TRADE = 0x34`).
+pub fn decode_select_trade(r: &mut PacketReader<'_>) -> ProtocolResult<i32> {
+    let idx = r.read_varint()?;
+    Ok(idx.max(0))
+}
+
 /// Decodes a JSON text-component disconnect reason into plain text.
 pub fn decode_disconnect_reason(r: &mut PacketReader<'_>) -> ProtocolResult<String> {
     let raw = r.read_string(262144)?;

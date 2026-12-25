@@ -21,6 +21,7 @@ pub enum MenuKind {
     Furnace,      // 14 = minecraft:furnace
     Grindstone,   // 15 = minecraft:grindstone
     Hopper,       // 16 = minecraft:hopper
+    Merchant,     // 19 = minecraft:merchant
     ShulkerBox,   // 20 = minecraft:shulker_box
     EnderChest,   // 2 = minecraft:generic_9x3 (per-player persistent)
     Smithing,     // 21 = minecraft:smithing
@@ -44,6 +45,7 @@ impl MenuKind {
             Self::Furnace => Some(14),
             Self::Grindstone => Some(15),
             Self::Hopper => Some(16),
+            Self::Merchant => Some(19),
             Self::ShulkerBox => Some(20),
             Self::Smithing => Some(21),
             Self::Smoker => Some(22),
@@ -67,6 +69,7 @@ impl MenuKind {
             Self::Furnace => "Furnace",
             Self::Grindstone => "Repair & Disenchant",
             Self::Hopper => "Item Hopper",
+            Self::Merchant => "Villager",
             Self::ShulkerBox => "Shulker Box",
             Self::Smithing => "Upgrade Gear",
             Self::Smoker => "Smoker",
@@ -85,9 +88,12 @@ impl MenuKind {
             Self::Enchantment => 38, // 0 item, 1 lapis, 2..29 main, 29..38 hotbar
             Self::BrewingStand => 41, // 0..3 bottles, 3 reagent, 4 fuel, 5..32 main, 32..41 hotbar
             Self::Smithing => 40, // 0 template, 1 base, 2 addition, 3 result, 4..31 main, 31..40 hotbar
-            Self::Anvil | Self::Grindstone | Self::Furnace | Self::Smoker | Self::BlastFurnace => {
-                39
-            } // 0..3 station slots, 3..30 main, 30..39 hotbar
+            Self::Anvil
+            | Self::Grindstone
+            | Self::Furnace
+            | Self::Smoker
+            | Self::BlastFurnace
+            | Self::Merchant => 39, // 0..3 station slots, 3..30 main, 30..39 hotbar
         }
     }
 
@@ -103,7 +109,12 @@ impl MenuKind {
             Self::Enchantment => 2,
             Self::BrewingStand => 5,
             Self::Smithing => 4,
-            Self::Anvil | Self::Grindstone | Self::Furnace | Self::Smoker | Self::BlastFurnace => 3,
+            Self::Anvil
+            | Self::Grindstone
+            | Self::Furnace
+            | Self::Smoker
+            | Self::BlastFurnace
+            | Self::Merchant => 3,
         }
     }
 }
@@ -786,7 +797,8 @@ impl<'a> WindowSlotView<'a> {
             | MenuKind::Grindstone
             | MenuKind::Furnace
             | MenuKind::Smoker
-            | MenuKind::BlastFurnace => {
+            | MenuKind::BlastFurnace
+            | MenuKind::Merchant => {
                 if slot < 3 {
                     self.container_slots.get(slot).copied().unwrap_or_default()
                 } else if slot < 30 {
@@ -915,7 +927,8 @@ impl<'a> WindowSlotView<'a> {
             | MenuKind::Grindstone
             | MenuKind::Furnace
             | MenuKind::Smoker
-            | MenuKind::BlastFurnace => {
+            | MenuKind::BlastFurnace
+            | MenuKind::Merchant => {
                 if slot < 3 {
                     if let Some(s) = self.container_slots.get_mut(slot) {
                         *s = val;
