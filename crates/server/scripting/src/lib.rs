@@ -4,6 +4,12 @@
 //! commands, MOTD overrides, and chat filters/macros without recompiling Rust, while keeping
 //! zero C toolchain dependencies across Windows and Linux builds.
 
+pub mod wasm_sandbox;
+
+pub use wasm_sandbox::{
+    MAX_WASM_BYTES, MAX_WASM_MEMORY_PAGES, WasmError, WasmModule, WasmPlugin, load_wasm_plugins,
+};
+
 use server_api::{ChatEvent, CommandEvent, PluginMeta, ServerPlugin, StatusPingEvent};
 use std::collections::HashMap;
 use std::fs;
@@ -305,5 +311,48 @@ mod tests {
         };
         plugin.on_chat(&mut chat);
         assert!(chat.cancelled);
+    }
+
+    #[test]
+    fn phase37_wasm_sandbox_executes_valid_module_and_blocks_unsafe_inputs() {
+        // Hand-assembled minimal valid WASM module:
+        // (module
+        //   (type (func (param i32 i32) (result i32)))
+        //   (func (export "add") (param i32 i32) (result i32)
+        //     local.get 0 local.get 1 i32.add)
+        //   (memory 1))
+        let wasm: Vec<u8> = vec![
+            0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00, // header
+            0x01, 0x07, 0x01, 0x60, 0x02, 0x7F, 0x7F, 0x01, 0x7F, // type section
+            0x03, 0x02, 0x01, 0x00, // func section
+            0x05, 0x03, 0x01, 0x00, 0x01, // memory section (min 1 page)
+            0x07, 0x07, 0x01, 0x03, b'a', b'd', b'd', 0x00, 0x00, // export "add"
+            0x0A, 0x09, 0x01, 0x07, 0x00, 0x20, 0x00, 0x20, 0x01, 0x6A, 0x0B, // code
+        ];
+        let manifest =
+            server_api::PluginManifestV2::sandboxed_default("wasm-add", "WasmAdd", "1.0.0");
+        let plugin = WasmPlugin::from_bytes(manifest, &wasm).expect("parse valid wasm");
+        assert_eq!(plugin.invoke_i32("add", &[19, 23]), Ok(Some(42)));
+        assert_eq!(
+            plugin.module().call_i32("add", &[1, 2], 1),
+            Err(WasmError::OutOfFuel)
+        );
+        assert_eq!(
+            WasmModule::parse(&[0xDE, 0xAD], 4).unwrap_err(),
+            WasmError::InvalidHeader
+        );
+
+        // Disallow non-solara host import ("wasi_snapshot_preview1::fd_write")
+        let bad_import: Vec<u8> = vec![
+            0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00, // header
+            0x02, 0x0E, 0x01, // import section len=14, count=1
+            0x04, b'w', b'a', b's', b'i', // module "wasi"
+            0x05, b'w', b'r', b'i', b't', b'e', // name "write"
+            0x00, 0x00, // func import type 0
+        ];
+        assert!(matches!(
+            WasmModule::parse(&bad_import, 4),
+            Err(WasmError::DisallowedImport { .. })
+        ));
     }
 }

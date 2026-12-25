@@ -9,7 +9,7 @@
 [![CI](https://github.com/Solara-Inc-Development/Solara-Rust/actions/workflows/ci.yml/badge.svg)](https://github.com/Solara-Inc-Development/Solara-Rust/actions/workflows/ci.yml)
 [![Rust](https://img.shields.io/badge/Rust-1.88%2B%20(2024%20Edition)-orange?logo=rust)](https://www.rust-lang.org/)
 [![Minecraft](https://img.shields.io/badge/MC%20Java-26.3%20(Protocol%20777)-2ea44f)](./PHASES.md)
-[![Progress](https://img.shields.io/badge/Roadmap-Phases%200--36%20Done-3b82f6)](./ROADMAP.md)
+[![Progress](https://img.shields.io/badge/Roadmap-Phases%200--37%20Done-3b82f6)](./ROADMAP.md)
 [![Platforms](https://img.shields.io/badge/Platforms-Linux%20%7C%20Windows-6366f1)](./.github/workflows/release.yml)
 [![License](https://img.shields.io/badge/License-GPL--3.0--only-blue)](./LICENSE)
 
@@ -42,13 +42,13 @@ Run **`solara-server`** standalone to host multiplayer worlds, or launch **`sola
 
 ## Implemented Highlights
 
-Currently at **Stage 5 In Progress (`Phases 0–36` done)** with **`169/169` tests passing** and zero Clippy warnings:
+Currently at **Stage 5 Complete (`Phases 0–37` done)** with **`171/171` tests passing** and zero Clippy warnings:
 
 - **Protocol, Auth & Proxies** — MC `26.3` (`777`) Status/Config/Play state machines, RSA + Mojang session auth + `AES-128-CFB8` encryption, Velocity modern (HMAC-SHA256) & BungeeCord IP forwarding, `32` synced registries, `773` network tags, bounded frames, rate limits, and ACLs (`ops.json`, `whitelist.json`, bans).
 - **World, Biomes & Structures** — Multi-dimension engine (`Overworld` `Y=-64..320`, `the_nether` `Y=0..256`, `the_end` `Y=0..256`), shared `67`-biome registry & 6D multi-noise router (`56` Overworld biomes incl. `cherry_grove`, `pale_garden`, `dappled_forest` & cave biomes in `4x4x4` palettes), Villages, Pillager Outposts, Woodland Mansions, Ancient Cities, Ocean Monuments, Shipwrecks, Ruined Portals, Strongholds, Trial Chambers, Nether Fortresses/Bastions, End Cities/Ships, BFS sky/block lighting, async Anvil `.mca`, cellular water/lava fluids, and crop farming.
 - **Native GPU Renderer & Audio (`solara-client`)** — `wgpu` + `winit` pipeline with single-VBO mega-buffer (`multi_draw_indexed_indirect`), dual-path `rayon` mesher (2D greedy opaque + JSON block models + sloped fluids), stitched `.mcmeta` animated atlas, smooth lighting/AO, `BiomeColormaps` & ambient biome particles, Nether/End skies & fog, pulsing `DARKNESS` vignette, portal overlay, scrolling enchantment glint (`glint.wgsl`), pure-Rust `.ogg` Vorbis spatial audio (`32` voices), `64x64` skins/capes, and articulated 3D mob/boss models.
 - **Progression, Redstone & Automation** — Mining hardness/tool tiers/`0..=9` crack overlays, runtime datapacks (`1,669` recipes, `1,187` loot tables, `236` item tags), interactive container GUIs (Crafting, Chests, Furnaces, Enchanting, Anvil, Grindstone, Brewing, Smithing + armor trims, Beacon, Merchant trading, Hopper, Dispenser/Dropper, Crafter, Shulker Box), `40` effects/`46` potions, Vehicles/Mounts/Fishing, Wither & Ender Dragon bosses, Outer End/Elytra/Advancements/Hardcore/Spectator, full Redstone signal graph, Pistons (`12`-block solver), Explosions/Falling Blocks/Armor Stands, Raids/Totem, Conduits/Tridents, Sculk/Warden, Vaults/Breeze/Bogged/Wind Charges & Mace.
-- **Extensibility (`solara-server`)** — Native Rust `ServerPlugin` API (`server-api`), zero-C `.lua` scripting (`server-scripting`), `/tps` region profiler, and core admin commands (`/raid`, `/treasure`, `/advancements`, `/stats`, `/world`, and more).
+- **Extensibility (`solara-server`)** — Native Rust `ServerPlugin` API + Plugin SDK v2 (`PermissionSet`, `MultiWorldHost`), zero-C `.lua` scripting & sandboxed pure-Rust `.wasm` runtime (`server-scripting`), `/tps` region profiler, custom datapack `/reload` + `.mcfunction`, and core admin commands.
 
 See [`FEATURES.md`](./FEATURES.md) for the complete checklist.
 
@@ -182,8 +182,8 @@ Every phase ships **both** `solara-server` and `solara-client` together in a sin
 | **Stage 2** | `19–25` | Brewing, vehicles/mounts/fishing, The Nether, Shared Core Extraction, Wither/Smithing/Beacons, The End & Dragon, Outer End & Elytra | **Done** |
 | **Stage 3** | `26–28` | Redstone signal graph, pistons (`12`-block solver), hoppers/crafter, explosions & physics entities | **Done** |
 | **Stage 4** | `29–33` | Multi-noise `50+` biomes, core structures, villages/raids, ocean monuments, Deep Dark/Warden & Trial Chambers | **Done** |
-| **Stage 5** | `34–37` | All `161` entities & `128` particles, utility blocks, creative/Brigadier/HUD, resource packs/i18n & sandboxed WASM Plugin SDK v2 | **In Progress (`34–36` Done)** |
-| **Stage 6** | `38–40` | SIMD server/client optimization, differential parity/fuzzing, tagged `v0.1.0` releases & `solara-launcher` wiring | Planned |
+| **Stage 5** | `34–37` | All `161` entities & `128` particles, utility blocks, creative/Brigadier/HUD, resource packs/i18n & sandboxed WASM Plugin SDK v2 | **Done** |
+| **Stage 6** | `38–40` | SIMD server/client optimization, differential parity/fuzzing, tagged `v0.1.0` releases & `solara-launcher` wiring | **Next** |
 
 ---
 

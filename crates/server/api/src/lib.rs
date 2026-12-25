@@ -4,6 +4,13 @@
 //! plugin ecosystem can intercept server pings, authentication, chat, block mutations, custom
 //! commands, and Folia-style region tick summaries without stalling server ticks.
 
+pub mod sdk_v2;
+
+pub use sdk_v2::{
+    HostAccessError, MultiWorldHost, PLUGIN_SDK_V2_API_VERSION, PermissionSet, PluginHostContext,
+    PluginManifestV2, PluginPermission,
+};
+
 use uuid::Uuid;
 
 /// Metadata describing a loaded Solara-Server plugin.
@@ -300,5 +307,80 @@ mod tests {
         mgr.fire_command(&mut cmd);
         assert!(cmd.handled);
         assert_eq!(cmd.response_lines, vec!["Pong from SolaraGuard!"]);
+    }
+
+    #[test]
+    fn phase37_sdk_v2_permissions_and_multiworld_host_enforced() {
+        struct MockWorlds {
+            last_msg: Option<String>,
+            blocks: std::collections::HashMap<(String, i32, i32, i32), u32>,
+        }
+        impl MultiWorldHost for MockWorlds {
+            fn list_worlds(&self) -> Vec<String> {
+                vec!["minecraft:overworld".into(), "minecraft:the_nether".into()]
+            }
+            fn get_block(
+                &self,
+                world: &str,
+                x: i32,
+                y: i32,
+                z: i32,
+            ) -> Result<u32, HostAccessError> {
+                Ok(*self.blocks.get(&(world.to_string(), x, y, z)).unwrap_or(&0))
+            }
+            fn set_block(
+                &mut self,
+                world: &str,
+                x: i32,
+                y: i32,
+                z: i32,
+                state_id: u32,
+            ) -> Result<(), HostAccessError> {
+                self.blocks.insert((world.to_string(), x, y, z), state_id);
+                Ok(())
+            }
+            fn broadcast(&mut self, _world: &str, message: &str) -> Result<(), HostAccessError> {
+                self.last_msg = Some(message.to_string());
+                Ok(())
+            }
+            fn teleport_player(
+                &mut self,
+                _player_uuid: Uuid,
+                _world: &str,
+                _x: f64,
+                _y: f64,
+                _z: f64,
+            ) -> Result<(), HostAccessError> {
+                Ok(())
+            }
+        }
+
+        let mut host = MockWorlds {
+            last_msg: None,
+            blocks: Default::default(),
+        };
+        let mut perms = PermissionSet::deny_all();
+        assert_eq!(
+            PluginHostContext::new(&perms, &mut host).list_worlds(),
+            Err(HostAccessError::PermissionDenied(
+                PluginPermission::MultiWorld
+            ))
+        );
+        perms
+            .grant(PluginPermission::ReadWorld)
+            .grant(PluginPermission::ModifyWorld)
+            .grant(PluginPermission::MultiWorld)
+            .grant(PluginPermission::ChatBroadcast);
+        let mut ctx = PluginHostContext::new(&perms, &mut host);
+        assert_eq!(ctx.list_worlds().unwrap().len(), 2);
+        ctx.set_block("minecraft:the_nether", 0, 64, 0, 42).unwrap();
+        assert_eq!(ctx.get_block("minecraft:the_nether", 0, 64, 0), Ok(42));
+        ctx.broadcast("minecraft:overworld", "Hi").unwrap();
+        assert_eq!(
+            ctx.teleport_player(Uuid::nil(), "minecraft:overworld", 0.0, 64.0, 0.0),
+            Err(HostAccessError::PermissionDenied(
+                PluginPermission::PlayerTeleport
+            ))
+        );
     }
 }
