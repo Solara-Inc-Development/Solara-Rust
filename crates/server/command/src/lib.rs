@@ -1,11 +1,16 @@
 //! Brigadier-style command catalog and `Tab` auto-completion engine for Solara-Server.
 
 pub mod brigadier;
+pub mod functions;
 pub mod systems;
 
 pub use brigadier::{
     ArgParser, BrigadierNode, BrigadierNodeKind, BrigadierTree, NODE_ARGUMENT, NODE_EXECUTABLE,
     NODE_LITERAL, NODE_REDIRECT, NODE_ROOT, build_default_brigadier_tree,
+};
+pub use functions::{
+    FunctionError, FunctionRegistry, MAX_COMMANDS_PER_FUNCTION, MAX_FUNCTION_CALL_DEPTH,
+    McFunction, PackMeta, ReloadSummary, parse_pack_mcmeta,
 };
 pub use systems::{
     BossBarSystem, CustomBossBar, DisplaySlot, PlayerTeam, ScoreObjective, ScoreboardSystem,
@@ -520,5 +525,52 @@ mod tests {
             wb.tick();
         }
         assert!((wb.diameter - 200.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn phase36_datapack_reload_and_mcfunction_recursion_guard_work() {
+        let dir = std::env::temp_dir().join(format!("solara-p36-dp-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let fn_dir = dir.join("demo/data/demo/function");
+        let tag_dir = dir.join("demo/data/demo/tags/function");
+        std::fs::create_dir_all(&fn_dir).expect("mkdir fn");
+        std::fs::create_dir_all(&tag_dir).expect("mkdir tag");
+        std::fs::write(
+            dir.join("demo/pack.mcmeta"),
+            r#"{"pack":{"pack_format":48,"description":"Demo Pack"}}"#,
+        )
+        .expect("mcmeta");
+        std::fs::write(
+            fn_dir.join("greet.mcfunction"),
+            "# comment\nsay hello\nfunction demo:sub\n",
+        )
+        .expect("greet");
+        std::fs::write(fn_dir.join("sub.mcfunction"), "/say nested\n").expect("sub");
+        std::fs::write(tag_dir.join("load.json"), r#"{"values":["demo:greet"]}"#)
+            .expect("load tag");
+
+        let mut reg = FunctionRegistry::default();
+        let summary = reg.reload_from_dir(&dir);
+        assert_eq!(summary.packs_loaded, 1);
+        assert_eq!(summary.functions_loaded, 2);
+        assert_eq!(summary.load_entries, 1);
+
+        let mut ran = Vec::new();
+        let n = reg
+            .execute("demo:greet", &mut |cmd| {
+                ran.push(cmd.to_string());
+                true
+            })
+            .expect("exec");
+        assert_eq!(n, 2);
+        assert_eq!(ran, vec!["say hello", "say nested"]);
+
+        // Infinite recursion must stop cleanly with MaxDepthExceeded
+        reg.insert_function("demo:loop", "function demo:loop\n");
+        assert_eq!(
+            reg.execute("demo:loop", &mut |_| true),
+            Err(FunctionError::MaxDepthExceeded)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

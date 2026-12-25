@@ -266,5 +266,16 @@ pub fn build_default_brigadier_tree() -> BrigadierTree {
     tree.add_argument(wb_center, "pos", ArgParser::BlockPos, true);
     tree.add_literal(wb, "get", true);
 
+    // Phase 36: Reload / Function / Datapack sub-trees
+    tree.add_literal(r, "reload", true);
+    let func = tree.add_literal(r, "function", false);
+    tree.add_argument(func, "name", ArgParser::ResourceLocation, true);
+    let dp = tree.add_literal(r, "datapack", false);
+    tree.add_literal(dp, "list", true);
+    for act in ["enable", "disable"] {
+        let a = tree.add_literal(dp, act, false);
+        tree.add_argument(a, "name", ArgParser::StringWord, true);
+    }
+
     tree
 }

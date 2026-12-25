@@ -10,9 +10,14 @@ pub mod frame;
 pub mod generated_packets;
 pub mod nbt;
 pub mod packets;
+pub mod resource_pack;
 pub mod varint;
 
 pub use error::{ProtocolError, ProtocolResult};
+pub use resource_pack::{
+    ResourcePackPush, ResourcePackResponse, ResourcePackStatus, is_safe_resource_pack_url,
+    is_valid_sha1_hex,
+};
 
 /// Targeted Minecraft: Java Edition version name.
 pub const MINECRAFT_VERSION: &str = "26.3";

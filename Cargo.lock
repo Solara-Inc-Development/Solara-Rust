@@ -506,7 +506,9 @@ name = "client-ui"
 version = "0.1.0-alpha.1"
 dependencies = [
  "bytemuck",
+ "serde_json",
  "solara-data",
+ "uuid",
 ]
 
 [[package]]
@@ -2680,6 +2682,7 @@ dependencies = [
 name = "server-command"
 version = "0.1.0-alpha.1"
 dependencies = [
+ "serde_json",
  "solara-protocol",
  "uuid",
 ]

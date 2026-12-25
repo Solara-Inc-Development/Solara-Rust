@@ -3,6 +3,7 @@
 
 pub mod font;
 pub mod hud_layout;
+pub mod i18n;
 pub mod menus;
 pub mod options;
 
@@ -24,6 +25,7 @@ pub use hud_layout::{
     format_enchantment_line, hit_test_container_extra, hit_test_container_slot,
     hit_test_recipe_book, is_inside_container_panel, is_inside_recipe_book_panel,
 };
+pub use i18n::{LanguageCatalog, ResourcePackEntry, ResourcePackStack, ServerPackPrompt};
 pub use menus::{
     AppScreen, MenuHitAction, MenuState, OptionsTab, build_menu_ui_vertices, hit_test_menu,
     hit_test_pause_menu,
@@ -36,6 +38,44 @@ pub use options::{
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn phase36_i18n_resource_pack_stack_and_unicode_glyphs_work() {
+        let mut lang = LanguageCatalog::default();
+        assert_eq!(lang.translate("menu.singleplayer"), "Singleplayer");
+        let n = lang
+            .load_json_overlay(
+                "es_es",
+                r#"{"menu.singleplayer":"Un jugador","chat.hello":"Hola %s!"}"#,
+            )
+            .expect("load lang");
+        assert_eq!(n, 2);
+        assert_eq!(lang.translate("menu.singleplayer"), "Un jugador");
+        assert_eq!(
+            lang.translate_fmt("chat.hello", &["Solara"]),
+            "Hola Solara!"
+        );
+
+        let mut packs = ResourcePackStack::default();
+        packs.add_pack("base", "Base", "Default", true);
+        packs.add_pack("hd", "HD Pack", "High-res", false);
+        assert!(packs.toggle("hd"));
+        assert!(packs.move_up("hd"));
+        assert_eq!(packs.active_pack_ids(), vec!["hd", "base"]);
+        assert!(packs.trigger_hot_reload() >= 3);
+
+        let prompt = ServerPackPrompt {
+            uuid: uuid::Uuid::new_v4(),
+            url: "https://example.com/pack.zip".into(),
+            required: false,
+            message: "Install server pack?".into(),
+        };
+        assert!(!prompt.url.is_empty());
+
+        assert_ne!(font::glyph_5x7('é'), font::glyph_5x7(' '));
+        assert_ne!(font::glyph_5x7('★'), font::glyph_5x7(' '));
+        assert_ne!(font::glyph_5x7('日'), font::glyph_5x7(' '));
+    }
 
     #[test]
     fn phase35_hud_scoreboard_titles_tab_list_border_and_creative_render() {
