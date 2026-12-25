@@ -540,6 +540,51 @@ pub fn broadcast_horse_armor_sound(world: &LiveWorld, mob_eid: i32) {
     );
 }
 
+pub fn broadcast_redstone_click_sound(
+    world: &LiveWorld,
+    bare: &str,
+    powered: bool,
+    pos: (i32, i32, i32),
+) {
+    let (sid, pitch) = match bare {
+        "lever" => (sound_id::BLOCK_LEVER_CLICK, if powered { 0.6 } else { 0.5 }),
+        "comparator" => (
+            sound_id::BLOCK_COMPARATOR_CLICK,
+            if powered { 0.55 } else { 0.5 },
+        ),
+        "repeater" => (sound_id::BLOCK_STONE_BUTTON_CLICK_ON, 0.9),
+        b if b.ends_with("_button") => {
+            let is_stone = matches!(b, "stone_button" | "polished_blackstone_button");
+            match (is_stone, powered) {
+                (true, true) => (sound_id::BLOCK_STONE_BUTTON_CLICK_ON, 0.6),
+                (true, false) => (sound_id::BLOCK_STONE_BUTTON_CLICK_OFF, 0.5),
+                (false, true) => (sound_id::BLOCK_WOODEN_BUTTON_CLICK_ON, 0.6),
+                (false, false) => (sound_id::BLOCK_WOODEN_BUTTON_CLICK_OFF, 0.5),
+            }
+        }
+        _ => return,
+    };
+    broadcast_pos_sound(
+        world,
+        sid,
+        SoundSource::Blocks,
+        [pos.0 as f64 + 0.5, pos.1 as f64 + 0.5, pos.2 as f64 + 0.5],
+        0.3,
+        pitch,
+    );
+}
+
+pub fn broadcast_torch_burnout_sound(world: &LiveWorld, pos: (i32, i32, i32)) {
+    broadcast_pos_sound(
+        world,
+        sound_id::BLOCK_REDSTONE_TORCH_BURNOUT,
+        SoundSource::Blocks,
+        [pos.0 as f64 + 0.5, pos.1 as f64 + 0.5, pos.2 as f64 + 0.5],
+        0.5,
+        2.0,
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

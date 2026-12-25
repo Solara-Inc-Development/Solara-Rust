@@ -142,7 +142,13 @@ impl ClientWorldMap {
                 | "powered_rail"
                 | "detector_rail"
                 | "activator_rail"
-        ) {
+                | "redstone_wire"
+                | "lever"
+                | "repeater"
+                | "comparator"
+        ) || bare.ends_with("_button")
+            || bare.ends_with("_pressure_plate")
+        {
             return false;
         }
         if ((bare.ends_with("_door") && !bare.ends_with("_trapdoor"))

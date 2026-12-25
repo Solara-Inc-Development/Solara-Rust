@@ -3779,6 +3779,14 @@ async fn handle_play(
                                             encode_block_update(bx, by, bz, post_break_state),
                                         );
                                         state.world.schedule_fluid_and_neighbors((bx, by, bz));
+                                        for (wpos, wst) in
+                                            state.world.notify_redstone_update((bx, by, bz))
+                                        {
+                                            state.world.broadcast_all(
+                                                s2c::BLOCK_UPDATE,
+                                                encode_block_update(wpos.0, wpos.1, wpos.2, wst),
+                                            );
+                                        }
                                         // Cascade-clear connected Nether Portal interior when obsidian or portal breaks.
                                         if server_world::portal::is_obsidian(old_state)
                                             || server_world::portal::is_nether_portal(old_state)
@@ -4404,6 +4412,32 @@ async fn handle_play(
                                     .await?;
                                     continue;
                                 } else if !is_sneaking
+                                    && let Some(rs_edits) = state
+                                        .world
+                                        .toggle_redstone_block(use_pkt.pos, clicked_state)
+                                {
+                                    let powered = rs_edits.first().is_some_and(|&(_, st)| {
+                                        server_world::redstone::is_powered_prop(st)
+                                    });
+                                    crate::sounds::broadcast_redstone_click_sound(
+                                        state.world,
+                                        clicked_bare,
+                                        powered,
+                                        use_pkt.pos,
+                                    );
+                                    for (epos, est) in rs_edits {
+                                        state.world.broadcast_all(
+                                            s2c::BLOCK_UPDATE,
+                                            encode_block_update(epos.0, epos.1, epos.2, est),
+                                        );
+                                    }
+                                    conn.send_packet(
+                                        s2c::BLOCK_CHANGED_ACK,
+                                        &encode_block_changed_ack(use_pkt.sequence),
+                                    )
+                                    .await?;
+                                    continue;
+                                } else if !is_sneaking
                                     && let Some(toggle_edits) =
                                         server_world::placement::toggle_interactive_block(
                                             use_pkt.pos,
@@ -4943,6 +4977,16 @@ async fn handle_play(
                                                         encode_block_update(epos.0, epos.1, epos.2, est),
                                                     );
                                                     state.world.schedule_fluid_and_neighbors(epos);
+                                                    for (wpos, wst) in
+                                                        state.world.notify_redstone_update(epos)
+                                                    {
+                                                        state.world.broadcast_all(
+                                                            s2c::BLOCK_UPDATE,
+                                                            encode_block_update(
+                                                                wpos.0, wpos.1, wpos.2, wst,
+                                                            ),
+                                                        );
+                                                    }
                                                     if server_world::lighting::block_emission(est) > 0 {
                                                         relight_chunks.insert(ChunkPos {
                                                             x: epos.0.div_euclid(16),
@@ -5139,6 +5183,16 @@ async fn handle_play(
                                     ),
                                 )
                                 .await?;
+                                if let Some(bpos) =
+                                    state.world.open_container_block_pos(entity_id)
+                                {
+                                    for (wpos, wst) in state.world.notify_redstone_update(bpos) {
+                                        state.world.broadcast_all(
+                                            s2c::BLOCK_UPDATE,
+                                            encode_block_update(wpos.0, wpos.1, wpos.2, wst),
+                                        );
+                                    }
+                                }
                                 for (prop_id, val) in res.extra_data {
                                     conn.send_packet(
                                         s2c::CONTAINER_SET_DATA,
@@ -5244,6 +5298,16 @@ async fn handle_play(
                                     ),
                                 )
                                 .await?;
+                                if let Some(bpos) =
+                                    state.world.open_container_block_pos(entity_id)
+                                {
+                                    for (wpos, wst) in state.world.notify_redstone_update(bpos) {
+                                        state.world.broadcast_all(
+                                            s2c::BLOCK_UPDATE,
+                                            encode_block_update(wpos.0, wpos.1, wpos.2, wst),
+                                        );
+                                    }
+                                }
                                 for (prop_id, val) in res.extra_data {
                                     conn.send_packet(
                                         s2c::CONTAINER_SET_DATA,

@@ -12,6 +12,7 @@ pub mod mining;
 pub mod nether;
 pub mod placement;
 pub mod portal;
+pub mod redstone;
 pub mod structures;
 pub mod terrain;
 

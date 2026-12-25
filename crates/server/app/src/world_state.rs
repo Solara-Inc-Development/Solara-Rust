@@ -38,6 +38,11 @@ use server_world::portal::{
     NETHER_SEARCH_RADIUS, OVERWORLD_SEARCH_RADIUS, PortalAxis, build_safe_portal_ops,
     is_nether_portal,
 };
+use server_world::redstone::{
+    RedstoneEngine, RedstoneQuery, TARGET_ARROW_DELAY, is_daylight_detector, is_pressure_plate,
+    is_redstone_wire, is_target_block, propagate_wire_network, set_block_power_prop,
+    target_power_from_distance, toggle_redstone_component,
+};
 use server_world::structures::stronghold_portal_pos;
 use server_world::terrain::{TerrainGenerator, worker_threads};
 use server_world::{ChunkPos, DimensionKind, WorldChunk, generated_blocks};
@@ -303,6 +308,14 @@ pub struct FluidWorldTickOutcome {
     pub washed_drops: Vec<((i32, i32, i32), u32)>,
 }
 
+#[derive(Debug, Default)]
+pub struct RedstoneWorldTickOutcome {
+    pub block_changes: Vec<((i32, i32, i32), u32)>,
+    pub relight_chunks: Vec<ChunkPos>,
+    pub burnout_torches: Vec<(i32, i32, i32)>,
+    pub door_toggles: Vec<((i32, i32, i32), &'static str, u32)>,
+}
+
 #[derive(Debug, Clone)]
 pub struct BrewingSyncUpdate {
     pub player_id: i32,
@@ -400,6 +413,7 @@ pub struct LiveWorld {
     dragon_fight: RwLock<Option<EnderDragonFight>>,
     mount_chests: RwLock<HashMap<i32, [ItemStack; 15]>>,
     fluid_queue: std::sync::Mutex<FluidTickQueue>,
+    redstone: std::sync::Mutex<RedstoneEngine>,
     raining: AtomicBool,
     game_time: AtomicI64,
     day_time: AtomicI64,
@@ -581,6 +595,7 @@ impl LiveWorld {
             dragon_fight: RwLock::new(dragon_fight),
             mount_chests: RwLock::new(HashMap::new()),
             fluid_queue: std::sync::Mutex::new(FluidTickQueue::new()),
+            redstone: std::sync::Mutex::new(RedstoneEngine::new()),
             raining: AtomicBool::new(false),
             game_time: AtomicI64::new(0),
             day_time: AtomicI64::new(1000),
@@ -997,6 +1012,277 @@ impl LiveWorld {
             }
         }
         false
+    }
+
+    /// Reads Vanilla analog comparator power (`0..=15`) from a container block entity at `pos`.
+    pub fn container_comparator_power(&self, pos: (i32, i32, i32)) -> Option<u8> {
+        use server_world::redstone::comparator_level_from_slots;
+        if let Some(chest) = self.chests.read().expect("chests lock").get(&pos) {
+            return Some(comparator_level_from_slots(
+                chest.slots.iter().map(|s| (u32::from(s.count), 64)),
+            ));
+        }
+        if let Some(f) = self.furnaces.read().expect("furnaces lock").get(&pos) {
+            return Some(comparator_level_from_slots([
+                (u32::from(f.input.count), 64),
+                (u32::from(f.fuel.count), 64),
+                (u32::from(f.output.count), 64),
+            ]));
+        }
+        if let Some(b) = self
+            .brewing_stands
+            .read()
+            .expect("brewing_stands lock")
+            .get(&pos)
+        {
+            return Some(comparator_level_from_slots(
+                b.items.iter().map(|s| (u32::from(s.count), 64)),
+            ));
+        }
+        if let Some(sb) = self
+            .shulker_boxes
+            .read()
+            .expect("shulker_boxes lock")
+            .get(&pos)
+        {
+            return Some(comparator_level_from_slots(
+                sb.iter().map(|s| (u32::from(s.count), 64)),
+            ));
+        }
+        None
+    }
+
+    /// Registers a placed/broken block with the redstone tracker and schedules updates around `pos`.
+    /// Immediately updates connected `redstone_wire` networks and returns changed wire states.
+    pub fn notify_redstone_update(&self, pos: (i32, i32, i32)) -> Vec<((i32, i32, i32), u32)> {
+        let now = self.game_time.load(Ordering::Relaxed).max(0) as u64;
+        let cur_st = self.get_block(pos.0, pos.1, pos.2);
+        let mut wire_seeds = Vec::new();
+        for dx in -1i32..=1 {
+            for dy in -1i32..=1 {
+                for dz in -1i32..=1 {
+                    if dx.abs() + dy.abs() + dz.abs() > 2 {
+                        continue;
+                    }
+                    let p = (pos.0 + dx, pos.1 + dy, pos.2 + dz);
+                    if is_redstone_wire(self.get_block(p.0, p.1, p.2)) {
+                        wire_seeds.push(p);
+                    }
+                }
+            }
+        }
+        let cmp_snapshot = {
+            let mut rs = self.redstone.lock().expect("redstone lock");
+            rs.register_if_tracked(pos, cur_st);
+            rs.schedule_around(pos, now, &|x, y, z| self.get_block(x, y, z));
+            rs.comparator_power.clone()
+        };
+        if wire_seeds.is_empty() {
+            return Vec::new();
+        }
+        let wire_edits = propagate_wire_network(
+            &wire_seeds,
+            &|x, y, z| self.get_block(x, y, z),
+            &cmp_snapshot,
+        );
+        let mut applied = Vec::with_capacity(wire_edits.len());
+        for (epos, est) in wire_edits {
+            if self.set_block(epos.0, epos.1, epos.2, est) {
+                applied.push((epos, est));
+                self.redstone
+                    .lock()
+                    .expect("redstone lock")
+                    .schedule_around(epos, now, &|x, y, z| self.get_block(x, y, z));
+            }
+        }
+        applied
+    }
+
+    /// Right-click toggle handler for `lever`, `*_button`, `repeater`, `comparator`, and `daylight_detector`.
+    pub fn toggle_redstone_block(
+        &self,
+        pos: (i32, i32, i32),
+        state_id: u32,
+    ) -> Option<Vec<server_world::placement::BlockEdit>> {
+        let now = self.game_time.load(Ordering::Relaxed).max(0) as u64;
+        let is_ne = self.is_nether() || self.is_end();
+        let dt = self.day_time.load(Ordering::Relaxed);
+        let rain = self.is_raining();
+        let sky_fn = |p: (i32, i32, i32)| {
+            if self.has_opaque_above(p.0, p.1, p.2) {
+                0
+            } else {
+                15
+            }
+        };
+        let get_fn = |x: i32, y: i32, z: i32| self.get_block(x, y, z);
+        let cnt_fn = |p: (i32, i32, i32)| self.container_comparator_power(p);
+        let ent_fn = |_: (i32, i32, i32), _: bool| 0;
+        let q = RedstoneQuery {
+            get_block: &get_fn,
+            container_power: &cnt_fn,
+            entity_count_on: &ent_fn,
+            day_time: dt,
+            is_raining: rain,
+            is_nether_or_end: is_ne,
+            sky_light_at: &sky_fn,
+        };
+        let (edits, sched) = toggle_redstone_component(pos, state_id, &q)?;
+        let mut applied = Vec::new();
+        for (epos, est) in edits {
+            if self.set_block(epos.0, epos.1, epos.2, est) {
+                applied.push((epos, est));
+            }
+        }
+        {
+            let mut rs = self.redstone.lock().expect("redstone lock");
+            for (spos, delay) in sched {
+                rs.schedule(now + delay, spos);
+            }
+        }
+        applied.extend(self.notify_redstone_update(pos));
+        Some(applied)
+    }
+
+    /// Processes scheduled redstone component ticks, pressure plate entity polling, and daylight sensors.
+    pub fn step_redstone(&self, tick_number: u64) -> RedstoneWorldTickOutcome {
+        let mut out = RedstoneWorldTickOutcome::default();
+        let now = self.game_time.load(Ordering::Relaxed).max(0) as u64;
+
+        // Collect lightweight entity foot positions for pressure plate checks.
+        let mut living_feet: HashMap<(i32, i32, i32), u32> = HashMap::new();
+        let mut all_feet: HashMap<(i32, i32, i32), u32> = HashMap::new();
+        for p in self.players.read().expect("players lock").values() {
+            let bp = (
+                p.position[0].floor() as i32,
+                p.position[1].floor() as i32,
+                p.position[2].floor() as i32,
+            );
+            *living_feet.entry(bp).or_insert(0) += 1;
+            *all_feet.entry(bp).or_insert(0) += 1;
+        }
+        for m in self.mobs.read().expect("mobs lock").values() {
+            let bp = (
+                m.position[0].floor() as i32,
+                m.position[1].floor() as i32,
+                m.position[2].floor() as i32,
+            );
+            *living_feet.entry(bp).or_insert(0) += 1;
+            *all_feet.entry(bp).or_insert(0) += 1;
+        }
+        for d in self.item_drops.read().expect("item_drops lock").values() {
+            let bp = (
+                d.position[0].floor() as i32,
+                d.position[1].floor() as i32,
+                d.position[2].floor() as i32,
+            );
+            *all_feet.entry(bp).or_insert(0) += 1;
+        }
+
+        let due = {
+            let mut rs = self.redstone.lock().expect("redstone lock");
+            // Check tracked pressure plates under entities every 2 ticks.
+            if tick_number.is_multiple_of(2) {
+                let plate_coords: Vec<(i32, i32, i32)> =
+                    rs.active_pressure_plates.iter().copied().collect();
+                for ppos in plate_coords {
+                    if !is_pressure_plate(self.get_block(ppos.0, ppos.1, ppos.2)) {
+                        rs.active_pressure_plates.remove(&ppos);
+                        continue;
+                    }
+                    if all_feet.contains_key(&ppos) {
+                        rs.schedule(now, ppos);
+                    }
+                }
+            }
+            // Refresh tracked daylight detectors once per second.
+            if tick_number.is_multiple_of(20) {
+                let det_coords: Vec<(i32, i32, i32)> =
+                    rs.active_daylight_detectors.iter().copied().collect();
+                for dpos in det_coords {
+                    if !is_daylight_detector(self.get_block(dpos.0, dpos.1, dpos.2)) {
+                        rs.active_daylight_detectors.remove(&dpos);
+                        continue;
+                    }
+                    rs.schedule(now, dpos);
+                }
+            }
+            rs.pop_due(now, 256)
+        };
+        if due.is_empty() {
+            return out;
+        }
+
+        let is_ne = self.is_nether() || self.is_end();
+        let dt = self.day_time.load(Ordering::Relaxed);
+        let rain = self.is_raining();
+        let sky_fn = |p: (i32, i32, i32)| {
+            if self.has_opaque_above(p.0, p.1, p.2) {
+                0
+            } else {
+                15
+            }
+        };
+        let get_fn = |x: i32, y: i32, z: i32| self.get_block(x, y, z);
+        let cnt_fn = |p: (i32, i32, i32)| self.container_comparator_power(p);
+        let ent_fn = |p: (i32, i32, i32), include_items: bool| {
+            if include_items {
+                all_feet.get(&p).copied().unwrap_or(0)
+            } else {
+                living_feet.get(&p).copied().unwrap_or(0)
+            }
+        };
+        let q = RedstoneQuery {
+            get_block: &get_fn,
+            container_power: &cnt_fn,
+            entity_count_on: &ent_fn,
+            day_time: dt,
+            is_raining: rain,
+            is_nether_or_end: is_ne,
+            sky_light_at: &sky_fn,
+        };
+
+        let mut changed_positions = Vec::new();
+        let mut relight = HashSet::new();
+        for pos in due {
+            let (edits, burned_out) = {
+                let mut rs = self.redstone.lock().expect("redstone lock");
+                rs.step_component_at(pos, now, &q)
+            };
+            if burned_out {
+                out.burnout_torches.push(pos);
+            }
+            for (epos, est) in edits {
+                let prev = self.get_block(epos.0, epos.1, epos.2);
+                if self.set_block(epos.0, epos.1, epos.2, est) {
+                    if prev != est {
+                        out.block_changes.push((epos, est));
+                        let prev_open = generated_blocks::state_property(prev, "open");
+                        let next_open = generated_blocks::state_property(est, "open");
+                        if prev_open != next_open {
+                            let bare = server_world::placement::bare_block_name(est);
+                            out.door_toggles.push((epos, bare, est));
+                        }
+                        if server_world::lighting::block_emission(prev)
+                            != server_world::lighting::block_emission(est)
+                        {
+                            relight.insert(ChunkPos {
+                                x: epos.0.div_euclid(16),
+                                z: epos.2.div_euclid(16),
+                            });
+                        }
+                    }
+                    changed_positions.push(epos);
+                }
+            }
+        }
+        for cpos in changed_positions {
+            for wchg in self.notify_redstone_update(cpos) {
+                out.block_changes.push(wchg);
+            }
+        }
+        out.relight_chunks = relight.into_iter().collect();
+        out
     }
 
     /// Deposits or withdraws items from a `minecraft:chest` at `pos`, returning `(summary, inventory_changed)`.
@@ -2572,6 +2858,15 @@ impl LiveWorld {
                 })
             }
         }
+    }
+
+    /// Returns the world position of the player's currently open block-entity container, if any.
+    pub fn open_container_block_pos(&self, entity_id: i32) -> Option<(i32, i32, i32)> {
+        self.players
+            .read()
+            .expect("players lock")
+            .get(&entity_id)
+            .and_then(|p| p.container.block_pos)
     }
 
     /// Executes `c2s::CONTAINER_CLICK` (`0x12`) with server-authoritative `state_id` tracking
@@ -4484,14 +4779,32 @@ impl LiveWorld {
                     continue;
                 }
 
-                // Solid terrain impact check
-                let st = self.get_block(
-                    arrow.position[0].floor() as i32,
-                    arrow.position[1].floor() as i32,
-                    arrow.position[2].floor() as i32,
-                );
+                // Solid terrain impact check (+ Target Block signal pulse!)
+                let bx = arrow.position[0].floor() as i32;
+                let by = arrow.position[1].floor() as i32;
+                let bz = arrow.position[2].floor() as i32;
+                let st = self.get_block(bx, by, bz);
                 let passable = server_world::placement::is_passable_state(st);
                 if !passable {
+                    if is_target_block(st) {
+                        let fx = (arrow.position[0] - (bx as f64 + 0.5)).abs() as f32;
+                        let fy = (arrow.position[1] - (by as f64 + 0.5)).abs() as f32;
+                        let fz = (arrow.position[2] - (bz as f64 + 0.5)).abs() as f32;
+                        let dist = ((fx * fx + fy * fy + fz * fz).sqrt() / 0.72).clamp(0.0, 1.0);
+                        let p = target_power_from_distance(dist);
+                        let ns = set_block_power_prop(st, p);
+                        if self.set_block(bx, by, bz, ns) {
+                            let now = self.game_time.load(Ordering::Relaxed).max(0) as u64;
+                            out.detector_updates.push(((bx, by, bz), ns));
+                            self.redstone
+                                .lock()
+                                .expect("redstone lock")
+                                .schedule(now + TARGET_ARROW_DELAY, (bx, by, bz));
+                            for wchg in self.notify_redstone_update((bx, by, bz)) {
+                                out.detector_updates.push(wchg);
+                            }
+                        }
+                    }
                     aguard.remove(&aid);
                     out.despawned_items.push(aid);
                     continue;

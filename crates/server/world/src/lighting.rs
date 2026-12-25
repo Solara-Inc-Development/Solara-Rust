@@ -98,6 +98,11 @@ fn light_opacity(state_id: u32) -> u8 {
                 | "soul_wall_torch"
                 | "redstone_torch"
                 | "redstone_wall_torch"
+                | "redstone_wire"
+                | "repeater"
+                | "comparator"
+                | "lever"
+                | "daylight_detector"
                 | "lantern"
                 | "soul_lantern"
                 | "ladder"
@@ -109,6 +114,8 @@ fn light_opacity(state_id: u32) -> u8 {
                 | "dandelion"
                 | "poppy"
         )
+        || bare.ends_with("_button")
+        || bare.ends_with("_pressure_plate")
     {
         0
     } else {
@@ -124,7 +131,14 @@ pub fn block_emission(state_id: u32) -> u8 {
         "torch" | "wall_torch" | "end_rod" => 14,
         "nether_portal" => 11,
         "soul_torch" | "soul_wall_torch" | "soul_lantern" | "soul_fire" | "crying_obsidian" => 10,
-        "redstone_torch" | "redstone_wall_torch" => 7,
+        "redstone_torch" | "redstone_wall_torch" => {
+            if generated_blocks::state_property(state_id, "lit") == Some("false") {
+                0
+            } else {
+                7
+            }
+        }
+        "redstone_lamp" if generated_blocks::state_property(state_id, "lit") == Some("true") => 15,
         "magma_block" => 3,
         "respawn_anchor" => match crate::portal::respawn_anchor_charges(state_id).unwrap_or(0) {
             1 => 3,

@@ -317,6 +317,29 @@ pub fn run_parallel_region_tick(
             );
         }
     }
+
+    // Step redstone signal graph, delayed components, pressure plates & daylight detectors
+    let rs_out = state.world.step_redstone(tick_number);
+    for ((wx, wy, wz), new_st) in rs_out.block_changes {
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::BLOCK_UPDATE,
+            encode_block_update(wx, wy, wz, new_st),
+        );
+    }
+    for cpos in rs_out.relight_chunks {
+        if let Some(cpkt) = state.world.reencode_chunk_packet(cpos) {
+            state.world.broadcast_all(
+                generated_packets::play::clientbound::LEVEL_CHUNK_WITH_LIGHT,
+                cpkt,
+            );
+        }
+    }
+    for bpos in rs_out.burnout_torches {
+        crate::sounds::broadcast_torch_burnout_sound(state.world, bpos);
+    }
+    for (dpos, bare, st) in rs_out.door_toggles {
+        crate::sounds::broadcast_door_toggle_sound(state.world, bare, st, dpos);
+    }
     for ((wx, wy, wz), washed_st) in fluid_out.washed_drops {
         if let Some(binfo) = generated_blocks::block_by_state_id(washed_st)
             && let Some((item_id, count)) = server_entity::block_survival_drop(binfo.name)

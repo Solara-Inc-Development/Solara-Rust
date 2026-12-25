@@ -2,7 +2,7 @@
 
 Unified **7-stage, 41-phase** playable-first roadmap covering both **`solara-client`** and **`solara-server`** in every phase.
 
-> **Current Status:** `Stage 0 (0–10)`, `Stage 1 (11–18)`, and `Stage 2 (19–25)` **Complete** (`23` workspace members, `130/130` tests passing).
+> **Current Status:** `Stage 0 (0–10)`, `Stage 1 (11–18)`, `Stage 2 (19–25)`, and `Phase 26` **Complete** (`23` workspace members, `136/136` tests passing).
 
 ---
 
@@ -46,7 +46,7 @@ Unified **7-stage, 41-phase** playable-first roadmap covering both **`solara-cli
 
 | Phase | Milestone | Status |
 | :---: | :--- | :---: |
-| `26` | Redstone signal graph, dust `0..15`, torches, repeaters, comparators, levers/buttons/plates, daylight/target/lamps & iron doors | Planned |
+| `26` | Redstone signal graph, dust `0..15`, torches, repeaters, comparators, levers/buttons/plates, daylight/target/lamps & iron doors | Done |
 | `27` | Pistons & sticky pistons (`12`-block solver), slime/honey, hoppers, droppers, dispensers, crafter, observers, note blocks & jukeboxes | Planned |
 | `28` | Explosions (TNT, creeper, beds, crystals), falling blocks, armor stands & explosion particles | Planned |
 

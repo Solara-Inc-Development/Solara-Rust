@@ -596,9 +596,24 @@ fn matches_multipart_when(when: &serde_json::Value, props: &[(&str, &str)]) -> b
     true
 }
 
-fn tint_source_for_block(bare_block: &str, tintindex: i32) -> TintSource {
+/// Vanilla MC redstone wire power-level (`0..=15`) tint curve (`#4B0000` -> `#FC3100`).
+pub fn redstone_wire_color(power: u8) -> [u8; 4] {
+    let f = f32::from(power.min(15)) / 15.0;
+    let r = (f * 0.6 + if power > 0 { 0.4 } else { 0.3 }).clamp(0.0, 1.0);
+    let g = (f * f * 0.7 - 0.5).clamp(0.0, 1.0);
+    let b = (f * f * 0.6 - 0.7).clamp(0.0, 1.0);
+    [(r * 255.0) as u8, (g * 255.0) as u8, (b * 255.0) as u8, 255]
+}
+
+fn tint_source_for_block(state_id: u32, bare_block: &str, tintindex: i32) -> TintSource {
     if bare_block == "water" {
         return TintSource::Water;
+    }
+    if bare_block == "redstone_wire" && tintindex >= 0 {
+        let p = state_property(state_id, "power")
+            .and_then(|s| s.parse::<u8>().ok())
+            .unwrap_or(0);
+        return TintSource::Fixed(redstone_wire_color(p));
     }
     if tintindex < 0 {
         return TintSource::None;
@@ -680,6 +695,7 @@ fn build_json_state_visual(
                 single_unrotated_full_cube = false;
             }
             bake_element_quads(
+                state_id,
                 elem,
                 &model.textures,
                 model.ambientocclusion,
@@ -893,6 +909,7 @@ fn quad_uvs_with_rotation(uv_rect: [f32; 4], rot_deg: i32) -> [[f32; 2]; 4] {
 
 #[allow(clippy::too_many_arguments)]
 fn bake_element_quads(
+    state_id: u32,
     elem: &RawModelElement,
     textures: &HashMap<String, String>,
     ambient_occlusion: bool,
@@ -915,7 +932,7 @@ fn bake_element_quads(
             let sid = generated_blocks::default_state_by_name(bare_block).unwrap_or(1);
             TintSource::Fixed(procedural_block_color(sid, local_face == FaceDir::PosY))
         } else {
-            tint_source_for_block(bare_block, fspec.tintindex)
+            tint_source_for_block(state_id, bare_block, fspec.tintindex)
         };
 
         let (mut corners, default_uv) =
@@ -1451,8 +1468,36 @@ fn build_procedural_state_visual(state_id: u32, bare: &str, cmaps: &BiomeColorma
         return StateVisual::CustomModel(Arc::new(q));
     }
 
-    // 8. Torches & Wall Torches
+    // 8. Torches & Wall Torches (including lit vs unlit Redstone Torches!)
     if matches!(bare, "torch" | "soul_torch" | "redstone_torch") {
+        if bare == "redstone_torch" {
+            let lit = state_property(state_id, "lit") != Some("false");
+            let head_tint = if lit {
+                TintSource::Fixed([255, 52, 36, 255])
+            } else {
+                TintSource::Fixed([78, 28, 28, 255])
+            };
+            let mut q = Vec::with_capacity(12);
+            push_proc_box(
+                &mut q,
+                [7.0, 0.0, 7.0],
+                [9.0, 8.0, 9.0],
+                u16::from(LAYER_OAK_PLANKS),
+                u16::from(LAYER_OAK_PLANKS),
+                TintSource::None,
+                false,
+            );
+            push_proc_box(
+                &mut q,
+                [6.5, 8.0, 6.5],
+                [9.5, 11.0, 9.5],
+                u16::from(LAYER_TINTED_SOLID),
+                u16::from(LAYER_TINTED_SOLID),
+                head_tint,
+                false,
+            );
+            return StateVisual::CustomModel(Arc::new(q));
+        }
         let mut q = Vec::with_capacity(6);
         push_proc_box(
             &mut q,
@@ -1470,6 +1515,35 @@ fn build_procedural_state_visual(state_id: u32, bare: &str, cmaps: &BiomeColorma
         "wall_torch" | "soul_wall_torch" | "redstone_wall_torch"
     ) {
         let facing = state_property(state_id, "facing").unwrap_or("north");
+        if bare == "redstone_wall_torch" {
+            let lit = state_property(state_id, "lit") != Some("false");
+            let head_tint = if lit {
+                TintSource::Fixed([255, 52, 36, 255])
+            } else {
+                TintSource::Fixed([78, 28, 28, 255])
+            };
+            let mut q = Vec::with_capacity(12);
+            push_proc_box(
+                &mut q,
+                [7.0, 3.5, 11.5],
+                [9.0, 10.5, 15.5],
+                u16::from(LAYER_OAK_PLANKS),
+                u16::from(LAYER_OAK_PLANKS),
+                TintSource::None,
+                false,
+            );
+            push_proc_box(
+                &mut q,
+                [6.5, 10.5, 10.5],
+                [9.5, 13.5, 13.5],
+                u16::from(LAYER_TINTED_SOLID),
+                u16::from(LAYER_TINTED_SOLID),
+                head_tint,
+                false,
+            );
+            rotate_box_y_quads(&mut q, facing_y_deg_from_north(facing));
+            return StateVisual::CustomModel(Arc::new(q));
+        }
         let mut q = Vec::with_capacity(6);
         // Attached to South wall (`z = 12..16`) when facing North
         push_proc_box(
@@ -1482,6 +1556,419 @@ fn build_procedural_state_visual(state_id: u32, bare: &str, cmaps: &BiomeColorma
             false,
         );
         rotate_box_y_quads(&mut q, facing_y_deg_from_north(facing));
+        return StateVisual::CustomModel(Arc::new(q));
+    }
+
+    // 8b. Phase 26 Redstone Components (`redstone_wire`, `repeater`, `comparator`, `lever`, `*_button`, `*_pressure_plate`, `daylight_detector`, `target`)
+    if bare == "redstone_wire" {
+        let power = state_property(state_id, "power")
+            .and_then(|s| s.parse::<u8>().ok())
+            .unwrap_or(0);
+        let wire_tint = TintSource::Fixed(redstone_wire_color(power));
+        let mut q = Vec::with_capacity(30);
+        // Center dust dot
+        push_proc_box(
+            &mut q,
+            [5.5, 0.0, 5.5],
+            [10.5, 0.45, 10.5],
+            u16::from(LAYER_TINTED_SOLID),
+            u16::from(LAYER_TINTED_SOLID),
+            wire_tint,
+            false,
+        );
+        let north = state_property(state_id, "north").unwrap_or("none");
+        let south = state_property(state_id, "south").unwrap_or("none");
+        let east = state_property(state_id, "east").unwrap_or("none");
+        let west = state_property(state_id, "west").unwrap_or("none");
+        if north != "none" {
+            push_proc_box(
+                &mut q,
+                [6.5, 0.0, 0.0],
+                [9.5, 0.4, 5.5],
+                u16::from(LAYER_TINTED_SOLID),
+                u16::from(LAYER_TINTED_SOLID),
+                wire_tint,
+                false,
+            );
+            if north == "up" {
+                push_proc_box(
+                    &mut q,
+                    [6.5, 0.0, 0.0],
+                    [9.5, 16.0, 0.45],
+                    u16::from(LAYER_TINTED_SOLID),
+                    u16::from(LAYER_TINTED_SOLID),
+                    wire_tint,
+                    false,
+                );
+            }
+        }
+        if south != "none" {
+            push_proc_box(
+                &mut q,
+                [6.5, 0.0, 10.5],
+                [9.5, 0.4, 16.0],
+                u16::from(LAYER_TINTED_SOLID),
+                u16::from(LAYER_TINTED_SOLID),
+                wire_tint,
+                false,
+            );
+            if south == "up" {
+                push_proc_box(
+                    &mut q,
+                    [6.5, 0.0, 15.55],
+                    [9.5, 16.0, 16.0],
+                    u16::from(LAYER_TINTED_SOLID),
+                    u16::from(LAYER_TINTED_SOLID),
+                    wire_tint,
+                    false,
+                );
+            }
+        }
+        if east != "none" {
+            push_proc_box(
+                &mut q,
+                [10.5, 0.0, 6.5],
+                [16.0, 0.4, 9.5],
+                u16::from(LAYER_TINTED_SOLID),
+                u16::from(LAYER_TINTED_SOLID),
+                wire_tint,
+                false,
+            );
+            if east == "up" {
+                push_proc_box(
+                    &mut q,
+                    [15.55, 0.0, 6.5],
+                    [16.0, 16.0, 9.5],
+                    u16::from(LAYER_TINTED_SOLID),
+                    u16::from(LAYER_TINTED_SOLID),
+                    wire_tint,
+                    false,
+                );
+            }
+        }
+        if west != "none" {
+            push_proc_box(
+                &mut q,
+                [0.0, 0.0, 6.5],
+                [5.5, 0.4, 9.5],
+                u16::from(LAYER_TINTED_SOLID),
+                u16::from(LAYER_TINTED_SOLID),
+                wire_tint,
+                false,
+            );
+            if west == "up" {
+                push_proc_box(
+                    &mut q,
+                    [0.0, 0.0, 6.5],
+                    [0.45, 16.0, 9.5],
+                    u16::from(LAYER_TINTED_SOLID),
+                    u16::from(LAYER_TINTED_SOLID),
+                    wire_tint,
+                    false,
+                );
+            }
+        }
+        return StateVisual::CustomModel(Arc::new(q));
+    }
+    if bare == "repeater" {
+        let facing = state_property(state_id, "facing").unwrap_or("north");
+        let powered = state_property(state_id, "powered") == Some("true");
+        let locked = state_property(state_id, "locked") == Some("true");
+        let delay = state_property(state_id, "delay")
+            .and_then(|s| s.parse::<u8>().ok())
+            .unwrap_or(1)
+            .clamp(1, 4);
+        let torch_tint = TintSource::Fixed(redstone_wire_color(if powered { 15 } else { 0 }));
+        let mut q = Vec::with_capacity(24);
+        push_proc_box(
+            &mut q,
+            [0.0, 0.0, 0.0],
+            [16.0, 2.0, 16.0],
+            u16::from(LAYER_STONE),
+            u16::from(LAYER_STONE),
+            TintSource::Fixed([164, 164, 168, 255]),
+            false,
+        );
+        // Fixed front torch (toward output)
+        push_proc_box(
+            &mut q,
+            [7.0, 2.0, 12.0],
+            [9.0, 7.0, 14.0],
+            u16::from(LAYER_TINTED_SOLID),
+            u16::from(LAYER_TINTED_SOLID),
+            torch_tint,
+            false,
+        );
+        if locked {
+            push_proc_box(
+                &mut q,
+                [2.0, 2.0, 7.0],
+                [14.0, 4.0, 9.0],
+                u16::from(LAYER_TINTED_SOLID),
+                u16::from(LAYER_TINTED_SOLID),
+                TintSource::Fixed([52, 52, 58, 255]),
+                false,
+            );
+        } else {
+            let z_pos = 10.0 - f32::from(delay - 1) * 2.0;
+            push_proc_box(
+                &mut q,
+                [7.0, 2.0, z_pos],
+                [9.0, 7.0, z_pos + 2.0],
+                u16::from(LAYER_TINTED_SOLID),
+                u16::from(LAYER_TINTED_SOLID),
+                torch_tint,
+                false,
+            );
+        }
+        rotate_box_y_quads(&mut q, facing_y_deg_from_north(facing));
+        return StateVisual::CustomModel(Arc::new(q));
+    }
+    if bare == "comparator" {
+        let facing = state_property(state_id, "facing").unwrap_or("north");
+        let powered = state_property(state_id, "powered") == Some("true");
+        let subtract = state_property(state_id, "mode") == Some("subtract");
+        let main_tint = TintSource::Fixed(redstone_wire_color(if powered { 15 } else { 0 }));
+        let front_tint = TintSource::Fixed(redstone_wire_color(if subtract { 15 } else { 0 }));
+        let mut q = Vec::with_capacity(24);
+        push_proc_box(
+            &mut q,
+            [0.0, 0.0, 0.0],
+            [16.0, 2.0, 16.0],
+            u16::from(LAYER_STONE),
+            u16::from(LAYER_STONE),
+            TintSource::Fixed([168, 166, 170, 255]),
+            false,
+        );
+        // 2 rear torches + 1 front mode torch
+        push_proc_box(
+            &mut q,
+            [3.0, 2.0, 3.0],
+            [5.0, 6.5, 5.0],
+            u16::from(LAYER_TINTED_SOLID),
+            u16::from(LAYER_TINTED_SOLID),
+            main_tint,
+            false,
+        );
+        push_proc_box(
+            &mut q,
+            [11.0, 2.0, 3.0],
+            [13.0, 6.5, 5.0],
+            u16::from(LAYER_TINTED_SOLID),
+            u16::from(LAYER_TINTED_SOLID),
+            main_tint,
+            false,
+        );
+        push_proc_box(
+            &mut q,
+            [7.0, 2.0, 11.0],
+            [9.0, 6.0, 13.0],
+            u16::from(LAYER_TINTED_SOLID),
+            u16::from(LAYER_TINTED_SOLID),
+            front_tint,
+            false,
+        );
+        rotate_box_y_quads(&mut q, facing_y_deg_from_north(facing));
+        return StateVisual::CustomModel(Arc::new(q));
+    }
+    if bare == "lever" {
+        let face = state_property(state_id, "face").unwrap_or("floor");
+        let facing = state_property(state_id, "facing").unwrap_or("north");
+        let powered = state_property(state_id, "powered") == Some("true");
+        let handle_tint = if powered {
+            TintSource::Fixed([210, 82, 54, 255])
+        } else {
+            TintSource::Fixed([142, 108, 72, 255])
+        };
+        let mut q = Vec::with_capacity(12);
+        match face {
+            "wall" => {
+                push_proc_box(
+                    &mut q,
+                    [5.0, 4.0, 13.0],
+                    [11.0, 12.0, 16.0],
+                    u16::from(LAYER_STONE),
+                    u16::from(LAYER_STONE),
+                    TintSource::Fixed([122, 122, 128, 255]),
+                    false,
+                );
+                let (y0, y1) = if powered { (3.0, 9.0) } else { (7.0, 13.0) };
+                push_proc_box(
+                    &mut q,
+                    [7.0, y0, 7.0],
+                    [9.0, y1, 13.0],
+                    u16::from(LAYER_TINTED_SOLID),
+                    u16::from(LAYER_TINTED_SOLID),
+                    handle_tint,
+                    false,
+                );
+                rotate_box_y_quads(&mut q, facing_y_deg_from_north(facing));
+            }
+            "ceiling" => {
+                push_proc_box(
+                    &mut q,
+                    [5.0, 13.0, 4.0],
+                    [11.0, 16.0, 12.0],
+                    u16::from(LAYER_STONE),
+                    u16::from(LAYER_STONE),
+                    TintSource::Fixed([122, 122, 128, 255]),
+                    false,
+                );
+                let (z0, z1) = if powered { (4.0, 7.0) } else { (9.0, 12.0) };
+                push_proc_box(
+                    &mut q,
+                    [7.0, 7.0, z0],
+                    [9.0, 13.0, z1],
+                    u16::from(LAYER_TINTED_SOLID),
+                    u16::from(LAYER_TINTED_SOLID),
+                    handle_tint,
+                    false,
+                );
+                rotate_box_y_quads(&mut q, facing_y_deg_from_north(facing));
+            }
+            _ => {
+                push_proc_box(
+                    &mut q,
+                    [5.0, 0.0, 4.0],
+                    [11.0, 3.0, 12.0],
+                    u16::from(LAYER_STONE),
+                    u16::from(LAYER_STONE),
+                    TintSource::Fixed([122, 122, 128, 255]),
+                    false,
+                );
+                let (z0, z1) = if powered { (9.0, 12.0) } else { (4.0, 7.0) };
+                push_proc_box(
+                    &mut q,
+                    [7.0, 3.0, z0],
+                    [9.0, 9.5, z1],
+                    u16::from(LAYER_TINTED_SOLID),
+                    u16::from(LAYER_TINTED_SOLID),
+                    handle_tint,
+                    false,
+                );
+                rotate_box_y_quads(&mut q, facing_y_deg_from_north(facing));
+            }
+        }
+        return StateVisual::CustomModel(Arc::new(q));
+    }
+    if bare.ends_with("_button") {
+        let face = state_property(state_id, "face").unwrap_or("floor");
+        let facing = state_property(state_id, "facing").unwrap_or("north");
+        let powered = state_property(state_id, "powered") == Some("true");
+        let depth = if powered { 1.0 } else { 2.0 };
+        let b_tint = if matches!(bare, "stone_button" | "polished_blackstone_button") {
+            TintSource::Fixed([128, 128, 134, 255])
+        } else {
+            TintSource::Fixed([168, 134, 86, 255])
+        };
+        let mut q = Vec::with_capacity(6);
+        match face {
+            "wall" => {
+                push_proc_box(
+                    &mut q,
+                    [5.0, 6.0, 16.0 - depth],
+                    [11.0, 10.0, 16.0],
+                    u16::from(LAYER_TINTED_SOLID),
+                    u16::from(LAYER_TINTED_SOLID),
+                    b_tint,
+                    false,
+                );
+                rotate_box_y_quads(&mut q, facing_y_deg_from_north(facing));
+            }
+            "ceiling" => {
+                push_proc_box(
+                    &mut q,
+                    [5.0, 16.0 - depth, 6.0],
+                    [11.0, 16.0, 10.0],
+                    u16::from(LAYER_TINTED_SOLID),
+                    u16::from(LAYER_TINTED_SOLID),
+                    b_tint,
+                    false,
+                );
+                rotate_box_y_quads(&mut q, facing_y_deg_from_north(facing));
+            }
+            _ => {
+                push_proc_box(
+                    &mut q,
+                    [5.0, 0.0, 6.0],
+                    [11.0, depth, 10.0],
+                    u16::from(LAYER_TINTED_SOLID),
+                    u16::from(LAYER_TINTED_SOLID),
+                    b_tint,
+                    false,
+                );
+                rotate_box_y_quads(&mut q, facing_y_deg_from_north(facing));
+            }
+        }
+        return StateVisual::CustomModel(Arc::new(q));
+    }
+    if bare.ends_with("_pressure_plate") {
+        let powered = state_property(state_id, "powered") == Some("true")
+            || state_property(state_id, "power")
+                .and_then(|s| s.parse::<u8>().ok())
+                .unwrap_or(0)
+                > 0;
+        let h = if powered { 0.5 } else { 1.0 };
+        let p_tint = match bare {
+            "light_weighted_pressure_plate" => TintSource::Fixed([246, 212, 68, 255]),
+            "heavy_weighted_pressure_plate" => TintSource::Fixed([206, 210, 216, 255]),
+            "stone_pressure_plate" | "polished_blackstone_pressure_plate" => {
+                TintSource::Fixed([134, 134, 140, 255])
+            }
+            _ => TintSource::Fixed([168, 134, 86, 255]),
+        };
+        let mut q = Vec::with_capacity(6);
+        push_proc_box(
+            &mut q,
+            [1.0, 0.0, 1.0],
+            [15.0, h, 15.0],
+            u16::from(LAYER_TINTED_SOLID),
+            u16::from(LAYER_TINTED_SOLID),
+            p_tint,
+            false,
+        );
+        return StateVisual::CustomModel(Arc::new(q));
+    }
+    if bare == "daylight_detector" {
+        let inverted = state_property(state_id, "inverted") == Some("true");
+        let power = state_property(state_id, "power")
+            .and_then(|s| s.parse::<u8>().ok())
+            .unwrap_or(0);
+        let boost = (f32::from(power) / 15.0) * 48.0;
+        let top_tint = if inverted {
+            TintSource::Fixed([
+                (96.0 + boost * 0.4) as u8,
+                (132.0 + boost * 0.6) as u8,
+                (192.0 + boost) as u8,
+                255,
+            ])
+        } else {
+            TintSource::Fixed([
+                (196.0 + boost) as u8,
+                (176.0 + boost * 0.8) as u8,
+                (112.0 + boost * 0.4) as u8,
+                255,
+            ])
+        };
+        let mut q = Vec::with_capacity(12);
+        push_proc_box(
+            &mut q,
+            [0.0, 0.0, 0.0],
+            [16.0, 5.0, 16.0],
+            u16::from(LAYER_OAK_PLANKS),
+            u16::from(LAYER_OAK_PLANKS),
+            TintSource::None,
+            true,
+        );
+        push_proc_box(
+            &mut q,
+            [0.5, 5.0, 0.5],
+            [15.5, 6.0, 15.5],
+            u16::from(LAYER_TINTED_SOLID),
+            u16::from(LAYER_TINTED_SOLID),
+            top_tint,
+            true,
+        );
         return StateVisual::CustomModel(Arc::new(q));
     }
 
@@ -2313,5 +2800,44 @@ mod tests {
         }
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn redstone_wire_tint_and_component_models_build_cleanly() {
+        let off = redstone_wire_color(0);
+        let full = redstone_wire_color(15);
+        assert!(full[0] > off[0]);
+        assert_eq!(full[3], 255);
+        assert_eq!(off[3], 255);
+
+        let reg = default_block_model_registry();
+        for name in [
+            "redstone_wire",
+            "redstone_torch",
+            "redstone_wall_torch",
+            "repeater",
+            "comparator",
+            "lever",
+            "stone_button",
+            "oak_button",
+            "stone_pressure_plate",
+            "oak_pressure_plate",
+            "light_weighted_pressure_plate",
+            "heavy_weighted_pressure_plate",
+            "daylight_detector",
+        ] {
+            let sid = generated_blocks::default_state_by_name(name).unwrap();
+            let vis = reg.state_visual(sid);
+            assert!(
+                matches!(vis, StateVisual::CustomModel(q) if !q.is_empty()),
+                "expected non-empty CustomModel for {name}"
+            );
+        }
+        let lamp_off = generated_blocks::default_state_by_name("redstone_lamp").unwrap();
+        let lamp_on = generated_blocks::with_state_property(lamp_off, "lit", "true").unwrap();
+        assert_ne!(
+            procedural_block_color(lamp_off, true),
+            procedural_block_color(lamp_on, true)
+        );
     }
 }

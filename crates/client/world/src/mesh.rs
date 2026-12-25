@@ -268,7 +268,14 @@ fn block_emissive_light(state_id: u32) -> u8 {
         | "fire" => 15,
         "torch" | "wall_torch" | "end_rod" => 14,
         "soul_torch" | "soul_wall_torch" | "soul_lantern" | "soul_fire" => 10,
-        "redstone_torch" | "redstone_wall_torch" => 7,
+        "redstone_torch" | "redstone_wall_torch" => {
+            if generated_blocks::state_property(state_id, "lit") == Some("false") {
+                0
+            } else {
+                7
+            }
+        }
+        "redstone_lamp" if generated_blocks::state_property(state_id, "lit") == Some("true") => 15,
         _ => 0,
     }
 }

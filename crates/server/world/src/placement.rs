@@ -248,7 +248,13 @@ pub fn is_passable_state(state_id: u32) -> bool {
             | "powered_rail"
             | "detector_rail"
             | "activator_rail"
-    ) {
+            | "redstone_wire"
+            | "lever"
+            | "repeater"
+            | "comparator"
+    ) || bare.ends_with("_button")
+        || bare.ends_with("_pressure_plate")
+    {
         return true;
     }
     if (is_door_name(bare) || is_trapdoor_name(bare) || is_fence_gate_name(bare))
@@ -876,6 +882,17 @@ pub fn resolve_block_placement(
             return Some(apply_with_neighbors(vec![(target_pos, st)], get_block));
         }
         return None;
+    }
+
+    // 2b. Phase 26 Redstone Components (`redstone`, `repeater`, `comparator`, `lever`, `*_button`, `*_pressure_plate`, `daylight_detector`)
+    if let Some(redstone_edits) = crate::redstone::resolve_redstone_placement(
+        bare_item,
+        target_pos,
+        req.face_direction,
+        player_facing,
+        get_block,
+    ) {
+        return Some(redstone_edits);
     }
 
     let block_range = block_by_name(bare_item)?;

@@ -1288,6 +1288,16 @@ pub fn procedural_block_color(state_id: u32, is_top_face: bool) -> [u8; 4] {
         "soul_soil" => [72, 54, 42, 255],
         "basalt" => [76, 76, 86, 255],
         "blackstone" | "polished_blackstone_bricks" => [44, 40, 48, 255],
+        "redstone_block" => [176, 24, 20, 255],
+        "redstone_lamp" => {
+            if generated_blocks::state_property(state_id, "lit") == Some("true") {
+                [248, 208, 128, 255]
+            } else {
+                [98, 66, 42, 255]
+            }
+        }
+        "target" => [236, 224, 208, 255],
+        "daylight_detector" => [186, 166, 114, 255],
         "gilded_blackstone" => [128, 96, 48, 255],
         "gold_block" => [246, 208, 64, 255],
         "magma_block" => [168, 68, 24, 255],
