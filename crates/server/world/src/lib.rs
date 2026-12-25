@@ -11,6 +11,7 @@ pub use solara_data::generated_blocks;
 pub mod lighting;
 pub mod mining;
 pub mod nether;
+pub mod ocean;
 pub mod physics_sim;
 pub mod placement;
 pub mod portal;

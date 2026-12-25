@@ -20,6 +20,10 @@ pub enum StructureKind {
     RuinedPortal,
     Village,
     PillagerOutpost,
+    Shipwreck,
+    OceanMonument,
+    OceanRuin,
+    BuriedTreasure,
     DesertWell,
     WatchtowerRuin,
 }
@@ -38,6 +42,10 @@ impl StructureKind {
             Self::RuinedPortal => "minecraft:ruined_portal",
             Self::Village => "minecraft:village",
             Self::PillagerOutpost => "minecraft:pillager_outpost",
+            Self::Shipwreck => "minecraft:shipwreck",
+            Self::OceanMonument => "minecraft:monument",
+            Self::OceanRuin => "minecraft:ocean_ruin",
+            Self::BuriedTreasure => "minecraft:buried_treasure",
             Self::DesertWell => "minecraft:desert_well",
             Self::WatchtowerRuin => "minecraft:watchtower_ruin",
         }
@@ -88,10 +96,30 @@ pub fn surface_structure_in_chunk(
     center_y: i32,
     sea_level: i32,
 ) -> Option<StructureKind> {
-    if (pos.x.abs() <= 2 && pos.z.abs() <= 2) || center_y <= sea_level + 1 {
+    if pos.x.abs() <= 2 && pos.z.abs() <= 2 {
         return None;
     }
     let roll = struct_hash(seed, pos.x, pos.z, 0x5720_C700) % 1000;
+    if center_biome.is_ocean() {
+        if roll < 14 {
+            return Some(StructureKind::OceanMonument);
+        } else if (14..32).contains(&roll) {
+            return Some(StructureKind::Shipwreck);
+        } else if (32..56).contains(&roll) {
+            return Some(StructureKind::OceanRuin);
+        }
+        return None;
+    }
+    if matches!(
+        center_biome,
+        OverworldBiome::Beach | OverworldBiome::SnowyBeach
+    ) && roll < 22
+    {
+        return Some(StructureKind::BuriedTreasure);
+    }
+    if center_y <= sea_level + 1 {
+        return None;
+    }
     match center_biome {
         OverworldBiome::Desert => {
             if roll < 22 {
@@ -1011,4 +1039,132 @@ pub fn place_pillager_outpost(chunk: &mut WorldChunk, base_y: i32) {
     }
     chunk.set_world_block(7, base_y + 10, 7, chest);
     chunk.set_world_block(7, base_y + 11, 7, lantern);
+}
+
+/// Stamps a sunken Shipwreck hull with oak/spruce planks, broken mast, stern cabin & loot chest.
+pub fn place_shipwreck(chunk: &mut WorldChunk, floor_y: i32, seed: u64) {
+    let planks = if struct_hash(seed, chunk.pos.x, chunk.pos.z, 0x5419).is_multiple_of(2) {
+        generated_blocks::default_state::OAK_PLANKS
+    } else {
+        block_or(
+            "minecraft:spruce_planks",
+            generated_blocks::default_state::OAK_PLANKS,
+        )
+    };
+    let log = generated_blocks::default_state::OAK_LOG;
+    let chest = block_or("minecraft:chest", planks);
+    let water = generated_blocks::default_state::WATER;
+
+    for lz in 2..=13usize {
+        let half_w = if lz <= 3 || lz >= 12 { 1 } else { 2 };
+        for dx in 0..=(half_w * 2) {
+            let lx = 7 + dx - half_w;
+            chunk.set_world_block(lx, floor_y, lz, planks);
+            let side = dx == 0 || dx == half_w * 2 || lz == 2 || lz == 13;
+            if side {
+                chunk.set_world_block(lx, floor_y + 1, lz, planks);
+                chunk.set_world_block(lx, floor_y + 2, lz, planks);
+            } else {
+                chunk.set_world_block(lx, floor_y + 1, lz, water);
+            }
+        }
+    }
+    // Mast stump
+    for dy in 1..=6 {
+        chunk.set_world_block(7, floor_y + dy, 7, log);
+    }
+    chunk.set_world_block(6, floor_y + 1, 11, chest);
+    chunk.set_world_block(8, floor_y + 1, 4, chest);
+}
+
+/// Stamps a Prismarine Ocean Monument pyramid with sea lantern columns & central gold treasure core.
+pub fn place_ocean_monument(chunk: &mut WorldChunk, floor_y: i32) {
+    let prismarine = block_or(
+        "minecraft:prismarine",
+        generated_blocks::default_state::STONE,
+    );
+    let p_bricks = block_or("minecraft:prismarine_bricks", prismarine);
+    let dark_p = block_or("minecraft:dark_prismarine", prismarine);
+    let lantern = block_or(
+        "minecraft:sea_lantern",
+        generated_blocks::default_state::GLOWSTONE,
+    );
+    let gold = block_or("minecraft:gold_block", lantern);
+    let sponge = block_or("minecraft:wet_sponge", p_bricks);
+    let water = generated_blocks::default_state::WATER;
+
+    for step in 0..=4usize {
+        let lo = 1 + step;
+        let hi = 14 - step;
+        let wy = floor_y + step as i32;
+        for lz in lo..=hi {
+            for lx in lo..=hi {
+                let edge = lx == lo || lx == hi || lz == lo || lz == hi;
+                let corner = (lx == lo || lx == hi) && (lz == lo || lz == hi);
+                let blk = if step == 0 || edge {
+                    if corner {
+                        lantern
+                    } else if step == 4 {
+                        dark_p
+                    } else if (lx + lz).is_multiple_of(3) {
+                        p_bricks
+                    } else {
+                        prismarine
+                    }
+                } else {
+                    water
+                };
+                chunk.set_world_block(lx, wy, lz, blk);
+            }
+        }
+    }
+    // Capstone + entrance arch + hidden central treasure chamber
+    chunk.set_world_block(7, floor_y + 5, 7, lantern);
+    chunk.set_world_block(7, floor_y + 1, 1, water);
+    chunk.set_world_block(8, floor_y + 1, 1, water);
+    chunk.set_world_block(7, floor_y + 2, 1, water);
+    chunk.set_world_block(8, floor_y + 2, 1, water);
+    for lz in 6..=9usize {
+        for lx in 6..=9usize {
+            chunk.set_world_block(lx, floor_y + 1, lz, dark_p);
+        }
+    }
+    chunk.set_world_block(7, floor_y + 2, 7, gold);
+    chunk.set_world_block(8, floor_y + 2, 7, gold);
+    chunk.set_world_block(7, floor_y + 2, 8, sponge);
+    chunk.set_world_block(8, floor_y + 2, 8, lantern);
+}
+
+/// Stamps a small mossy Ocean Ruin with a sea lantern accent and loot chest.
+pub fn place_ocean_ruin(chunk: &mut WorldChunk, floor_y: i32) {
+    let mossy = block_or(
+        "minecraft:mossy_stone_bricks",
+        generated_blocks::default_state::COBBLESTONE,
+    );
+    let lantern = block_or(
+        "minecraft:sea_lantern",
+        generated_blocks::default_state::GLOWSTONE,
+    );
+    let chest = block_or("minecraft:chest", mossy);
+
+    for lz in 5..=9usize {
+        for lx in 5..=9usize {
+            chunk.set_world_block(lx, floor_y, lz, mossy);
+            if (lx == 5 || lx == 9) && (lz == 5 || lz == 9) {
+                chunk.set_world_block(lx, floor_y + 1, lz, mossy);
+                chunk.set_world_block(lx, floor_y + 2, lz, mossy);
+            }
+        }
+    }
+    chunk.set_world_block(7, floor_y + 1, 7, chest);
+    chunk.set_world_block(7, floor_y + 2, 5, lantern);
+}
+
+/// Stamps a Buried Treasure chest tucked beneath beach sand/gravel.
+pub fn place_buried_treasure(chunk: &mut WorldChunk, floor_y: i32) {
+    let sand = generated_blocks::default_state::SAND;
+    let chest = block_or("minecraft:chest", sand);
+    let y = floor_y - 2;
+    chunk.set_world_block(7, y, 7, chest);
+    chunk.set_world_block(7, y + 1, 7, sand);
 }

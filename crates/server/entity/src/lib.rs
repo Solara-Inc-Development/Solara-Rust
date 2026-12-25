@@ -293,4 +293,30 @@ mod tests {
         assert_eq!(check_totem_save(item_id::TOTEM_OF_UNDYING, 0), Some(false));
         assert_eq!(check_totem_save(item_id::STONE, 0), None);
     }
+
+    #[test]
+    fn phase31_aquatic_mobs_and_drops_work() {
+        assert_eq!(MobKind::from_name("guardian"), Some(MobKind::Guardian));
+        assert_eq!(
+            MobKind::from_name("elder_guardian"),
+            Some(MobKind::ElderGuardian)
+        );
+        assert_eq!(MobKind::from_name("drowned"), Some(MobKind::Drowned));
+        assert_eq!(MobKind::from_name("dolphin"), Some(MobKind::Dolphin));
+        assert_eq!(MobKind::from_name("turtle"), Some(MobKind::Turtle));
+        assert_eq!(MobKind::from_name("squid"), Some(MobKind::Squid));
+        assert_eq!(MobKind::from_name("glow_squid"), Some(MobKind::GlowSquid));
+        assert!(MobKind::Guardian.is_aquatic() && MobKind::Guardian.is_hostile());
+        assert!(MobKind::Dolphin.is_aquatic() && !MobKind::Dolphin.is_hostile());
+        assert_eq!(
+            MobKind::ElderGuardian.death_loot(),
+            (item_id::WET_SPONGE, 1)
+        );
+        assert_eq!(
+            MobKind::Guardian.death_loot(),
+            (item_id::PRISMARINE_SHARD, 2)
+        );
+        assert_eq!(MobKind::Turtle.death_loot(), (item_id::TURTLE_SCUTE, 1));
+        assert_eq!(MobKind::Drowned.death_loot(), (item_id::NAUTILUS_SHELL, 1));
+    }
 }

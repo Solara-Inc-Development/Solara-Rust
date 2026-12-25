@@ -102,6 +102,17 @@ pub const fn entity_hitbox(entity_type: u32) -> (f32, f32) {
         generated_entities::id::RAVAGER => (1.95, 2.2),
         generated_entities::id::TRADER_LLAMA => (0.9, 1.87),
         generated_entities::id::EVOKER_FANGS => (0.5, 0.8),
+        generated_entities::id::GUARDIAN => (0.85, 0.85),
+        generated_entities::id::ELDER_GUARDIAN => (1.9975, 1.9975),
+        generated_entities::id::DROWNED => (0.6, 1.95),
+        generated_entities::id::DOLPHIN => (0.9, 0.6),
+        generated_entities::id::TURTLE => (1.2, 0.4),
+        generated_entities::id::SQUID | generated_entities::id::GLOW_SQUID => (0.8, 0.8),
+        generated_entities::id::COD => (0.5, 0.3),
+        generated_entities::id::SALMON => (0.7, 0.4),
+        generated_entities::id::PUFFERFISH => (0.7, 0.7),
+        generated_entities::id::TROPICAL_FISH => (0.5, 0.4),
+        generated_entities::id::TRIDENT => (0.5, 0.5),
         _ => (0.8, 1.5),
     }
 }
@@ -730,6 +741,32 @@ impl VillagerType {
         } else {
             Self::Plains
         }
+    }
+}
+
+/// Returns `true` if `key` is a valid Conduit activating frame block (`prismarine*` or `sea_lantern`).
+pub fn is_conduit_frame_block_key(key: &str) -> bool {
+    let short = key.strip_prefix("minecraft:").unwrap_or(key);
+    matches!(
+        short,
+        "prismarine" | "prismarine_bricks" | "dark_prismarine" | "sea_lantern"
+    )
+}
+
+/// Returns active Conduit effect radius (`0.0` if `< 16` frame blocks, `32..=96` scaling with frame count).
+pub const fn conduit_effect_radius(frame_blocks: usize) -> f64 {
+    if frame_blocks < 16 {
+        0.0
+    } else if frame_blocks < 22 {
+        32.0
+    } else if frame_blocks < 28 {
+        48.0
+    } else if frame_blocks < 35 {
+        64.0
+    } else if frame_blocks < 42 {
+        80.0
+    } else {
+        96.0
     }
 }
 

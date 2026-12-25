@@ -25,6 +25,12 @@ pub const CORE_ADVANCEMENTS: &[(&str, &str)] = &[
         "Hero of the Village",
     ),
     ("minecraft:adventure/totem_of_undying", "Postmortal"),
+    ("minecraft:adventure/throw_trident", "A Throwaway Joke"),
+    (
+        "minecraft:adventure/very_very_frightening",
+        "Very Very Frightening",
+    ),
+    ("minecraft:husbandry/tactical_fishing", "Tactical Fishing"),
 ];
 
 pub fn advancement_title(key: &str) -> &'static str {

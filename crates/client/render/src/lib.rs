@@ -2385,6 +2385,179 @@ pub fn build_scene_entities_particles_and_outline_mesh_with_cracks(
                     horn,
                 );
             }
+            generated_entities::id::GUARDIAN | generated_entities::id::ELDER_GUARDIAN => {
+                let elder = e.entity_type == generated_entities::id::ELDER_GUARDIAN;
+                let s = if elder { 1.85f32 } else { 1.0 };
+                let body = if elder {
+                    [172, 168, 152, 255]
+                } else {
+                    [92, 158, 146, 255]
+                };
+                let spike = if elder {
+                    [102, 118, 134, 255]
+                } else {
+                    [208, 128, 72, 255]
+                };
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.38 * s, 0.08 * s, -0.38 * s),
+                    Vec3::new(0.38 * s, 0.84 * s, 0.38 * s),
+                    body,
+                );
+                // Cyclops eye
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.14 * s, 0.34 * s, 0.37 * s),
+                    Vec3::new(0.14 * s, 0.58 * s, 0.43 * s),
+                    [224, 92, 62, 255],
+                );
+                // Dorsal & side spikes + tail fin
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.08 * s, 0.84 * s, -0.08 * s),
+                    Vec3::new(0.08 * s, 1.12 * s, 0.08 * s),
+                    spike,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.10 * s, 0.34 * s, -0.92 * s),
+                    Vec3::new(0.10 * s, 0.54 * s, -0.38 * s),
+                    body,
+                );
+            }
+            generated_entities::id::DROWNED => {
+                let skin = [92, 152, 132, 255];
+                let robe = [48, 86, 84, 255];
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.24, 0.0, -0.14),
+                    Vec3::new(0.24, 1.32, 0.14),
+                    robe,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.24, 1.32, -0.24),
+                    Vec3::new(0.24, 1.80, 0.24),
+                    skin,
+                );
+            }
+            generated_entities::id::DOLPHIN => {
+                let hide = [142, 162, 184, 255];
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.24, 0.12, -0.58),
+                    Vec3::new(0.24, 0.54, 0.52),
+                    hide,
+                );
+                // Dorsal fin + nose
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.06, 0.54, -0.12),
+                    Vec3::new(0.06, 0.80, 0.14),
+                    [116, 136, 160, 255],
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.10, 0.16, 0.52),
+                    Vec3::new(0.10, 0.30, 0.82),
+                    hide,
+                );
+            }
+            generated_entities::id::TURTLE => {
+                let shell = [62, 118, 52, 255];
+                let skin = [96, 146, 78, 255];
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.48, 0.06, -0.44),
+                    Vec3::new(0.48, 0.38, 0.44),
+                    shell,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.18, 0.04, 0.44),
+                    Vec3::new(0.18, 0.28, 0.72),
+                    skin,
+                );
+            }
+            generated_entities::id::SQUID | generated_entities::id::GLOW_SQUID => {
+                let glow = e.entity_type == generated_entities::id::GLOW_SQUID;
+                let mantle = if glow {
+                    [72, 214, 196, 255]
+                } else {
+                    [42, 62, 92, 255]
+                };
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.32, 0.28, -0.32),
+                    Vec3::new(0.32, 1.02, 0.32),
+                    mantle,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.24, 0.0, -0.24),
+                    Vec3::new(0.24, 0.28, 0.24),
+                    mantle,
+                );
+            }
+            generated_entities::id::TRIDENT => {
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.04, 0.0, -0.78),
+                    Vec3::new(0.04, 0.08, 0.78),
+                    [78, 196, 178, 255],
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.16, 0.0, 0.62),
+                    Vec3::new(0.16, 0.10, 0.88),
+                    [198, 224, 224, 255],
+                );
+            }
             generated_entities::id::ARMOR_STAND => {
                 let wood = [166, 134, 86, 255];
                 let base = [128, 128, 134, 255];

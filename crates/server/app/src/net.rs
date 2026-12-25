@@ -1210,6 +1210,15 @@ async fn execute_command(
                 }
             }
         }
+        "treasure" => {
+            if let Some((pos, _)) = state.world.player_pos_and_uuid(entity_id) {
+                let (tx, ty, tz) = server_world::ocean::nearest_buried_treasure(
+                    state.world.seed(),
+                    (pos[0].floor() as i32, pos[2].floor() as i32),
+                );
+                send_chat(conn, &format!("Treasure Map: X={tx} Y={ty} Z={tz}")).await?;
+            }
+        }
         "give" => {
             let Some(&first) = parts.get(1) else {
                 send_chat(

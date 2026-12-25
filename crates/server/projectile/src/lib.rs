@@ -640,6 +640,97 @@ impl WorldShulkerBullet {
     }
 }
 
+/// Thrown Trident projectile (`minecraft:trident`) with Loyalty return & Riptide launch helpers.
+#[derive(Debug, Clone)]
+pub struct WorldThrownTrident {
+    pub entity_id: i32,
+    pub uuid: Uuid,
+    pub owner_entity_id: i32,
+    pub position: [f64; 3],
+    pub velocity: [f64; 3],
+    pub loyalty_level: u8,
+    pub channeling: bool,
+    pub stuck: bool,
+    pub returning: bool,
+    pub ticks_alive: u16,
+}
+
+impl WorldThrownTrident {
+    pub const PROTOCOL_ENTITY_TYPE: i32 = solara_data::generated_entities::id::TRIDENT as i32;
+    pub const BASE_DAMAGE: f32 = 8.0;
+
+    pub fn from_aim(
+        entity_id: i32,
+        owner_entity_id: i32,
+        origin: [f64; 3],
+        yaw_deg: f32,
+        pitch_deg: f32,
+        loyalty_level: u8,
+        channeling: bool,
+    ) -> Self {
+        let yaw = yaw_deg.to_radians() as f64;
+        let pitch = pitch_deg.to_radians() as f64;
+        let speed = 2.5;
+        Self {
+            entity_id,
+            uuid: Uuid::new_v4(),
+            owner_entity_id,
+            position: origin,
+            velocity: [
+                -yaw.sin() * pitch.cos() * speed,
+                -pitch.sin() * speed,
+                yaw.cos() * pitch.cos() * speed,
+            ],
+            loyalty_level,
+            channeling,
+            stuck: false,
+            returning: false,
+            ticks_alive: 0,
+        }
+    }
+
+    /// Computes Riptide launch velocity impulse (`level = 1..=3`) when thrown in water or rain.
+    pub fn riptide_impulse(yaw_deg: f32, pitch_deg: f32, level: u8) -> [f64; 3] {
+        let yaw = yaw_deg.to_radians() as f64;
+        let pitch = pitch_deg.to_radians() as f64;
+        let mult = 1.0 + 0.5 * f64::from(level.clamp(1, 3));
+        [
+            -yaw.sin() * pitch.cos() * mult,
+            -pitch.sin() * mult,
+            yaw.cos() * pitch.cos() * mult,
+        ]
+    }
+
+    /// Advances trident flight or Loyalty return toward `owner_pos`. Returns `true` when picked up by owner.
+    pub fn step_with_owner(&mut self, owner_pos: [f64; 3]) -> bool {
+        self.ticks_alive = self.ticks_alive.saturating_add(1);
+        if self.returning && self.loyalty_level > 0 {
+            let dx = owner_pos[0] - self.position[0];
+            let dy = owner_pos[1] + 1.0 - self.position[1];
+            let dz = owner_pos[2] - self.position[2];
+            let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+            if dist <= 1.25 {
+                return true;
+            }
+            let pull = 0.65 * f64::from(self.loyalty_level);
+            self.position[0] += (dx / dist) * pull.min(dist);
+            self.position[1] += (dy / dist) * pull.min(dist);
+            self.position[2] += (dz / dist) * pull.min(dist);
+            return false;
+        }
+        if !self.stuck {
+            self.position[0] += self.velocity[0];
+            self.position[1] += self.velocity[1];
+            self.position[2] += self.velocity[2];
+            self.velocity[1] -= 0.05;
+            if self.ticks_alive >= 60 && self.loyalty_level > 0 {
+                self.returning = true;
+            }
+        }
+        false
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -685,5 +776,25 @@ mod tests {
             }
         }
         assert!(hit);
+    }
+
+    #[test]
+    fn phase31_trident_riptide_and_loyalty_return_work() {
+        let imp = WorldThrownTrident::riptide_impulse(0.0, 0.0, 3);
+        assert!(imp[2] > 2.4);
+        let mut t = WorldThrownTrident::from_aim(912, 1, [0.0, 65.0, 0.0], 0.0, 0.0, 3, true);
+        assert!(t.channeling);
+        for _ in 0..61 {
+            let _ = t.step_with_owner([0.0, 65.0, 0.0]);
+        }
+        assert!(t.returning);
+        let mut returned = false;
+        for _ in 0..100 {
+            if t.step_with_owner([0.0, 65.0, 0.0]) {
+                returned = true;
+                break;
+            }
+        }
+        assert!(returned);
     }
 }

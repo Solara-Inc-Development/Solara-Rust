@@ -520,6 +520,7 @@ pub struct LiveWorld {
     furnaces: RwLock<HashMap<(i32, i32, i32), FurnaceBlockEntity>>,
     brewing_stands: RwLock<HashMap<(i32, i32, i32), BrewingStandBlockEntity>>,
     beacons: RwLock<HashMap<(i32, i32, i32), BeaconBlockEntity>>,
+    conduits: RwLock<HashSet<(i32, i32, i32)>>,
     shulker_boxes: RwLock<HashMap<(i32, i32, i32), [ItemStack; 27]>>,
     hoppers: RwLock<HashMap<(i32, i32, i32), HopperBlockEntity>>,
     dispensers: RwLock<HashMap<(i32, i32, i32), [ItemStack; 9]>>,
@@ -737,6 +738,7 @@ impl LiveWorld {
             furnaces: RwLock::new(HashMap::new()),
             brewing_stands: RwLock::new(HashMap::new()),
             beacons: RwLock::new(HashMap::new()),
+            conduits: RwLock::new(HashSet::new()),
             shulker_boxes: RwLock::new(HashMap::new()),
             hoppers: RwLock::new(HashMap::new()),
             dispensers: RwLock::new(HashMap::new()),
@@ -2747,6 +2749,34 @@ impl LiveWorld {
             .filter(|(_, b)| b.levels > 0)
             .map(|(&pos, b)| (pos, b.levels))
             .collect()
+    }
+
+    /// Registers or unregisters a Conduit block coordinate.
+    pub fn set_conduit_present(&self, pos: (i32, i32, i32), present: bool) {
+        let mut guard = self.conduits.write().expect("conduits lock");
+        if present {
+            guard.insert(pos);
+        } else {
+            guard.remove(&pos);
+        }
+    }
+
+    /// Absorbs nearby water blocks around a placed Sponge, returning `(drained_coords, became_wet)`.
+    pub fn try_absorb_sponge(&self, pos: (i32, i32, i32)) -> (Vec<(i32, i32, i32)>, bool) {
+        let drained = server_world::ocean::collect_sponge_water_blocks(pos, |x, y, z| {
+            is_water_or_waterlogged(self.get_block(x, y, z))
+        });
+        if drained.is_empty() {
+            return (Vec::new(), false);
+        }
+        let air = generated_blocks::default_state::AIR;
+        for &(dx, dy, dz) in &drained {
+            self.set_block(dx, dy, dz, air);
+        }
+        if let Some(wet) = generated_blocks::default_state_by_name("minecraft:wet_sponge") {
+            self.set_block(pos.0, pos.1, pos.2, wet);
+        }
+        (drained, true)
     }
 
     pub fn loaded_chunk_count(&self) -> usize {
@@ -6530,6 +6560,131 @@ impl LiveWorld {
             for (&bpos, beacon) in bguard.iter_mut() {
                 if let Some((primary, secondary, range, duration, p_amp)) = beacon.tick_pulse() {
                     beacon_pulses.push((bpos, primary, secondary, range, duration, p_amp));
+                }
+            }
+        }
+
+        // Tick active Conduits (CONDUIT_POWER + hostile zap at >= 42 frames) every 40 ticks
+        if tick_number.is_multiple_of(40) {
+            let conduit_positions: Vec<(i32, i32, i32)> = self
+                .conduits
+                .read()
+                .expect("conduits lock")
+                .iter()
+                .copied()
+                .collect();
+            for cpos in conduit_positions {
+                let status = server_world::ocean::evaluate_conduit(cpos, |x, y, z| {
+                    generated_blocks::block_by_state_id(self.get_block(x, y, z))
+                        .map(|b| b.name)
+                        .unwrap_or("minecraft:air")
+                });
+                if !status.active {
+                    continue;
+                }
+                let r2 = status.radius * status.radius;
+                let mut pguard = self.players.write().expect("players lock");
+                for p in pguard.values_mut() {
+                    let d2 = (p.position[0] - cpos.0 as f64).powi(2)
+                        + (p.position[1] - cpos.1 as f64).powi(2)
+                        + (p.position[2] - cpos.2 as f64).powi(2);
+                    if d2 <= r2
+                        && is_water_or_waterlogged(self.get_block(
+                            p.position[0].floor() as i32,
+                            p.position[1].floor() as i32,
+                            p.position[2].floor() as i32,
+                        ))
+                    {
+                        p.effects
+                            .apply(solara_data::generated_effects::id::CONDUIT_POWER, 0, 260);
+                        out.applied_effects.push((
+                            p.entity_id,
+                            solara_data::generated_effects::id::CONDUIT_POWER,
+                            0,
+                            260,
+                        ));
+                    }
+                }
+                drop(pguard);
+                if status.can_attack_hostiles {
+                    let mut mguard = self.mobs.write().expect("mobs lock");
+                    if let Some((&tid, target)) = mguard.iter_mut().find(|(_, m)| {
+                        m.kind.is_hostile()
+                            && (m.position[0] - cpos.0 as f64).powi(2)
+                                + (m.position[1] - cpos.1 as f64).powi(2)
+                                + (m.position[2] - cpos.2 as f64).powi(2)
+                                <= 64.0
+                    }) {
+                        target.health = (target.health - 4.0).max(0.0);
+                        if target.health <= 0.0 {
+                            mguard.remove(&tid);
+                        }
+                    }
+                }
+            }
+
+            // Dolphin's Grace proximity aura + Elder Guardian Mining Fatigue III pulse
+            let aqua_mobs: Vec<(MobKind, [f64; 3])> = self
+                .mobs
+                .read()
+                .expect("mobs lock")
+                .values()
+                .filter(|m| {
+                    matches!(
+                        m.kind,
+                        MobKind::Dolphin | MobKind::ElderGuardian | MobKind::Guardian
+                    )
+                })
+                .map(|m| (m.kind, m.position))
+                .collect();
+            let mut pguard = self.players.write().expect("players lock");
+            for (kind, mpos) in aqua_mobs {
+                for p in pguard.values_mut() {
+                    let d2 = (p.position[0] - mpos[0]).powi(2)
+                        + (p.position[1] - mpos[1]).powi(2)
+                        + (p.position[2] - mpos[2]).powi(2);
+                    match kind {
+                        MobKind::Dolphin if d2 <= 9.0 * 9.0 => {
+                            p.effects.apply(
+                                solara_data::generated_effects::id::DOLPHINS_GRACE,
+                                0,
+                                100,
+                            );
+                            out.applied_effects.push((
+                                p.entity_id,
+                                solara_data::generated_effects::id::DOLPHINS_GRACE,
+                                0,
+                                100,
+                            ));
+                        }
+                        MobKind::ElderGuardian
+                            if d2 <= 50.0 * 50.0 && tick_number.is_multiple_of(1200) =>
+                        {
+                            p.effects.apply(
+                                solara_data::generated_effects::id::MINING_FATIGUE,
+                                2,
+                                6000,
+                            );
+                            out.applied_effects.push((
+                                p.entity_id,
+                                solara_data::generated_effects::id::MINING_FATIGUE,
+                                2,
+                                6000,
+                            ));
+                        }
+                        MobKind::Guardian
+                            if d2 <= 14.0 * 14.0
+                                && tick_number.is_multiple_of(80)
+                                && matches!(
+                                    p.game_mode,
+                                    GameMode::Survival | GameMode::Adventure
+                                )
+                                && p.vitals.apply_damage(6.0) > 0.0 =>
+                        {
+                            out.fluid_hurt_players.push((p.entity_id, p.vitals));
+                        }
+                        _ => {}
+                    }
                 }
             }
         }

@@ -33,6 +33,13 @@ pub enum MobKind {
     Evoker,
     Ravager,
     Witch,
+    Guardian,
+    ElderGuardian,
+    Drowned,
+    Dolphin,
+    Turtle,
+    Squid,
+    GlowSquid,
 }
 
 impl MobKind {
@@ -73,6 +80,13 @@ impl MobKind {
             "evoker" => Some(Self::Evoker),
             "ravager" => Some(Self::Ravager),
             "witch" => Some(Self::Witch),
+            "guardian" => Some(Self::Guardian),
+            "elder_guardian" => Some(Self::ElderGuardian),
+            "drowned" => Some(Self::Drowned),
+            "dolphin" => Some(Self::Dolphin),
+            "turtle" => Some(Self::Turtle),
+            "squid" => Some(Self::Squid),
+            "glow_squid" => Some(Self::GlowSquid),
             _ => None,
         }
     }
@@ -108,6 +122,13 @@ impl MobKind {
             Self::Evoker => entity_id::EVOKER as i32,
             Self::Ravager => entity_id::RAVAGER as i32,
             Self::Witch => entity_id::WITCH as i32,
+            Self::Guardian => entity_id::GUARDIAN as i32,
+            Self::ElderGuardian => entity_id::ELDER_GUARDIAN as i32,
+            Self::Drowned => entity_id::DROWNED as i32,
+            Self::Dolphin => entity_id::DOLPHIN as i32,
+            Self::Turtle => entity_id::TURTLE as i32,
+            Self::Squid => entity_id::SQUID as i32,
+            Self::GlowSquid => entity_id::GLOW_SQUID as i32,
         }
     }
 
@@ -136,6 +157,10 @@ impl MobKind {
             Self::IronGolem | Self::Ravager => 100.0,
             Self::Pillager | Self::Vindicator | Self::Evoker => 24.0,
             Self::Witch => 26.0,
+            Self::Guardian | Self::Turtle => 30.0,
+            Self::ElderGuardian => 80.0,
+            Self::Drowned => 20.0,
+            Self::Dolphin | Self::Squid | Self::GlowSquid => 10.0,
         }
     }
 
@@ -169,6 +194,22 @@ impl MobKind {
                 | Self::Evoker
                 | Self::Ravager
                 | Self::Witch
+                | Self::Guardian
+                | Self::ElderGuardian
+                | Self::Drowned
+        )
+    }
+
+    pub const fn is_aquatic(self) -> bool {
+        matches!(
+            self,
+            Self::Guardian
+                | Self::ElderGuardian
+                | Self::Drowned
+                | Self::Dolphin
+                | Self::Turtle
+                | Self::Squid
+                | Self::GlowSquid
         )
     }
 
@@ -211,6 +252,9 @@ impl MobKind {
             Self::Vindicator => 0.15,
             Self::Ravager | Self::IronGolem => 0.12,
             Self::Pillager | Self::Evoker | Self::Witch => 0.11,
+            Self::Guardian | Self::ElderGuardian => 0.11,
+            Self::Drowned => 0.105,
+            Self::Dolphin => 0.16,
             _ => 0.065,
         }
     }
@@ -231,6 +275,9 @@ impl MobKind {
             Self::Vindicator => 7.0,
             Self::Pillager | Self::Evoker => 4.0,
             Self::Witch => 3.0,
+            Self::ElderGuardian => 8.0,
+            Self::Guardian => 6.0,
+            Self::Drowned => 3.0,
             _ => 0.0,
         }
     }
@@ -264,6 +311,13 @@ impl MobKind {
             Self::Evoker => (item_id::TOTEM_OF_UNDYING, 1),
             Self::Ravager => (item_id::SADDLE, 1),
             Self::Witch => (item_id::REDSTONE, 2),
+            Self::Guardian => (item_id::PRISMARINE_SHARD, 2),
+            Self::ElderGuardian => (item_id::WET_SPONGE, 1),
+            Self::Drowned => (item_id::NAUTILUS_SHELL, 1),
+            Self::Dolphin => (item_id::COD, 1),
+            Self::Turtle => (item_id::TURTLE_SCUTE, 1),
+            Self::Squid => (item_id::INK_SAC, 2),
+            Self::GlowSquid => (item_id::GLOW_INK_SAC, 2),
         }
     }
 
@@ -285,9 +339,11 @@ impl MobKind {
             | Self::Shulker
             | Self::Pillager
             | Self::Vindicator
-            | Self::Witch => 5,
-            Self::Evoker => 10,
+            | Self::Witch
+            | Self::Drowned => 5,
+            Self::Evoker | Self::Guardian | Self::ElderGuardian => 10,
             Self::Ravager => 20,
+            Self::Dolphin | Self::Turtle | Self::Squid | Self::GlowSquid => 2,
             Self::Villager | Self::WanderingTrader | Self::IronGolem => 0,
             Self::Endermite => 3,
             Self::Pig
