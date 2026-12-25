@@ -8,8 +8,9 @@ use crate::structures::{
     place_buried_treasure, place_desert_pyramid, place_desert_well, place_igloo,
     place_jungle_temple, place_monster_dungeon, place_ocean_monument, place_ocean_ruin,
     place_pillager_outpost, place_ruined_portal, place_shipwreck, place_stronghold_portal_room,
-    place_village, place_watchtower_ruin, place_witch_hut, place_woodland_mansion,
-    stronghold_portal_pos, surface_structure_in_chunk, underground_structure_in_chunk,
+    place_trial_chambers, place_village, place_watchtower_ruin, place_witch_hut,
+    place_woodland_mansion, stronghold_portal_pos, surface_structure_in_chunk,
+    underground_structure_in_chunk,
 };
 use crate::{ChunkPos, WorldChunk, generated_blocks};
 use rayon::prelude::*;
@@ -499,6 +500,9 @@ impl TerrainGenerator {
                 }
                 StructureKind::AncientCity => {
                     place_ancient_city(&mut chunk, -54);
+                }
+                StructureKind::TrialChambers => {
+                    place_trial_chambers(&mut chunk, -32, self.seed);
                 }
                 _ => {}
             }

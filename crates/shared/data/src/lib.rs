@@ -116,6 +116,12 @@ pub const fn entity_hitbox(entity_type: u32) -> (f32, f32) {
         generated_entities::id::WARDEN => (0.9, 2.9),
         generated_entities::id::ALLAY => (0.35, 0.6),
         generated_entities::id::VEX => (0.4, 0.8),
+        generated_entities::id::BREEZE => (0.6, 1.77),
+        generated_entities::id::BOGGED => (0.6, 1.99),
+        generated_entities::id::WIND_CHARGE | generated_entities::id::BREEZE_WIND_CHARGE => {
+            (0.3125, 0.3125)
+        }
+        generated_entities::id::OMINOUS_ITEM_SPAWNER => (0.25, 0.25),
         _ => (0.8, 1.5),
     }
 }

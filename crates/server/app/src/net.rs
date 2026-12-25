@@ -2792,7 +2792,7 @@ async fn handle_play(
                             let mut r = PacketReader::new(&payload);
                             let target_id = decode_attack_entity(&mut r)?;
                             if target_id != entity_id {
-                                let (weapon_dmg, melee_wear) = state
+                                let (mut weapon_dmg, melee_wear, is_mace, density_l, breach_l, wb_l) = state
                                     .world
                                     .mutate_player(entity_id, |p| {
                                         let held = p.inventory.held_stack();
@@ -2805,9 +2805,70 @@ async fn handle_play(
                                         } else {
                                             2u16
                                         };
-                                        (dmg, wear)
+                                        (
+                                            dmg,
+                                            wear,
+                                            held.item_id == item_id::MACE,
+                                            held.enchantment_level(ench_id::DENSITY),
+                                            held.enchantment_level(ench_id::BREACH),
+                                            held.enchantment_level(ench_id::WIND_BURST),
+                                        )
                                     })
-                                    .unwrap_or((4.0, 1));
+                                    .unwrap_or((4.0, 1, false, 0, 0, 0));
+                                if is_mace {
+                                    let smash = state.world.eval_mace_smash(
+                                        entity_id,
+                                        weapon_dmg,
+                                        density_l,
+                                        breach_l,
+                                        wb_l,
+                                    );
+                                    weapon_dmg = smash.total_damage;
+                                    if smash.is_smash {
+                                        let sid = if smash.is_heavy_smash {
+                                            solara_data::generated_sounds::id::ITEM_MACE_SMASH_GROUND_HEAVY
+                                        } else {
+                                            solara_data::generated_sounds::id::ITEM_MACE_SMASH_GROUND
+                                        };
+                                        crate::sounds::broadcast_pos_sound(
+                                            state.world,
+                                            sid,
+                                            server_protocol::survival::SoundSource::Players,
+                                            player_pos,
+                                            1.0,
+                                            1.0,
+                                        );
+                                        if smash.total_damage >= 100.0 {
+                                            let _ = state.world.mutate_player(entity_id, |p| {
+                                                p.advancements
+                                                    .grant("minecraft:adventure/overoverkill")
+                                            });
+                                        }
+                                        if smash.wind_burst_upward_vel > 0.0 {
+                                            let bounce = [
+                                                player_pos[0],
+                                                (player_pos[1] + smash.wind_burst_upward_vel * 4.5)
+                                                    .min(319.0),
+                                                player_pos[2],
+                                            ];
+                                            player_pos = bounce;
+                                            state.world.mutate_player(entity_id, |p| {
+                                                p.position = bounce;
+                                            });
+                                            next_tp_id += 1;
+                                            conn.send_packet(
+                                                s2c::PLAYER_POSITION,
+                                                &encode_player_position(
+                                                    next_tp_id,
+                                                    bounce,
+                                                    player_yaw,
+                                                    player_pitch,
+                                                ),
+                                            )
+                                            .await?;
+                                        }
+                                    }
+                                }
                                 let mut hit_landed = false;
                                 if let Some((apos, maybe_drops)) =
                                     state.world.damage_armor_stand(target_id)
@@ -3359,6 +3420,81 @@ async fn handle_play(
                                             p.inventory.consume_slot(held_slot, 1)
                                                 .unwrap_or(ItemStack::EMPTY)
                                         })
+                                    {
+                                        conn.send_packet(
+                                            s2c::SET_PLAYER_INVENTORY,
+                                            &encode_set_player_inventory_slot_full(
+                                                held_slot,
+                                                to_wire_item(&slot_after),
+                                            ),
+                                        )
+                                        .await?;
+                                    }
+                                } else if held_now.item_id == item_id::WIND_CHARGE {
+                                    let wc_eid = state.next_entity_id.fetch_add(1, Ordering::Relaxed);
+                                    let eye = [player_pos[0], player_pos[1] + 1.5, player_pos[2]];
+                                    let wc = state.world.spawn_wind_charge(
+                                        wc_eid, entity_id, eye, y_rot, x_rot, false,
+                                    );
+                                    state.world.broadcast_all(
+                                        s2c::ADD_ENTITY,
+                                        encode_add_entity(
+                                            wc.entity_id,
+                                            wc.uuid,
+                                            wc.protocol_entity_type(),
+                                            wc.position,
+                                            y_rot,
+                                            x_rot,
+                                        ),
+                                    );
+                                    crate::sounds::broadcast_pos_sound(
+                                        state.world,
+                                        solara_data::generated_sounds::id::ENTITY_WIND_CHARGE_THROW,
+                                        server_protocol::survival::SoundSource::Players,
+                                        eye,
+                                        0.8,
+                                        1.0,
+                                    );
+                                    if game_mode != GameMode::Creative
+                                        && let Some(slot_after) =
+                                            state.world.mutate_player(entity_id, |p| {
+                                                p.inventory
+                                                    .consume_slot(held_slot, 1)
+                                                    .unwrap_or(ItemStack::EMPTY)
+                                            })
+                                    {
+                                        conn.send_packet(
+                                            s2c::SET_PLAYER_INVENTORY,
+                                            &encode_set_player_inventory_slot_full(
+                                                held_slot,
+                                                to_wire_item(&slot_after),
+                                            ),
+                                        )
+                                        .await?;
+                                    }
+                                } else if held_now.item_id == item_id::OMINOUS_BOTTLE {
+                                    let _ = state.world.mutate_player(entity_id, |p| {
+                                        p.effects.apply(
+                                            solara_data::generated_effects::id::TRIAL_OMEN,
+                                            0,
+                                            18_000,
+                                        );
+                                    });
+                                    crate::sounds::broadcast_pos_sound(
+                                        state.world,
+                                        solara_data::generated_sounds::id::ITEM_OMINOUS_BOTTLE_DISPOSE,
+                                        server_protocol::survival::SoundSource::Players,
+                                        player_pos,
+                                        1.0,
+                                        1.0,
+                                    );
+                                    if game_mode != GameMode::Creative
+                                        && let Some(slot_after) =
+                                            state.world.mutate_player(entity_id, |p| {
+                                                p.inventory
+                                                    .consume_slot(held_slot, 1)
+                                                    .unwrap_or(ItemStack::EMPTY)
+                                            })
                                     {
                                         conn.send_packet(
                                             s2c::SET_PLAYER_INVENTORY,
@@ -4617,6 +4753,94 @@ async fn handle_play(
                                     .await?;
                                     continue;
                                 } else if !is_sneaking
+                                    && generated_blocks::block_by_state_id(clicked_state)
+                                        .is_some_and(|b| b.name == "minecraft:vault")
+                                {
+                                    let held_id = state
+                                        .world
+                                        .mutate_player(entity_id, |p| {
+                                            p.inventory.main[held_slot].item_id
+                                        })
+                                        .unwrap_or(0);
+                                    if let Some(unlocked) = state
+                                        .world
+                                        .try_unlock_vault(use_pkt.pos, clicked_state, uuid, held_id)
+                                    {
+                                        let (vst, ominous, loot) =
+                                            (unlocked.new_state, unlocked.ominous, unlocked.loot);
+                                        state.world.broadcast_all(
+                                            s2c::BLOCK_UPDATE,
+                                            encode_block_update(
+                                                use_pkt.pos.0,
+                                                use_pkt.pos.1,
+                                                use_pkt.pos.2,
+                                                vst,
+                                            ),
+                                        );
+                                        crate::sounds::broadcast_pos_sound(
+                                            state.world,
+                                            solara_data::generated_sounds::id::BLOCK_VAULT_EJECT_ITEM,
+                                            server_protocol::survival::SoundSource::Blocks,
+                                            [
+                                                use_pkt.pos.0 as f64 + 0.5,
+                                                use_pkt.pos.1 as f64 + 0.5,
+                                                use_pkt.pos.2 as f64 + 0.5,
+                                            ],
+                                            1.0,
+                                            1.0,
+                                        );
+                                        for (item_id_val, cnt) in loot {
+                                            let drop_eid = state
+                                                .next_entity_id
+                                                .fetch_add(1, Ordering::Relaxed);
+                                            let drop = state.world.spawn_item_drop(
+                                                drop_eid,
+                                                item_id_val,
+                                                cnt,
+                                                [
+                                                    use_pkt.pos.0 as f64 + 0.5,
+                                                    use_pkt.pos.1 as f64 + 1.15,
+                                                    use_pkt.pos.2 as f64 + 0.5,
+                                                ],
+                                            );
+                                            state.world.broadcast_all(
+                                                s2c::ADD_ENTITY,
+                                                encode_add_entity(
+                                                    drop.entity_id,
+                                                    drop.uuid,
+                                                    WorldItemDrop::PROTOCOL_ENTITY_TYPE,
+                                                    drop.position,
+                                                    0.0,
+                                                    0.0,
+                                                ),
+                                            );
+                                        }
+                                        let adv = if ominous {
+                                            "minecraft:adventure/revaulting"
+                                        } else {
+                                            "minecraft:adventure/under_lock_and_key"
+                                        };
+                                        let _ = state.world.mutate_player(entity_id, |p| {
+                                            p.advancements.grant(adv)
+                                        });
+                                        if game_mode == GameMode::Survival
+                                            && let Some(inv_after) =
+                                                state.world.mutate_player(entity_id, |p| {
+                                                    let _ =
+                                                        p.inventory.consume_slot(held_slot, 1);
+                                                    p.inventory.clone()
+                                                })
+                                        {
+                                            sync_player_inventory(conn, &inv_after).await?;
+                                        }
+                                    }
+                                    conn.send_packet(
+                                        s2c::BLOCK_CHANGED_ACK,
+                                        &encode_block_changed_ack(use_pkt.sequence),
+                                    )
+                                    .await?;
+                                    continue;
+                                } else if !is_sneaking
                                     && let Some(rs_edits) = state
                                         .world
                                         .toggle_redstone_block(use_pkt.pos, clicked_state)
@@ -5776,6 +6000,7 @@ async fn handle_play(
                                             mob_id,
                                             mob_pos,
                                             wool_count,
+                                            drop_item_id,
                                             updated_held,
                                         } => {
                                             crate::sounds::broadcast_sheep_shear_sound(
@@ -5794,7 +6019,7 @@ async fn handle_play(
                                                 state.next_entity_id.fetch_add(1, Ordering::Relaxed);
                                             let drop = state.world.spawn_item_drop(
                                                 drop_eid,
-                                                item_id::WHITE_WOOL,
+                                                drop_item_id,
                                                 wool_count,
                                                 [mob_pos[0], mob_pos[1] + 0.5, mob_pos[2]],
                                             );

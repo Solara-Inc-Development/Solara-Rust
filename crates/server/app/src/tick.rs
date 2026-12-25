@@ -773,6 +773,41 @@ pub fn run_parallel_region_tick(
             encode_remove_entities(&outcome.removed_shulker_bullets),
         );
     }
+    for wc in outcome.spawned_wind_charges {
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::ADD_ENTITY,
+            encode_add_entity(
+                wc.entity_id,
+                wc.uuid,
+                wc.protocol_entity_type(),
+                wc.position,
+                0.0,
+                0.0,
+            ),
+        );
+    }
+    for wc in outcome.moved_wind_charges {
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::TELEPORT_ENTITY,
+            encode_teleport_entity(wc.entity_id, wc.position, 0.0, 0.0, false),
+        );
+    }
+    if !outcome.removed_wind_charges.is_empty() {
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::REMOVE_ENTITIES,
+            encode_remove_entities(&outcome.removed_wind_charges),
+        );
+    }
+    for bpos in outcome.wind_burst_positions {
+        crate::sounds::broadcast_pos_sound(
+            state.world,
+            solara_data::generated_sounds::id::ENTITY_WIND_CHARGE_WIND_BURST,
+            server_protocol::survival::SoundSource::Players,
+            bpos,
+            1.0,
+            1.0,
+        );
+    }
     for eye in outcome.moved_eyes {
         state.world.broadcast_all(
             generated_packets::play::clientbound::TELEPORT_ENTITY,

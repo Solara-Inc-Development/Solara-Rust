@@ -43,6 +43,8 @@ pub enum MobKind {
     Warden,
     Allay,
     Vex,
+    Breeze,
+    Bogged,
 }
 
 impl MobKind {
@@ -93,6 +95,8 @@ impl MobKind {
             "warden" => Some(Self::Warden),
             "allay" => Some(Self::Allay),
             "vex" => Some(Self::Vex),
+            "breeze" => Some(Self::Breeze),
+            "bogged" => Some(Self::Bogged),
             _ => None,
         }
     }
@@ -138,6 +142,8 @@ impl MobKind {
             Self::Warden => entity_id::WARDEN as i32,
             Self::Allay => entity_id::ALLAY as i32,
             Self::Vex => entity_id::VEX as i32,
+            Self::Breeze => entity_id::BREEZE as i32,
+            Self::Bogged => entity_id::BOGGED as i32,
         }
     }
 
@@ -173,6 +179,8 @@ impl MobKind {
             Self::Warden => 500.0,
             Self::Allay => 20.0,
             Self::Vex => 14.0,
+            Self::Breeze => 30.0,
+            Self::Bogged => 16.0,
         }
     }
 
@@ -211,6 +219,8 @@ impl MobKind {
                 | Self::Drowned
                 | Self::Warden
                 | Self::Vex
+                | Self::Breeze
+                | Self::Bogged
         )
     }
 
@@ -271,6 +281,8 @@ impl MobKind {
             Self::Dolphin => 0.16,
             Self::Warden => 0.13,
             Self::Vex => 0.145,
+            Self::Breeze => 0.15,
+            Self::Bogged => 0.10,
             _ => 0.065,
         }
     }
@@ -296,6 +308,8 @@ impl MobKind {
             Self::Drowned => 3.0,
             Self::Warden => 30.0,
             Self::Vex => 5.0,
+            Self::Breeze => 3.0,
+            Self::Bogged => 2.5,
             _ => 0.0,
         }
     }
@@ -339,6 +353,8 @@ impl MobKind {
             Self::Warden => (item_id::SCULK_CATALYST, 1),
             Self::Allay => (item_id::AMETHYST_SHARD, 0),
             Self::Vex => (item_id::IRON_SWORD, 0),
+            Self::Breeze => (item_id::BREEZE_ROD, 2),
+            Self::Bogged => (item_id::ARROW, 2),
         }
     }
 
@@ -362,9 +378,9 @@ impl MobKind {
             | Self::Vindicator
             | Self::Witch
             | Self::Drowned => 5,
-            Self::Evoker | Self::Guardian | Self::ElderGuardian => 10,
+            Self::Evoker | Self::Guardian | Self::ElderGuardian | Self::Breeze => 10,
             Self::Ravager => 20,
-            Self::Warden | Self::Vex => 5,
+            Self::Warden | Self::Vex | Self::Bogged => 5,
             Self::Allay => 0,
             Self::Dolphin | Self::Turtle | Self::Squid | Self::GlowSquid => 2,
             Self::Villager | Self::WanderingTrader | Self::IronGolem => 0,
@@ -617,8 +633,13 @@ impl WorldMob {
         Some(true)
     }
 
-    /// Shears an adult unsheared sheep, returning wool count (`1..=3`) when successful.
+    /// Shears an adult unsheared sheep (returning `1..=3` wool) or a Bogged (returning `2` mushrooms).
     pub fn try_shear(&mut self, rng_seed: u64) -> Option<u8> {
+        if self.kind == MobKind::Bogged && !self.sheared {
+            self.sheared = true;
+            self.regrow_wool_ticks = 0;
+            return Some(2);
+        }
         if self.kind != MobKind::Sheep || self.is_baby || self.sheared {
             return None;
         }

@@ -2720,6 +2720,168 @@ pub fn build_scene_entities_particles_and_outline_mesh_with_cracks(
                     [224, 224, 232, 255],
                 );
             }
+            generated_entities::id::BREEZE => {
+                let rod = [176, 168, 224, 255];
+                let wind = [204, 232, 252, 255];
+                let swirl = [148, 198, 238, 255];
+                let eye = [255, 246, 180, 255];
+                // Swirling lower wind vortex rings
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.34, 0.12, -0.34),
+                    Vec3::new(0.34, 0.36, 0.34),
+                    swirl,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.46, 0.56, -0.46),
+                    Vec3::new(0.46, 0.88, 0.46),
+                    wind,
+                );
+                // Inner floating wind rod core
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.10, 0.18, -0.10),
+                    Vec3::new(0.10, 1.24, 0.10),
+                    rod,
+                );
+                // Floating Breeze head + glowing brow band
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.26, 1.24, -0.26),
+                    Vec3::new(0.26, 1.76, 0.26),
+                    [168, 184, 228, 255],
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.22, 1.44, 0.24),
+                    Vec3::new(0.22, 1.56, 0.29),
+                    eye,
+                );
+            }
+            generated_entities::id::BOGGED => {
+                let bone = [184, 194, 166, 255];
+                let moss = [92, 126, 68, 255];
+                let mushroom = [148, 96, 62, 255];
+                // Legs
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.18, 0.0, -0.07),
+                    Vec3::new(-0.04, 0.72, 0.07),
+                    bone,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(0.04, 0.0, -0.07),
+                    Vec3::new(0.18, 0.72, 0.07),
+                    bone,
+                );
+                // Mossy ribcage torso
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.24, 0.72, -0.14),
+                    Vec3::new(0.24, 1.46, 0.14),
+                    moss,
+                );
+                // Arms
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.36, 0.78, -0.06),
+                    Vec3::new(-0.24, 1.44, 0.06),
+                    bone,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(0.24, 0.78, -0.06),
+                    Vec3::new(0.36, 1.44, 0.06),
+                    bone,
+                );
+                // Skull + swamp mushroom crown
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.24, 1.46, -0.24),
+                    Vec3::new(0.24, 1.94, 0.24),
+                    bone,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.18, 1.94, -0.14),
+                    Vec3::new(0.04, 2.08, 0.06),
+                    mushroom,
+                );
+            }
+            generated_entities::id::WIND_CHARGE | generated_entities::id::BREEZE_WIND_CHARGE => {
+                let outer = if e.entity_type == generated_entities::id::BREEZE_WIND_CHARGE {
+                    [156, 214, 255, 255]
+                } else {
+                    [216, 238, 255, 255]
+                };
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.18, 0.0, -0.18),
+                    Vec3::new(0.18, 0.36, 0.18),
+                    outer,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.10, 0.08, -0.10),
+                    Vec3::new(0.10, 0.28, 0.10),
+                    [255, 255, 255, 255],
+                );
+            }
+            generated_entities::id::OMINOUS_ITEM_SPAWNER => {
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.14, 0.02, -0.14),
+                    Vec3::new(0.14, 0.30, 0.14),
+                    [42, 186, 198, 255],
+                );
+            }
             generated_entities::id::ARMOR_STAND => {
                 let wood = [166, 134, 86, 255];
                 let base = [128, 128, 134, 255];

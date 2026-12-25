@@ -26,6 +26,7 @@ pub enum StructureKind {
     BuriedTreasure,
     WoodlandMansion,
     AncientCity,
+    TrialChambers,
     DesertWell,
     WatchtowerRuin,
 }
@@ -50,6 +51,7 @@ impl StructureKind {
             Self::BuriedTreasure => "minecraft:buried_treasure",
             Self::WoodlandMansion => "minecraft:mansion",
             Self::AncientCity => "minecraft:ancient_city",
+            Self::TrialChambers => "minecraft:trial_chambers",
             Self::DesertWell => "minecraft:desert_well",
             Self::WatchtowerRuin => "minecraft:watchtower_ruin",
         }
@@ -89,6 +91,8 @@ pub fn underground_structure_in_chunk(seed: u64, pos: ChunkPos) -> Option<Struct
         Some(StructureKind::AmethystGeode)
     } else if roll == 12 {
         Some(StructureKind::AncientCity)
+    } else if roll == 13 || roll == 14 {
+        Some(StructureKind::TrialChambers)
     } else {
         None
     }
@@ -1288,4 +1292,87 @@ pub fn place_ancient_city(chunk: &mut WorldChunk, base_y: i32) {
     chunk.set_world_block(5, base_y + 1, 2, soul_lantern);
     chunk.set_world_block(10, base_y + 1, 2, soul_lantern);
     chunk.set_world_block(12, base_y + 1, 12, chest);
+}
+
+/// Stamps a copper-and-tuff Trial Chambers combat atrium with copper grates, glowing bulbs,
+/// normal & ominous Trial Spawners, and normal & ominous Vaults.
+pub fn place_trial_chambers(chunk: &mut WorldChunk, base_y: i32, _seed: u64) {
+    let tuff_bricks = block_or(
+        "minecraft:tuff_bricks",
+        generated_blocks::default_state::STONE,
+    );
+    let polished_tuff = block_or("minecraft:polished_tuff", tuff_bricks);
+    let chiseled_tuff = block_or("minecraft:chiseled_tuff", tuff_bricks);
+    let copper_block = block_or("minecraft:copper_block", tuff_bricks);
+    let chiseled_copper = block_or("minecraft:chiseled_copper", copper_block);
+    let copper_grate = block_or("minecraft:copper_grate", copper_block);
+    let copper_bulb = block_or(
+        "minecraft:copper_bulb[lit=true,powered=false]",
+        copper_block,
+    );
+    let trial_spawner =
+        crate::trial_chamber::TrialSpawnerState::WaitingForPlayers.block_state_id(false);
+    let ominous_spawner =
+        crate::trial_chamber::TrialSpawnerState::WaitingForPlayers.block_state_id(true);
+    let vault = crate::trial_chamber::VaultState::Active.block_state_id(0, false);
+    let ominous_vault = crate::trial_chamber::VaultState::Active.block_state_id(0, true);
+    let chest = block_or("minecraft:chest", tuff_bricks);
+    let air = generated_blocks::default_state::AIR;
+
+    for lz in 1..=14usize {
+        for lx in 1..=14usize {
+            let wall = lx == 1 || lx == 14 || lz == 1 || lz == 14;
+            let corner = (lx == 1 || lx == 14) && (lz == 1 || lz == 14);
+            let floor_blk = if (lx + lz).is_multiple_of(4) {
+                chiseled_copper
+            } else if (lx == 4 || lx == 11) && (4..=11).contains(&lz) {
+                copper_grate
+            } else {
+                polished_tuff
+            };
+            chunk.set_world_block(lx, base_y, lz, floor_blk);
+            chunk.set_world_block(lx, base_y + 8, lz, tuff_bricks);
+            for dy in 1..=7 {
+                if corner {
+                    chunk.set_world_block(lx, base_y + dy, lz, copper_block);
+                } else if wall {
+                    let stripe = dy == 4;
+                    let bulb = dy == 6 && (lx == 7 || lx == 8 || lz == 7 || lz == 8);
+                    chunk.set_world_block(
+                        lx,
+                        base_y + dy,
+                        lz,
+                        if bulb {
+                            copper_bulb
+                        } else if stripe {
+                            chiseled_tuff
+                        } else {
+                            tuff_bricks
+                        },
+                    );
+                } else {
+                    chunk.set_world_block(lx, base_y + dy, lz, air);
+                }
+            }
+        }
+    }
+
+    // Center combat pedestal with normal + ominous Trial Spawners
+    for lx in 6..=9usize {
+        for lz in 6..=9usize {
+            chunk.set_world_block(lx, base_y + 1, lz, chiseled_copper);
+        }
+    }
+    chunk.set_world_block(7, base_y + 2, 7, trial_spawner);
+    chunk.set_world_block(8, base_y + 2, 8, ominous_spawner);
+
+    // Reward Vault alcove & loot chest
+    chunk.set_world_block(3, base_y + 1, 12, vault);
+    chunk.set_world_block(12, base_y + 1, 12, ominous_vault);
+    chunk.set_world_block(7, base_y + 1, 12, chest);
+    // Corner copper bulb chandeliers
+    chunk.set_world_block(4, base_y + 7, 4, copper_bulb);
+    chunk.set_world_block(11, base_y + 7, 4, copper_bulb);
+    chunk.set_world_block(4, base_y + 7, 11, copper_bulb);
+    chunk.set_world_block(11, base_y + 7, 11, copper_bulb);
 }

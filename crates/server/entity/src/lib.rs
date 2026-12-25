@@ -6,6 +6,7 @@ pub mod combat;
 pub mod dragon;
 pub mod item_drop;
 pub mod mob;
+pub mod trial;
 pub mod vehicle;
 pub mod village;
 pub mod vitals;
@@ -20,6 +21,7 @@ pub use dragon::{
 };
 pub use item_drop::{WorldItemDrop, block_survival_drop};
 pub use mob::{MobKind, WorldMob, check_wither_summon_pattern};
+pub use trial::{BreezeBrain, BreezeTickOutcome, MaceSmashOutcome, compute_mace_smash_damage};
 pub use vehicle::{VehicleKind, VehicleStepOutcome, WorldVehicle};
 pub use village::{
     ActiveRaid, MerchantTrade, RaidStatus, RaiderType, VILLAGER_LEVEL_XP, VillagerState,
@@ -345,5 +347,34 @@ mod tests {
         assert_eq!(o2.heartbeat_interval_ticks, 12);
         let o3 = brain.tick(3, [0.0, 0.0, 0.0], &[(1, [8.0, 0.0, 0.0])]);
         assert_eq!(o3.fire_sonic_boom, None);
+    }
+
+    #[test]
+    fn phase33_breeze_bogged_shearing_and_mace_smash_work() {
+        assert_eq!(MobKind::from_name("breeze"), Some(MobKind::Breeze));
+        assert_eq!(MobKind::from_name("bogged"), Some(MobKind::Bogged));
+        assert_eq!(MobKind::Breeze.max_health(), 30.0);
+        assert_eq!(MobKind::Bogged.max_health(), 16.0);
+        assert_eq!(MobKind::Breeze.death_loot(), (item_id::BREEZE_ROD, 2));
+        assert!(BreezeBrain::deflects_projectile(false));
+        assert!(!BreezeBrain::deflects_projectile(true));
+
+        let mut bogged = WorldMob::new(77, MobKind::Bogged, [0.0, 64.0, 0.0]);
+        assert_eq!(bogged.try_shear(1), Some(2));
+        assert_eq!(bogged.try_shear(2), None);
+
+        let mut bbrain = BreezeBrain::default();
+        let bout = bbrain.tick([0.0, 0.0, 0.0], &[(1, [6.0, 0.0, 0.0])]);
+        assert!(bout.jump_impulse.is_some());
+        assert!(bout.fire_wind_charge_at.is_some());
+
+        // Mace smash curve: base 6, fall 10 => 6 + 3*4 + 5*2 + 2*1 = 30.0 (+ Density V: +25 => 55.0)
+        let normal = compute_mace_smash_damage(6.0, 1.0, 0, 0, 0);
+        assert!(!normal.is_smash && normal.total_damage == 6.0);
+        let smash = compute_mace_smash_damage(6.0, 10.0, 5, 4, 2);
+        assert!(smash.is_smash && smash.is_heavy_smash);
+        assert!((smash.total_damage - 55.0).abs() < 0.01);
+        assert!((smash.effective_armor_fraction - 0.40).abs() < 0.01);
+        assert!(smash.wind_burst_upward_vel > 1.3);
     }
 }

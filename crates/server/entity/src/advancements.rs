@@ -36,6 +36,21 @@ pub const CORE_ADVANCEMENTS: &[(&str, &str)] = &[
         "minecraft:adventure/kill_mob_near_sculk_catalyst",
         "It Spreads",
     ),
+    (
+        "minecraft:adventure/minecraft_trials_edition",
+        "Minecraft: Trial(s) Edition",
+    ),
+    (
+        "minecraft:adventure/under_lock_and_key",
+        "Under Lock and Key",
+    ),
+    ("minecraft:adventure/revaulting", "Revaulting"),
+    ("minecraft:adventure/blowback", "Blowback"),
+    (
+        "minecraft:adventure/who_needs_rockets",
+        "Who Needs Rockets?",
+    ),
+    ("minecraft:adventure/overoverkill", "Over-Overkill"),
 ];
 
 pub fn advancement_title(key: &str) -> &'static str {

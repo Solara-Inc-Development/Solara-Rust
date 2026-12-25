@@ -731,6 +731,133 @@ impl WorldThrownTrident {
     }
 }
 
+/// Active Wind Charge (`minecraft:wind_charge` or `minecraft:breeze_wind_charge`) projectile.
+#[derive(Debug, Clone)]
+pub struct WorldWindCharge {
+    pub entity_id: i32,
+    pub uuid: Uuid,
+    pub shooter_entity_id: i32,
+    pub is_breeze: bool,
+    pub position: [f64; 3],
+    pub velocity: [f64; 3],
+    pub ticks_alive: u16,
+}
+
+impl WorldWindCharge {
+    pub const PLAYER_ENTITY_TYPE: i32 = solara_data::generated_entities::id::WIND_CHARGE as i32;
+    pub const BREEZE_ENTITY_TYPE: i32 =
+        solara_data::generated_entities::id::BREEZE_WIND_CHARGE as i32;
+    pub const MAX_LIFETIME_TICKS: u16 = 80;
+
+    pub fn from_aim(
+        entity_id: i32,
+        shooter_entity_id: i32,
+        origin: [f64; 3],
+        yaw_deg: f32,
+        pitch_deg: f32,
+        is_breeze: bool,
+    ) -> Self {
+        let yaw = f64::from(yaw_deg).to_radians();
+        let pitch = f64::from(pitch_deg.clamp(-89.9, 89.9)).to_radians();
+        let speed = if is_breeze { 0.9 } else { 1.5 };
+        Self {
+            entity_id,
+            uuid: Uuid::new_v4(),
+            shooter_entity_id,
+            is_breeze,
+            position: origin,
+            velocity: [
+                -yaw.sin() * pitch.cos() * speed,
+                -pitch.sin() * speed,
+                yaw.cos() * pitch.cos() * speed,
+            ],
+            ticks_alive: 0,
+        }
+    }
+
+    pub fn from_direction(
+        entity_id: i32,
+        shooter_entity_id: i32,
+        origin: [f64; 3],
+        target: [f64; 3],
+        is_breeze: bool,
+    ) -> Self {
+        let dx = target[0] - origin[0];
+        let dy = target[1] - origin[1];
+        let dz = target[2] - origin[2];
+        let dist = (dx * dx + dy * dy + dz * dz).sqrt().max(1e-4);
+        let speed = if is_breeze { 0.9 } else { 1.5 };
+        Self {
+            entity_id,
+            uuid: Uuid::new_v4(),
+            shooter_entity_id,
+            is_breeze,
+            position: origin,
+            velocity: [
+                (dx / dist) * speed,
+                (dy / dist) * speed,
+                (dz / dist) * speed,
+            ],
+            ticks_alive: 0,
+        }
+    }
+
+    pub const fn protocol_entity_type(&self) -> i32 {
+        if self.is_breeze {
+            Self::BREEZE_ENTITY_TYPE
+        } else {
+            Self::PLAYER_ENTITY_TYPE
+        }
+    }
+
+    pub const fn burst_radius(&self) -> f64 {
+        if self.is_breeze { 3.0 } else { 1.2 }
+    }
+
+    /// Advances wind charge linearly with zero gravity.
+    pub fn step_flight(&mut self) {
+        self.position[0] += self.velocity[0];
+        self.position[1] += self.velocity[1];
+        self.position[2] += self.velocity[2];
+        self.ticks_alive = self.ticks_alive.saturating_add(1);
+    }
+
+    pub const fn is_expired(&self) -> bool {
+        self.ticks_alive >= Self::MAX_LIFETIME_TICKS
+    }
+
+    /// Computes radial knockback displacement for an entity at `entity_pos` from a burst at `self.position`.
+    pub fn burst_knockback(&self, entity_pos: [f64; 3]) -> Option<[f64; 3]> {
+        let dx = entity_pos[0] - self.position[0];
+        let dy = entity_pos[1] - self.position[1];
+        let dz = entity_pos[2] - self.position[2];
+        let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+        let radius = self.burst_radius();
+        if dist > radius {
+            return None;
+        }
+        let strength = if self.is_breeze { 1.0 } else { 1.2 } * (1.0 - dist / (radius + 0.5));
+        let inv = if dist > 1e-4 { 1.0 / dist } else { 0.0 };
+        Some([
+            dx * inv * strength,
+            (dy * inv * 0.4 + 0.85) * strength,
+            dz * inv * strength,
+        ])
+    }
+
+    /// Returns `true` if a Wind Charge burst toggles this MC `26.3` block (non-iron doors/trapdoors, levers, buttons, fence gates, copper bulbs, bell).
+    pub fn can_toggle_redstone_block(block_name: &str) -> bool {
+        let bare = block_name.strip_prefix("minecraft:").unwrap_or(block_name);
+        (bare.ends_with("_door") && bare != "iron_door")
+            || (bare.ends_with("_trapdoor") && bare != "iron_trapdoor")
+            || bare.ends_with("_button")
+            || bare.ends_with("_fence_gate")
+            || bare == "lever"
+            || bare.contains("copper_bulb")
+            || bare == "bell"
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -796,5 +923,30 @@ mod tests {
             }
         }
         assert!(returned);
+    }
+
+    #[test]
+    fn phase33_wind_charge_flight_knockback_and_redstone_toggle_work() {
+        let mut wc = WorldWindCharge::from_aim(913, 1, [0.0, 65.0, 0.0], 0.0, 0.0, false);
+        wc.step_flight();
+        assert!(wc.position[2] > 1.4);
+        assert_eq!(
+            wc.protocol_entity_type(),
+            WorldWindCharge::PLAYER_ENTITY_TYPE
+        );
+        let kb = wc
+            .burst_knockback([0.0, 65.0, 1.8])
+            .expect("in burst radius");
+        assert!(kb[1] > 0.4);
+        assert!(wc.burst_knockback([10.0, 65.0, 0.0]).is_none());
+        assert!(WorldWindCharge::can_toggle_redstone_block(
+            "minecraft:copper_bulb"
+        ));
+        assert!(WorldWindCharge::can_toggle_redstone_block(
+            "minecraft:oak_trapdoor"
+        ));
+        assert!(!WorldWindCharge::can_toggle_redstone_block(
+            "minecraft:iron_door"
+        ));
     }
 }

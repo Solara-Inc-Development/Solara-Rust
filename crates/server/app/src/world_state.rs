@@ -7,10 +7,11 @@ use server_block_entity::{
 };
 use server_effects::{PlayerEffects, is_instantaneous, potion_color, potion_effects};
 use server_entity::{
-    ActiveRaid, DRAGON_XP_REWARD, EndCrystal, EnderDragonFight, MobKind, PlayerAdvancements,
-    PlayerStats, PlayerVitals, RaidStatus, RaiderType, VehicleKind, VillagerState, WardenBrain,
-    WorldItemDrop, WorldMob, WorldVehicle, WorldXpOrb, check_totem_save,
-    check_wither_summon_pattern, compute_melee_knockback, raid_wave_roster,
+    ActiveRaid, BreezeBrain, DRAGON_XP_REWARD, EndCrystal, EnderDragonFight, MobKind,
+    PlayerAdvancements, PlayerStats, PlayerVitals, RaidStatus, RaiderType, VehicleKind,
+    VillagerState, WardenBrain, WorldItemDrop, WorldMob, WorldVehicle, WorldXpOrb,
+    check_totem_save, check_wither_summon_pattern, compute_mace_smash_damage,
+    compute_melee_knockback, raid_wave_roster,
 };
 use server_inventory::{
     ClickMode, EnchantingOffers, ItemStack, MenuKind, PlayerInventory, WindowSlotView,
@@ -19,7 +20,7 @@ use server_inventory::{
 };
 use server_projectile::{
     FireballKind, WorldAreaEffectCloud, WorldArrow, WorldEnderPearl, WorldEyeOfEnder,
-    WorldFireball, WorldFishingHook, WorldShulkerBullet, WorldThrownPotion,
+    WorldFireball, WorldFishingHook, WorldShulkerBullet, WorldThrownPotion, WorldWindCharge,
 };
 use server_protocol::config_play::{Difficulty, GameMode};
 use server_protocol::packets::ProfileProperty;
@@ -226,11 +227,19 @@ pub struct AnvilRenameOutcome {
 }
 
 #[derive(Debug, Clone)]
+pub struct VaultUnlockOutcome {
+    pub new_state: u32,
+    pub ominous: bool,
+    pub loot: Vec<(u32, u8)>,
+}
+
+#[derive(Debug, Clone)]
 pub enum MobInteractOutcome {
     ShearedSheep {
         mob_id: i32,
         mob_pos: [f64; 3],
         wool_count: u8,
+        drop_item_id: u32,
         updated_held: Option<(usize, ItemStack)>,
     },
     EnteredLove {
@@ -486,6 +495,10 @@ pub struct WorldTickOutcome {
     pub spawned_shulker_bullets: Vec<WorldShulkerBullet>,
     pub moved_shulker_bullets: Vec<WorldShulkerBullet>,
     pub removed_shulker_bullets: Vec<i32>,
+    pub spawned_wind_charges: Vec<WorldWindCharge>,
+    pub moved_wind_charges: Vec<WorldWindCharge>,
+    pub removed_wind_charges: Vec<i32>,
+    pub wind_burst_positions: Vec<[f64; 3]>,
     pub raid_boss_adds: Vec<(Uuid, String, f32)>,
     pub raid_boss_updates: Vec<(Uuid, String, f32)>,
     pub raid_boss_removals: Vec<Uuid>,
@@ -523,6 +536,9 @@ pub struct LiveWorld {
     conduits: RwLock<HashSet<(i32, i32, i32)>>,
     sculk: RwLock<server_world::deep_dark::SculkSystem>,
     warden_brains: RwLock<HashMap<i32, WardenBrain>>,
+    trial_chambers: RwLock<server_world::trial_chamber::TrialChamberSystem>,
+    breeze_brains: RwLock<HashMap<i32, BreezeBrain>>,
+    wind_charges: RwLock<Vec<WorldWindCharge>>,
     shulker_boxes: RwLock<HashMap<(i32, i32, i32), [ItemStack; 27]>>,
     hoppers: RwLock<HashMap<(i32, i32, i32), HopperBlockEntity>>,
     dispensers: RwLock<HashMap<(i32, i32, i32), [ItemStack; 9]>>,
@@ -743,6 +759,9 @@ impl LiveWorld {
             conduits: RwLock::new(HashSet::new()),
             sculk: RwLock::new(server_world::deep_dark::SculkSystem::default()),
             warden_brains: RwLock::new(HashMap::new()),
+            trial_chambers: RwLock::new(server_world::trial_chamber::TrialChamberSystem::default()),
+            breeze_brains: RwLock::new(HashMap::new()),
+            wind_charges: RwLock::new(Vec::new()),
             shulker_boxes: RwLock::new(HashMap::new()),
             hoppers: RwLock::new(HashMap::new()),
             dispensers: RwLock::new(HashMap::new()),
@@ -3783,8 +3802,106 @@ impl LiveWorld {
                 .write()
                 .expect("warden_brains lock")
                 .insert(entity_id, WardenBrain::default());
+        } else if kind == MobKind::Breeze {
+            self.breeze_brains
+                .write()
+                .expect("breeze_brains lock")
+                .insert(entity_id, BreezeBrain::default());
         }
         mob
+    }
+
+    /// Spawns a player- or Breeze-thrown `WorldWindCharge` projectile into the active world.
+    pub fn spawn_wind_charge(
+        &self,
+        entity_id: i32,
+        shooter_eid: i32,
+        origin: [f64; 3],
+        yaw_deg: f32,
+        pitch_deg: f32,
+        is_breeze: bool,
+    ) -> WorldWindCharge {
+        let wc = WorldWindCharge::from_aim(
+            entity_id,
+            shooter_eid,
+            origin,
+            yaw_deg,
+            pitch_deg,
+            is_breeze,
+        );
+        self.wind_charges
+            .write()
+            .expect("wind_charges lock")
+            .push(wc.clone());
+        wc
+    }
+
+    /// Attempts to unlock a Vault or Ominous Vault at `pos` with `key_item_id`.
+    pub fn try_unlock_vault(
+        &self,
+        pos: (i32, i32, i32),
+        vault_state: u32,
+        player_uuid: Uuid,
+        key_item_id: u32,
+    ) -> Option<VaultUnlockOutcome> {
+        let ominous = generated_blocks::state_property(vault_state, "ominous") == Some("true");
+        let facing = match generated_blocks::state_property(vault_state, "facing") {
+            Some("south") => 1,
+            Some("west") => 2,
+            Some("east") => 3,
+            _ => 0,
+        };
+        let seed = self.seed
+            ^ (pos.0 as i64 as u64).wrapping_mul(31)
+            ^ (pos.1 as i64 as u64).wrapping_mul(17)
+            ^ (pos.2 as i64 as u64).wrapping_mul(13)
+            ^ (self.game_time.load(Ordering::Relaxed).max(0) as u64);
+        let mut tc = self.trial_chambers.write().expect("trial_chambers lock");
+        let vault = tc.ensure_vault(pos, ominous, facing);
+        let loot = vault.try_unlock(*player_uuid.as_bytes(), key_item_id, seed)?;
+        let new_state = vault.state.block_state_id(vault.facing, vault.ominous);
+        drop(tc);
+        let _ = self.set_block(pos.0, pos.1, pos.2, new_state);
+        Some(VaultUnlockOutcome {
+            new_state,
+            ominous,
+            loot,
+        })
+    }
+
+    /// Evaluates a Mace attack using the attacker's current fall distance and enchantments.
+    pub fn eval_mace_smash(
+        &self,
+        attacker_eid: i32,
+        base_damage: f32,
+        density_lvl: u8,
+        breach_lvl: u8,
+        wind_burst_lvl: u8,
+    ) -> server_entity::MaceSmashOutcome {
+        let fall_dist = self
+            .players
+            .read()
+            .expect("players lock")
+            .get(&attacker_eid)
+            .map(|p| p.vitals.fall_distance)
+            .unwrap_or(0.0);
+        let out = compute_mace_smash_damage(
+            base_damage,
+            fall_dist,
+            density_lvl,
+            breach_lvl,
+            wind_burst_lvl,
+        );
+        if out.is_smash
+            && let Some(p) = self
+                .players
+                .write()
+                .expect("players lock")
+                .get_mut(&attacker_eid)
+        {
+            p.vitals.fall_distance = 0.0;
+        }
+        out
     }
 
     /// Triggers a Sculk Shrieker escalation for `player_eid` (applying `DARKNESS` and optionally spawning a Warden at level 4).
@@ -5764,11 +5881,20 @@ impl LiveWorld {
             return None;
         }
 
-        // 3. Shears on Sheep
+        // 3. Shears on Sheep or Bogged
         if held.item_id == solara_data::generated_items::id::SHEARS
             && let Some(wool_count) = mob.try_shear(rng_seed)
         {
             let mob_pos = mob.position;
+            let drop_item_id = if mob.kind == MobKind::Bogged {
+                if rng_seed.is_multiple_of(2) {
+                    solara_data::generated_items::id::BROWN_MUSHROOM
+                } else {
+                    solara_data::generated_items::id::RED_MUSHROOM
+                }
+            } else {
+                solara_data::generated_items::id::WHITE_WOOL
+            };
             drop(mguard);
             let updated_held = if !creative {
                 let mut pguard = self.players.write().expect("players lock");
@@ -5786,6 +5912,7 @@ impl LiveWorld {
                 mob_id: target_eid,
                 mob_pos,
                 wool_count,
+                drop_item_id,
                 updated_held,
             });
         }
@@ -5904,6 +6031,14 @@ impl LiveWorld {
             self.villagers
                 .write()
                 .expect("villagers lock")
+                .remove(&mob_id);
+            self.warden_brains
+                .write()
+                .expect("warden_brains lock")
+                .remove(&mob_id);
+            self.breeze_brains
+                .write()
+                .expect("breeze_brains lock")
                 .remove(&mob_id);
             if snapshot.kind.is_raider()
                 && let Some(raid) = self.active_raid.write().expect("active_raid lock").as_mut()
@@ -6650,6 +6785,126 @@ impl LiveWorld {
                         out.fluid_hurt_players.push((tid, p.vitals));
                     }
                 }
+            }
+        }
+
+        // Tick Breeze jump & Wind Charge barrage brains + active Wind Charges
+        {
+            let breezes: Vec<(i32, [f64; 3])> = self
+                .mobs
+                .read()
+                .expect("mobs lock")
+                .values()
+                .filter(|m| m.kind == MobKind::Breeze)
+                .map(|m| (m.entity_id, m.position))
+                .collect();
+            let mut breeze_shots = Vec::new();
+            let mut breeze_jumps = Vec::new();
+            {
+                let mut bguard = self.breeze_brains.write().expect("breeze_brains lock");
+                for (bid, bpos) in breezes {
+                    let brain = bguard.entry(bid).or_default();
+                    let bout = brain.tick(bpos, &survival_targets);
+                    if let Some(imp) = bout.jump_impulse {
+                        breeze_jumps.push((bid, imp));
+                    }
+                    if let Some(tpos) = bout.fire_wind_charge_at {
+                        breeze_shots.push((bid, bpos, tpos));
+                    }
+                }
+            }
+            if !breeze_jumps.is_empty() {
+                let mut mguard = self.mobs.write().expect("mobs lock");
+                for (bid, imp) in breeze_jumps {
+                    if let Some(m) = mguard.get_mut(&bid) {
+                        m.position[0] += imp[0];
+                        m.position[1] += imp[1].max(0.0);
+                        m.position[2] += imp[2];
+                    }
+                }
+            }
+            if !breeze_shots.is_empty() {
+                let mut wguard = self.wind_charges.write().expect("wind_charges lock");
+                for (idx, (bid, bpos, tpos)) in breeze_shots.into_iter().enumerate() {
+                    let eid = 860_000
+                        + ((tick_number as i32).wrapping_mul(7) + idx as i32).abs() % 20_000;
+                    let origin = [bpos[0], bpos[1] + 1.1, bpos[2]];
+                    let wc = WorldWindCharge::from_direction(eid, bid, origin, tpos, true);
+                    out.spawned_wind_charges.push(wc.clone());
+                    wguard.push(wc);
+                }
+            }
+
+            // Step active Wind Charges (burst on block/entity hit & toggle non-iron redstone blocks)
+            let mut burst_charges: Vec<WorldWindCharge> = Vec::new();
+            {
+                let mut wguard = self.wind_charges.write().expect("wind_charges lock");
+                let mut keep = Vec::with_capacity(wguard.len());
+                for mut wc in wguard.drain(..) {
+                    wc.step_flight();
+                    let bx = wc.position[0].floor() as i32;
+                    let by = wc.position[1].floor() as i32;
+                    let bz = wc.position[2].floor() as i32;
+                    let hit_block = !generated_blocks::is_air_state(self.get_block(bx, by, bz));
+                    let hit_player = survival_targets.iter().any(|&(eid, pos)| {
+                        eid != wc.shooter_entity_id
+                            && (pos[0] - wc.position[0]).powi(2)
+                                + (pos[1] + 0.9 - wc.position[1]).powi(2)
+                                + (pos[2] - wc.position[2]).powi(2)
+                                <= 1.2 * 1.2
+                    });
+                    if hit_block || hit_player || wc.is_expired() {
+                        out.removed_wind_charges.push(wc.entity_id);
+                        if hit_block || hit_player {
+                            burst_charges.push(wc);
+                        }
+                    } else {
+                        out.moved_wind_charges.push(wc.clone());
+                        keep.push(wc);
+                    }
+                }
+                *wguard = keep;
+            }
+            for wc in burst_charges {
+                out.wind_burst_positions.push(wc.position);
+                // Knock back nearby players
+                let mut pguard = self.players.write().expect("players lock");
+                for p in pguard.values_mut() {
+                    if let Some(kb) = wc.burst_knockback(p.position) {
+                        p.position[0] += kb[0];
+                        p.position[1] = (p.position[1] + kb[1].max(0.0)).min(319.0);
+                        p.position[2] += kb[2];
+                    }
+                }
+                drop(pguard);
+                // Toggle nearby non-iron doors/trapdoors/levers/buttons/copper bulbs
+                let cx = wc.position[0].floor() as i32;
+                let cy = wc.position[1].floor() as i32;
+                let cz = wc.position[2].floor() as i32;
+                for dy in -1..=1 {
+                    for dz in -1..=1 {
+                        for dx in -1..=1 {
+                            let pos = (cx + dx, cy + dy, cz + dz);
+                            let st = self.get_block(pos.0, pos.1, pos.2);
+                            if let Some(b) = generated_blocks::block_by_state_id(st)
+                                && WorldWindCharge::can_toggle_redstone_block(b.name)
+                            {
+                                let _ = self.toggle_redstone_block(pos, st);
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Tick Trial Spawner cooldowns
+            let spawner_changes = self
+                .trial_chambers
+                .write()
+                .expect("trial_chambers lock")
+                .tick_all(tick_number);
+            for (pos, new_st) in spawner_changes {
+                let _ = self.set_block(pos.0, pos.1, pos.2, new_st);
+                out.detector_updates.push((pos, new_st));
             }
         }
 

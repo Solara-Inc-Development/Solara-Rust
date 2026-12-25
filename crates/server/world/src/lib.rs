@@ -19,6 +19,7 @@ pub mod portal;
 pub mod redstone;
 pub mod structures;
 pub mod terrain;
+pub mod trial_chamber;
 
 use server_protocol::buf::PacketWriter;
 
