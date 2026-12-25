@@ -3,7 +3,10 @@
 //! parallel chunk + lighting batch generation.
 
 use crate::biomes::SurfaceBiome;
-use crate::structures::{place_desert_well, place_watchtower_ruin};
+use crate::structures::{
+    place_desert_well, place_stronghold_portal_room, place_watchtower_ruin, stronghold_chunk_pos,
+    stronghold_portal_pos,
+};
 use crate::{ChunkPos, WorldChunk, generated_blocks};
 use rayon::prelude::*;
 
@@ -285,6 +288,12 @@ impl TerrainGenerator {
                     }
                 }
             }
+        }
+
+        // Stamp deterministic underground Stronghold End Portal room in its home chunk
+        if pos == stronghold_chunk_pos(self.seed) {
+            let (_, py, _) = stronghold_portal_pos(self.seed);
+            place_stronghold_portal_room(&mut chunk, py - 2, self.seed);
         }
 
         // Preserve the iconic spawn plaza in chunk (0, 0)

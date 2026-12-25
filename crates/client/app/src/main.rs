@@ -1309,11 +1309,13 @@ fn spawn_live_network_bridge(
                                 mining_tracker = ClientMiningTracker::new();
                                 last_f3_target = None;
                                 let in_nether = dimension_name == "minecraft:the_nether";
+                                let in_end = dimension_name == "minecraft:the_end";
                                 portal_intensity = 0.0;
                                 let _ = scene_tx.send(RenderSceneUpdate::ResetWorld {
                                     world_changed,
                                     survival_physics: world.game_mode == 0,
                                     in_nether,
+                                    in_end,
                                 });
                             }
                             PlayServerEvent::LevelChunkWithLight(raw) => {

@@ -138,10 +138,12 @@ async fn live_bridge_swaps_worlds_and_retains_same_world_chunks() -> Result<()> 
                 RenderSceneUpdate::ResetWorld {
                     world_changed,
                     in_nether,
+                    in_end,
                     ..
                 } => {
                     assert_eq!(world_changed, changed);
                     assert!(!in_nether);
+                    assert!(!in_end);
                     reset = true;
                 }
                 RenderSceneUpdate::ReplaceSections {

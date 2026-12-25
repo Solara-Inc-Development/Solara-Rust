@@ -78,7 +78,12 @@ pub const fn entity_hitbox(entity_type: u32) -> (f32, f32) {
         generated_entities::id::WITHER_SKULL | generated_entities::id::SMALL_FIREBALL => {
             (0.3125, 0.3125)
         }
-        generated_entities::id::FIREBALL => (1.0, 1.0),
+        generated_entities::id::FIREBALL | generated_entities::id::DRAGON_FIREBALL => (1.0, 1.0),
+        generated_entities::id::ENDER_DRAGON => (16.0, 8.0),
+        generated_entities::id::END_CRYSTAL => (2.0, 2.0),
+        generated_entities::id::EYE_OF_ENDER => (0.25, 0.25),
+        generated_entities::id::ENDERMAN => (0.6, 2.9),
+        generated_entities::id::ENDERMITE => (0.4, 0.3),
         _ => (0.8, 1.5),
     }
 }

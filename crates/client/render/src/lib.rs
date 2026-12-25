@@ -74,6 +74,7 @@ pub enum RenderSceneUpdate {
         world_changed: bool,
         survival_physics: bool,
         in_nether: bool,
+        in_end: bool,
     },
     PortalIntensity(f32),
     ReplaceSections {
@@ -503,6 +504,8 @@ pub struct RemoteEntityVisual {
     pub horse_armor_item: u32,
     pub has_chest: bool,
     pub rope_target: Option<Vec3>,
+    pub dragon_wing_phase: f32,
+    pub dragon_death_progress: f32,
 }
 
 pub type RemotePlayerVisual = RemoteEntityVisual;
@@ -1914,6 +1917,387 @@ pub fn build_scene_entities_particles_and_outline_mesh_with_cracks(
                     [255, 118, 24, 255],
                 );
             }
+            generated_entities::id::DRAGON_FIREBALL => {
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.34, 0.0, -0.34),
+                    Vec3::new(0.34, 0.68, 0.34),
+                    [196, 48, 232, 255],
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.20, 0.14, -0.20),
+                    Vec3::new(0.20, 0.54, 0.20),
+                    [255, 198, 255, 255],
+                );
+            }
+            generated_entities::id::EYE_OF_ENDER => {
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.16, 0.0, -0.16),
+                    Vec3::new(0.16, 0.32, 0.16),
+                    [44, 196, 162, 255],
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.07, 0.09, -0.18),
+                    Vec3::new(0.07, 0.23, 0.18),
+                    [14, 34, 36, 255],
+                );
+            }
+            generated_entities::id::ENDERMAN => {
+                let dark = [18, 18, 22, 255];
+                let eye = [224, 96, 255, 255];
+                // Long slender legs
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.20, 0.0, -0.07),
+                    Vec3::new(-0.06, 1.55, 0.07),
+                    dark,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(0.06, 0.0, -0.07),
+                    Vec3::new(0.20, 1.55, 0.07),
+                    dark,
+                );
+                // Torso
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.24, 1.55, -0.12),
+                    Vec3::new(0.24, 2.30, 0.12),
+                    dark,
+                );
+                // Very long arms
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.38, 0.72, -0.07),
+                    Vec3::new(-0.24, 2.28, 0.07),
+                    dark,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(0.24, 0.72, -0.07),
+                    Vec3::new(0.38, 2.28, 0.07),
+                    dark,
+                );
+                // Head + glowing magenta eyes
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.25, 2.30, -0.25),
+                    Vec3::new(0.25, 2.80, 0.25),
+                    dark,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.20, 2.48, 0.24),
+                    Vec3::new(-0.06, 2.56, 0.28),
+                    eye,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(0.06, 2.48, 0.24),
+                    Vec3::new(0.20, 2.56, 0.28),
+                    eye,
+                );
+            }
+            generated_entities::id::ENDERMITE => {
+                let purple = [76, 42, 98, 255];
+                let dark = [40, 22, 54, 255];
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.14, 0.0, 0.08),
+                    Vec3::new(0.14, 0.22, 0.26),
+                    purple,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.18, 0.0, -0.14),
+                    Vec3::new(0.18, 0.28, 0.10),
+                    dark,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.10, 0.0, -0.32),
+                    Vec3::new(0.10, 0.16, -0.14),
+                    purple,
+                );
+            }
+            generated_entities::id::END_CRYSTAL => {
+                // Bedrock base pedestal
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    0.0,
+                    Vec3::new(-0.48, 0.0, -0.48),
+                    Vec3::new(0.48, 0.22, 0.48),
+                    [72, 72, 78, 255],
+                );
+                // Floating crystal outer glass frame + bright magenta core
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad + 0.785,
+                    Vec3::new(-0.46, 0.65, -0.46),
+                    Vec3::new(0.46, 1.57, 0.46),
+                    [232, 232, 255, 118],
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad * 1.5,
+                    Vec3::new(-0.28, 0.83, -0.28),
+                    Vec3::new(0.28, 1.39, 0.28),
+                    [236, 48, 224, 255],
+                );
+            }
+            generated_entities::id::ENDER_DRAGON => {
+                let scale = [26, 22, 32, 255];
+                let ridge = [108, 100, 120, 255];
+                let wing_mem = [36, 24, 48, 220];
+                let eye = [242, 68, 255, 255];
+                let flap = e.dragon_wing_phase.sin();
+                // Torso body + spine ridges
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-1.0, 0.8, -2.2),
+                    Vec3::new(1.0, 2.5, 2.2),
+                    scale,
+                );
+                for rz in [-1.6f32, -0.5, 0.6, 1.6] {
+                    push_oriented_box(
+                        &mut verts,
+                        &mut indices,
+                        e.feet_pos,
+                        yaw_rad,
+                        Vec3::new(-0.14, 2.5, rz - 0.18),
+                        Vec3::new(0.14, 3.05, rz + 0.18),
+                        ridge,
+                    );
+                }
+                // Articulated 3-segment neck
+                for seg in 0..3 {
+                    let s = seg as f32;
+                    let z0 = 2.2 + s * 1.05;
+                    let y0 = 1.35 + s * 0.16;
+                    push_oriented_box(
+                        &mut verts,
+                        &mut indices,
+                        e.feet_pos,
+                        yaw_rad,
+                        Vec3::new(-0.42, y0, z0),
+                        Vec3::new(0.42, y0 + 0.78, z0 + 1.08),
+                        scale,
+                    );
+                }
+                // Horned head, snout, hinged jaw & glowing magenta eyes
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.68, 1.55, 5.3),
+                    Vec3::new(0.68, 2.75, 6.7),
+                    scale,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.48, 1.95, 6.7),
+                    Vec3::new(0.48, 2.48, 7.65),
+                    scale,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.44, 1.52, 6.7),
+                    Vec3::new(0.44, 1.78, 7.55),
+                    ridge,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.56, 2.75, 5.55),
+                    Vec3::new(-0.36, 3.25, 6.2),
+                    ridge,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(0.36, 2.75, 5.55),
+                    Vec3::new(0.56, 3.25, 6.2),
+                    ridge,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.52, 2.25, 6.68),
+                    Vec3::new(-0.22, 2.42, 6.76),
+                    eye,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(0.22, 2.25, 6.68),
+                    Vec3::new(0.52, 2.42, 6.76),
+                    eye,
+                );
+                // Flapping articulated left & right wings (inner bone + outer tip + membranes)
+                let inner_lift = flap * 1.15;
+                let outer_lift = inner_lift + flap * 1.45;
+                for side in [-1.0f32, 1.0f32] {
+                    let x_in = side * 1.0;
+                    let x_mid = side * 4.4;
+                    let x_tip = side * 7.8;
+                    let (ix0, ix1) = (x_in.min(x_mid), x_in.max(x_mid));
+                    let (ox0, ox1) = (x_mid.min(x_tip), x_mid.max(x_tip));
+                    push_oriented_box(
+                        &mut verts,
+                        &mut indices,
+                        e.feet_pos,
+                        yaw_rad,
+                        Vec3::new(ix0, 2.0 + inner_lift * 0.4, 0.9),
+                        Vec3::new(ix1, 2.38 + inner_lift * 0.8, 1.45),
+                        scale,
+                    );
+                    push_oriented_box(
+                        &mut verts,
+                        &mut indices,
+                        e.feet_pos,
+                        yaw_rad,
+                        Vec3::new(ix0, 1.9 + inner_lift * 0.3, -2.0),
+                        Vec3::new(ix1, 2.08 + inner_lift * 0.7, 0.9),
+                        wing_mem,
+                    );
+                    push_oriented_box(
+                        &mut verts,
+                        &mut indices,
+                        e.feet_pos,
+                        yaw_rad,
+                        Vec3::new(ox0, 2.05 + outer_lift * 0.5, 0.8),
+                        Vec3::new(ox1, 2.34 + outer_lift * 0.85, 1.25),
+                        scale,
+                    );
+                    push_oriented_box(
+                        &mut verts,
+                        &mut indices,
+                        e.feet_pos,
+                        yaw_rad,
+                        Vec3::new(ox0, 1.95 + outer_lift * 0.4, -1.5),
+                        Vec3::new(ox1, 2.12 + outer_lift * 0.8, 0.8),
+                        wing_mem,
+                    );
+                }
+                // 4 tucked legs
+                for (lx, lz) in [(-0.75f32, 1.2f32), (0.45, 1.2), (-0.82, -1.5), (0.48, -1.5)] {
+                    push_oriented_box(
+                        &mut verts,
+                        &mut indices,
+                        e.feet_pos,
+                        yaw_rad,
+                        Vec3::new(lx, 0.0, lz - 0.35),
+                        Vec3::new(lx + 0.34, 0.95, lz + 0.35),
+                        scale,
+                    );
+                }
+                // 6-segment trailing tail
+                for t in 0..6 {
+                    let tf = t as f32;
+                    let z_end = -2.2 - tf * 1.15;
+                    let sway = (e.dragon_wing_phase - tf * 0.45).sin() * 0.18 * (tf + 1.0);
+                    let y_off = 1.4 - tf * 0.08;
+                    push_oriented_box(
+                        &mut verts,
+                        &mut indices,
+                        e.feet_pos,
+                        yaw_rad,
+                        Vec3::new(-0.34 + sway, y_off, z_end - 1.12),
+                        Vec3::new(0.34 + sway, y_off + 0.62, z_end),
+                        scale,
+                    );
+                    push_oriented_box(
+                        &mut verts,
+                        &mut indices,
+                        e.feet_pos,
+                        yaw_rad,
+                        Vec3::new(-0.08 + sway, y_off + 0.62, z_end - 0.82),
+                        Vec3::new(0.08 + sway, y_off + 0.94, z_end - 0.25),
+                        ridge,
+                    );
+                }
+                // Radiant purple/white death ray beams during dying finale
+                if e.dragon_death_progress > 0.0 {
+                    push_dragon_death_rays_mesh(
+                        &mut verts,
+                        &mut indices,
+                        e.feet_pos + Vec3::new(0.0, 1.8, 0.0),
+                        e.dragon_death_progress,
+                    );
+                }
+            }
             _ => {
                 let hue = (e.entity_id.unsigned_abs().wrapping_mul(2654435761)) & 0xFF;
                 let tunic = [
@@ -1984,8 +2368,17 @@ pub fn build_scene_entities_particles_and_outline_mesh_with_cracks(
             }
         }
 
-        // Phase 20: 3D Connecting Rope (Fishing Line from bobber to hand / Leash from mob to holder)
+        // Phase 20 / 24: 3D Connecting Rope (Fishing Line / Leash) or End Crystal Healing Beam
         if let Some(target) = e.rope_target {
+            if e.entity_type == generated_entities::id::END_CRYSTAL {
+                push_end_crystal_beam_mesh(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos + Vec3::new(0.0, 1.15, 0.0),
+                    target,
+                );
+                continue;
+            }
             let is_fishing = e.entity_type == generated_entities::id::FISHING_BOBBER;
             let start = e.feet_pos + Vec3::new(0.0, if is_fishing { 0.16 } else { 0.85 }, 0.0);
             let color = if is_fishing {
@@ -2118,6 +2511,78 @@ pub fn push_beacon_beam_mesh(
         Vec3::new(0.24, h, 0.24),
         [tint[0], tint[1], tint[2], 110],
     );
+}
+
+/// Emits a glowing magenta/white segmented healing beam from an End Crystal to the Ender Dragon.
+pub fn push_end_crystal_beam_mesh(
+    verts: &mut Vec<EntityVertex>,
+    indices: &mut Vec<u32>,
+    start: Vec3,
+    target: Vec3,
+) {
+    let segs = 10usize;
+    for i in 0..segs {
+        let t0 = (i as f32) / (segs as f32);
+        let t1 = ((i + 1) as f32) / (segs as f32);
+        let p0 = start.lerp(target, t0);
+        let p1 = start.lerp(target, t1);
+        let mid = (p0 + p1) * 0.5;
+        let half = ((p1 - p0).length() * 0.5).max(0.15);
+        let d = (p1 - p0).normalize_or_zero();
+        let seg_yaw = d.x.atan2(d.z);
+        let col = if i % 2 == 0 {
+            [255, 196, 255, 220]
+        } else {
+            [218, 48, 238, 195]
+        };
+        push_oriented_box(
+            verts,
+            indices,
+            mid,
+            seg_yaw,
+            Vec3::new(-0.18, -0.18, -half),
+            Vec3::new(0.18, 0.18, half),
+            col,
+        );
+    }
+}
+
+/// Emits radiant purple/white Ender Dragon death ray beams expanding outward during demise.
+pub fn push_dragon_death_rays_mesh(
+    verts: &mut Vec<EntityVertex>,
+    indices: &mut Vec<u32>,
+    center: Vec3,
+    progress: f32,
+) {
+    let p = progress.clamp(0.0, 1.0);
+    let len = 4.0 + p * 18.0;
+    let rays = 8usize;
+    for i in 0..rays {
+        let angle = (i as f32) * std::f32::consts::TAU / (rays as f32) + p * 2.2;
+        let dir = Vec3::new(
+            angle.cos(),
+            0.25 + ((i as f32) * 1.7).sin() * 0.45,
+            angle.sin(),
+        )
+        .normalize_or_zero();
+        let end = center + dir * len;
+        let mid = (center + end) * 0.5;
+        let seg_yaw = dir.x.atan2(dir.z);
+        let col = if i % 2 == 0 {
+            [255, 210, 255, 190]
+        } else {
+            [196, 48, 255, 145]
+        };
+        push_oriented_box(
+            verts,
+            indices,
+            mid,
+            seg_yaw,
+            Vec3::new(-0.32, -0.32, -len * 0.5),
+            Vec3::new(0.32, 0.32, len * 0.5),
+            col,
+        );
+    }
 }
 
 /// Builds a batched 3D mesh for all visible remote players, optional `F5` local player,
@@ -3132,6 +3597,7 @@ impl VoxelRenderer {
             head_in_water: false,
             head_in_lava: false,
             in_nether: false,
+            in_end: false,
             portal_intensity: 0.0,
             on_fire: false,
             anim_phase: 0.0,
@@ -3610,11 +4076,30 @@ impl VoxelRenderer {
             active_cracks.push(lc);
         }
         active_cracks.extend(self.remote_cracks.values().copied());
+        let dragon_pos = self
+            .entities_cache
+            .iter()
+            .find(|e| e.entity_type == generated_entities::id::ENDER_DRAGON)
+            .map(|e| e.feet_pos + Vec3::new(0.0, 1.8, 0.0));
+        let anim_t = self.glint_time_sec;
         let non_player_entities: Vec<RemoteEntityVisual> = self
             .entities_cache
             .iter()
             .copied()
             .filter(|e| e.entity_type != generated_entities::id::PLAYER)
+            .map(|mut e| {
+                if e.entity_type == generated_entities::id::ENDER_DRAGON {
+                    e.dragon_wing_phase = anim_t * 3.2;
+                } else if e.entity_type == generated_entities::id::END_CRYSTAL {
+                    e.yaw_deg = (anim_t * 72.0) % 360.0;
+                    if let Some(dpos) = dragon_pos
+                        && e.feet_pos.distance_squared(dpos) <= 32.0 * 32.0
+                    {
+                        e.rope_target = Some(dpos);
+                    }
+                }
+                e
+            })
             .collect();
         let (mut verts, mut indices) = build_scene_entities_particles_and_outline_mesh_with_cracks(
             &non_player_entities,
@@ -3835,10 +4320,12 @@ impl VoxelRenderer {
         let frustum = Frustum::from_view_proj(vp);
         let (mut sky_rgb, mut sun_mult) = if self.hud_model.in_nether {
             ([0.24, 0.05, 0.04], 0.34)
+        } else if self.hud_model.in_end {
+            ([0.06, 0.03, 0.10], 0.68)
         } else {
             compute_sky_fog_and_sun(self.hud_model.day_time_ticks)
         };
-        if !self.hud_model.in_nether && self.particle_world.is_raining() {
+        if !self.hud_model.in_nether && !self.hud_model.in_end && self.particle_world.is_raining() {
             sky_rgb = [sky_rgb[0] * 0.62, sky_rgb[1] * 0.66, sky_rgb[2] * 0.72];
             sun_mult = (sun_mult * 0.72).max(0.20);
         }
@@ -3852,6 +4339,8 @@ impl VoxelRenderer {
         }
         let mut fog_dist = if self.hud_model.in_nether {
             camera.z_far.min(96.0) * 0.72
+        } else if self.hud_model.in_end {
+            camera.z_far.min(180.0) * 0.85
         } else {
             camera.z_far * 0.65
         };
@@ -4147,7 +4636,13 @@ impl VoxelRenderer {
         Ok(())
     }
 
-    fn reset_world(&mut self, world_changed: bool, survival_physics: bool, in_nether: bool) {
+    fn reset_world(
+        &mut self,
+        world_changed: bool,
+        survival_physics: bool,
+        in_nether: bool,
+        in_end: bool,
+    ) {
         if world_changed {
             self.upload_sections(&[]);
             self.hud_model.chunk_count = 0;
@@ -4159,6 +4654,7 @@ impl VoxelRenderer {
         self.particle_world
             .set_nether_biome(in_nether.then_some(client_particles::NetherBiomeAmbient::Wastes));
         self.hud_model.in_nether = in_nether;
+        self.hud_model.in_end = in_end;
         self.hud_model.portal_intensity = 0.0;
         self.target_block = None;
         self.local_crack = None;
@@ -5852,12 +6348,18 @@ impl ApplicationHandler for VoxelApp {
                                 world_changed,
                                 survival_physics,
                                 in_nether,
+                                in_end,
                             } => {
                                 self.survival_physics = survival_physics;
                                 self.inventory_open = false;
                                 self.recipe_book_search_focused = false;
                                 if let Some(r) = &mut self.renderer {
-                                    r.reset_world(world_changed, survival_physics, in_nether);
+                                    r.reset_world(
+                                        world_changed,
+                                        survival_physics,
+                                        in_nether,
+                                        in_end,
+                                    );
                                 }
                                 lock_cursor = !self.paused && !self.chat_open;
                                 hud_dirty = true;
@@ -6985,5 +7487,50 @@ mod tests {
         let before = ni.len();
         push_beacon_beam_mesh(&mut nv, &mut ni, [0, 64, 0], 128.0, [110, 232, 245, 255]);
         assert!(ni.len() > before);
+
+        // Phase 24: Ender Dragon multi-part rig + death rays, End Crystal + healing beam, Enderman, Endermite, Eye of Ender & Dragon Fireball
+        let end_visuals = [
+            RemoteEntityVisual {
+                entity_id: 200,
+                entity_type: generated_entities::id::ENDER_DRAGON,
+                feet_pos: Vec3::new(0.0, 90.0, 0.0),
+                dragon_wing_phase: 1.1,
+                dragon_death_progress: 0.6,
+                ..Default::default()
+            },
+            RemoteEntityVisual {
+                entity_id: 201,
+                entity_type: generated_entities::id::END_CRYSTAL,
+                feet_pos: Vec3::new(20.0, 82.0, 0.0),
+                rope_target: Some(Vec3::new(0.0, 91.0, 0.0)),
+                ..Default::default()
+            },
+            RemoteEntityVisual {
+                entity_id: 202,
+                entity_type: generated_entities::id::ENDERMAN,
+                feet_pos: Vec3::new(5.0, 62.0, 5.0),
+                ..Default::default()
+            },
+            RemoteEntityVisual {
+                entity_id: 203,
+                entity_type: generated_entities::id::ENDERMITE,
+                feet_pos: Vec3::new(7.0, 62.0, 5.0),
+                ..Default::default()
+            },
+            RemoteEntityVisual {
+                entity_id: 204,
+                entity_type: generated_entities::id::EYE_OF_ENDER,
+                feet_pos: Vec3::new(0.0, 70.0, 10.0),
+                ..Default::default()
+            },
+            RemoteEntityVisual {
+                entity_id: 205,
+                entity_type: generated_entities::id::DRAGON_FIREBALL,
+                feet_pos: Vec3::new(-4.0, 72.0, 8.0),
+                ..Default::default()
+            },
+        ];
+        let (ev, ei) = build_entities_and_outline_mesh(&end_visuals, None);
+        assert!(ev.len() > 800 && ei.len() == (ev.len() / 4) * 6);
     }
 }

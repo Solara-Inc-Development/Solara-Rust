@@ -2,6 +2,7 @@
 //! floating item drops, and Folia-region-safe mob AI for Solara-Server.
 
 pub mod combat;
+pub mod dragon;
 pub mod item_drop;
 pub mod mob;
 pub mod vehicle;
@@ -9,6 +10,10 @@ pub mod vitals;
 pub mod xp_orb;
 
 pub use combat::compute_melee_knockback;
+pub use dragon::{
+    CRYSTAL_BACKLASH_DAMAGE, DRAGON_DEATH_TICKS, DRAGON_MAX_HEALTH, DRAGON_XP_REWARD, DragonPhase,
+    DragonTickOutcome, EndCrystal, EnderDragonFight,
+};
 pub use item_drop::{WorldItemDrop, block_survival_drop};
 pub use mob::{MobKind, WorldMob, check_wither_summon_pattern};
 pub use vehicle::{VehicleKind, VehicleStepOutcome, WorldVehicle};
@@ -162,5 +167,46 @@ mod tests {
             }
         });
         assert!(matched.is_some());
+    }
+
+    #[test]
+    fn phase24_ender_dragon_fight_crystals_perch_and_death_work() {
+        let mut fight = EnderDragonFight::new(50_001, vec![(50_010, [0.5, 96.0, 28.5])]);
+        assert!(fight.alive);
+        assert_eq!(fight.health, DRAGON_MAX_HEALTH);
+
+        // Step once so healing link attaches to nearby crystal
+        let out = fight.step_tick(1, &[(1, [10.0, 62.0, 10.0])]);
+        assert!(out.moved);
+        assert_eq!(fight.healing_crystal_eid, Some(50_010));
+
+        // Destroying healing crystal deals backlash damage
+        let (_cpos, backlash) = fight.destroy_crystal(50_010).expect("crystal broken");
+        assert_eq!(backlash, CRYSTAL_BACKLASH_DAMAGE);
+        assert_eq!(fight.health, DRAGON_MAX_HEALTH - CRYSTAL_BACKLASH_DAMAGE);
+
+        // Arrows bounce off while perched
+        fight.phase = DragonPhase::Perching;
+        assert_eq!(fight.damage_dragon(20.0, true), Some((0.0, false)));
+        // Melee still lands and triggers Dying phase
+        let (_, dying) = fight
+            .damage_dragon(DRAGON_MAX_HEALTH, false)
+            .expect("melee lethal");
+        assert!(dying);
+        assert_eq!(fight.phase, DragonPhase::Dying);
+
+        // Run dying sequence to completion -> finalize portal + egg + boss removal
+        let mut finalized = false;
+        for t in 1..=(DRAGON_DEATH_TICKS + 2) {
+            let d_out = fight.step_tick(u64::from(t), &[]);
+            if d_out.dragon_died_finalize {
+                finalized = true;
+                assert!(d_out.boss_removed.is_some());
+                break;
+            }
+        }
+        assert!(finalized);
+        assert!(!fight.alive);
+        assert!(fight.portal_active && fight.egg_placed);
     }
 }

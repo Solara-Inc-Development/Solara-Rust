@@ -21,6 +21,9 @@ pub enum MobKind {
     Hoglin,
     WitherSkeleton,
     Wither,
+    Enderman,
+    Endermite,
+    EnderDragon,
 }
 
 impl MobKind {
@@ -49,6 +52,9 @@ impl MobKind {
             "hoglin" => Some(Self::Hoglin),
             "wither_skeleton" => Some(Self::WitherSkeleton),
             "wither" => Some(Self::Wither),
+            "enderman" => Some(Self::Enderman),
+            "endermite" => Some(Self::Endermite),
+            "ender_dragon" => Some(Self::EnderDragon),
             _ => None,
         }
     }
@@ -72,6 +78,9 @@ impl MobKind {
             Self::Hoglin => entity_id::HOGLIN as i32,
             Self::WitherSkeleton => entity_id::WITHER_SKELETON as i32,
             Self::Wither => entity_id::WITHER as i32,
+            Self::Enderman => entity_id::ENDERMAN as i32,
+            Self::Endermite => entity_id::ENDERMITE as i32,
+            Self::EnderDragon => entity_id::ENDER_DRAGON as i32,
         }
     }
 
@@ -91,7 +100,9 @@ impl MobKind {
             Self::Spider | Self::Piglin => 16.0,
             Self::Horse => 22.0,
             Self::Ghast => 10.0,
-            Self::Hoglin => 40.0,
+            Self::Hoglin | Self::Enderman => 40.0,
+            Self::Endermite => 8.0,
+            Self::EnderDragon => 200.0,
             Self::Wither => 300.0,
         }
     }
@@ -117,11 +128,17 @@ impl MobKind {
                 | Self::Hoglin
                 | Self::WitherSkeleton
                 | Self::Wither
+                | Self::Enderman
+                | Self::Endermite
+                | Self::EnderDragon
         )
     }
 
     pub const fn is_flying(self) -> bool {
-        matches!(self, Self::Blaze | Self::Ghast | Self::Wither)
+        matches!(
+            self,
+            Self::Blaze | Self::Ghast | Self::Wither | Self::EnderDragon
+        )
     }
 
     pub const fn is_nether_mob(self) -> bool {
@@ -136,10 +153,12 @@ impl MobKind {
             Self::Spider => 0.145,
             Self::Zombie | Self::Creeper | Self::WitherSkeleton => 0.115,
             Self::Hoglin => 0.135,
+            Self::Enderman => 0.155,
+            Self::Endermite => 0.12,
             Self::Piglin => 0.125,
             Self::Skeleton | Self::Blaze => 0.105,
             Self::Ghast => 0.08,
-            Self::Wither => 0.14,
+            Self::Wither | Self::EnderDragon => 0.14,
             _ => 0.065,
         }
     }
@@ -148,6 +167,8 @@ impl MobKind {
         match self {
             Self::Creeper => 6.0,
             Self::Hoglin => 6.0,
+            Self::Enderman => 7.0,
+            Self::Endermite => 2.0,
             Self::WitherSkeleton => 5.0,
             Self::Piglin => 5.0,
             Self::Blaze => 4.0,
@@ -175,12 +196,16 @@ impl MobKind {
             Self::Hoglin => (item_id::PORKCHOP, 3),
             Self::WitherSkeleton => (item_id::COAL, 2),
             Self::Wither => (item_id::NETHER_STAR, 1),
+            Self::Enderman => (item_id::ENDER_PEARL, 1),
+            Self::Endermite => (item_id::ENDER_PEARL, 1),
+            Self::EnderDragon => (item_id::DRAGON_EGG, 1),
         }
     }
 
     /// Vanilla XP points dropped when an adult mob of this kind is killed.
     pub const fn death_xp(self) -> i32 {
         match self {
+            Self::EnderDragon => 500,
             Self::Wither => 50,
             Self::Blaze => 10,
             Self::Zombie
@@ -190,7 +215,9 @@ impl MobKind {
             | Self::Ghast
             | Self::Piglin
             | Self::Hoglin
-            | Self::WitherSkeleton => 5,
+            | Self::WitherSkeleton
+            | Self::Enderman => 5,
+            Self::Endermite => 3,
             Self::Pig
             | Self::Cow
             | Self::Sheep

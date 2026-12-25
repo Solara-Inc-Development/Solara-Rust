@@ -96,3 +96,37 @@ impl NetherBiome {
         }
     }
 }
+
+/// Official Minecraft: Java Edition `26.3` End biomes (`synchronized_registries.json`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EndBiome {
+    TheEnd,
+    EndHighlands,
+    EndMidlands,
+    EndBarrens,
+    SmallEndIslands,
+}
+
+impl EndBiome {
+    #[inline]
+    pub const fn protocol_id(self) -> u32 {
+        match self {
+            Self::EndBarrens => 17,
+            Self::EndHighlands => 18,
+            Self::EndMidlands => 19,
+            Self::SmallEndIslands => 45,
+            Self::TheEnd => 58,
+        }
+    }
+
+    #[inline]
+    pub const fn registry_name(self) -> &'static str {
+        match self {
+            Self::EndBarrens => "minecraft:end_barrens",
+            Self::EndHighlands => "minecraft:end_highlands",
+            Self::EndMidlands => "minecraft:end_midlands",
+            Self::SmallEndIslands => "minecraft:small_end_islands",
+            Self::TheEnd => "minecraft:the_end",
+        }
+    }
+}

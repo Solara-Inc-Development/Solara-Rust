@@ -7,8 +7,9 @@ use server_block_entity::{
 };
 use server_effects::{PlayerEffects, is_instantaneous, potion_color, potion_effects};
 use server_entity::{
-    MobKind, PlayerVitals, VehicleKind, WorldItemDrop, WorldMob, WorldVehicle, WorldXpOrb,
-    check_wither_summon_pattern, compute_melee_knockback,
+    DRAGON_XP_REWARD, EndCrystal, EnderDragonFight, MobKind, PlayerVitals, VehicleKind,
+    WorldItemDrop, WorldMob, WorldVehicle, WorldXpOrb, check_wither_summon_pattern,
+    compute_melee_knockback,
 };
 use server_inventory::{
     ClickMode, EnchantingOffers, ItemStack, MenuKind, PlayerInventory, WindowSlotView,
@@ -16,13 +17,17 @@ use server_inventory::{
     compute_smithing_output, count_bookshelves, roll_enchantments_for_slot,
 };
 use server_projectile::{
-    FireballKind, WorldAreaEffectCloud, WorldArrow, WorldFireball, WorldFishingHook,
-    WorldThrownPotion,
+    FireballKind, WorldAreaEffectCloud, WorldArrow, WorldEyeOfEnder, WorldFireball,
+    WorldFishingHook, WorldThrownPotion,
 };
 use server_protocol::config_play::{Difficulty, GameMode};
 use server_protocol::packets::ProfileProperty;
 use server_protocol::survival::WireItemStack;
 use server_world::anvil::{AnvilRegion, region_coords, region_file_path};
+use server_world::end::{
+    EndGenerator, build_exit_portal_ops, build_obsidian_spawn_platform_ops,
+    end_crystal_spawn_positions,
+};
 use server_world::fluids::{
     FIRE_TICK_DELAY, FluidTickQueue, fluid_at, is_fire, is_lava, is_water_or_waterlogged,
     step_fluid_or_fire_at,
@@ -33,6 +38,7 @@ use server_world::portal::{
     NETHER_SEARCH_RADIUS, OVERWORLD_SEARCH_RADIUS, PortalAxis, build_safe_portal_ops,
     is_nether_portal,
 };
+use server_world::structures::stronghold_portal_pos;
 use server_world::terrain::{TerrainGenerator, worker_threads};
 use server_world::{ChunkPos, DimensionKind, WorldChunk, generated_blocks};
 use solara_data::generated_effects::id as effect_id;
@@ -251,6 +257,7 @@ pub enum MobInteractOutcome {
     },
 }
 
+pub type DragonFinalizeOutcome = (Vec<(i32, i32, i32, u32)>, [f64; 3], i32);
 pub type WitherSummonOutcome = (WorldMob, [(i32, i32, i32); 7]);
 pub type BeaconPulse = ((i32, i32, i32), u32, Option<u32>, f64, i32, u8);
 
@@ -342,6 +349,12 @@ pub struct WorldTickOutcome {
     pub boss_bar_progress: Vec<(Uuid, f32)>,
     pub boss_bar_removals: Vec<Uuid>,
     pub beacon_data_updates: Vec<(i32, i32, [i16; 3])>,
+    pub moved_eyes: Vec<WorldEyeOfEnder>,
+    pub removed_eyes: Vec<(i32, [f64; 3], bool)>,
+    pub dragon_moved: Option<(i32, Uuid, [f64; 3], f32, u8)>,
+    pub dragon_killed_finalize: Option<DragonFinalizeOutcome>,
+    pub crystal_heal_links: Vec<(i32, Option<[i32; 3]>)>,
+    pub crystal_removals: Vec<(i32, [f64; 3])>,
 }
 
 /// Thread-safe multi-core procedural Overworld chunk store, zero-copy `Bytes` packet cache,
@@ -353,6 +366,7 @@ pub struct LiveWorld {
     difficulty: AtomicU8,
     generator: TerrainGenerator,
     nether_generator: NetherGenerator,
+    end_generator: EndGenerator,
     chunks: RwLock<HashMap<ChunkPos, WorldChunk>>,
     chunk_packet_cache: RwLock<HashMap<ChunkPos, Bytes>>,
     dirty_chunks: RwLock<HashSet<ChunkPos>>,
@@ -370,6 +384,8 @@ pub struct LiveWorld {
     brewing_stands: RwLock<HashMap<(i32, i32, i32), BrewingStandBlockEntity>>,
     beacons: RwLock<HashMap<(i32, i32, i32), BeaconBlockEntity>>,
     fireballs: RwLock<Vec<WorldFireball>>,
+    eyes_of_ender: RwLock<Vec<WorldEyeOfEnder>>,
+    dragon_fight: RwLock<Option<EnderDragonFight>>,
     mount_chests: RwLock<HashMap<i32, [ItemStack; 15]>>,
     fluid_queue: std::sync::Mutex<FluidTickQueue>,
     raining: AtomicBool,
@@ -406,6 +422,7 @@ impl LiveWorld {
 
         let generator = TerrainGenerator::new(seed);
         let nether_generator = NetherGenerator::new(seed);
+        let end_generator = EndGenerator::new(seed);
         let min_y = dimension_kind.min_y();
         let section_count = dimension_kind.section_count();
         let has_skylight = dimension_kind.has_skylight();
@@ -452,6 +469,7 @@ impl LiveWorld {
             DimensionKind::Nether => {
                 nether_generator.generate_and_encode_batch_parallel(&missing_coords)
             }
+            DimensionKind::End => end_generator.generate_and_encode_batch_parallel(&missing_coords),
         };
 
         let total_cap = encoded_disk.len() + encoded_generated.len();
@@ -463,8 +481,9 @@ impl LiveWorld {
             chunks.insert(pos, chunk);
         }
 
-        // Seed starter mobs in Overworld only (Nether mobs arrive in Phase 22).
+        // Seed starter mobs in Overworld & Endermen + Ender Dragon fight in The End.
         let mut initial_mobs = HashMap::new();
+        let mut dragon_fight = None;
         if dimension_kind == DimensionKind::Overworld {
             let starter_spawns = [
                 (1, MobKind::Pig, 16, 8),
@@ -485,6 +504,27 @@ impl LiveWorld {
                     WorldMob::new(id, kind, [wx as f64 + 0.5, sy, wz as f64 + 0.5]),
                 );
             }
+        } else if dimension_kind == DimensionKind::End {
+            let enderman_spots = [(14, 10), (-16, 8), (12, -18), (-14, -14), (24, -4)];
+            for (idx, (wx, wz)) in enderman_spots.into_iter().enumerate() {
+                let id = 200 + idx as i32;
+                let sy = (end_generator.surface_height(wx, wz) + 1) as f64;
+                initial_mobs.insert(
+                    id,
+                    WorldMob::new(
+                        id,
+                        MobKind::Enderman,
+                        [wx as f64 + 0.5, sy, wz as f64 + 0.5],
+                    ),
+                );
+            }
+            let crystal_positions = end_crystal_spawn_positions();
+            let crystals: Vec<(i32, [f64; 3])> = crystal_positions
+                .into_iter()
+                .enumerate()
+                .map(|(i, pos)| (880_000 + i as i32, pos))
+                .collect();
+            dragon_fight = Some(EnderDragonFight::new(879_999, crystals));
         }
 
         info!(
@@ -504,6 +544,7 @@ impl LiveWorld {
             difficulty: AtomicU8::new(difficulty as u8),
             generator,
             nether_generator,
+            end_generator,
             chunks: RwLock::new(chunks),
             chunk_packet_cache: RwLock::new(packet_cache),
             dirty_chunks: RwLock::new(HashSet::new()),
@@ -521,6 +562,8 @@ impl LiveWorld {
             brewing_stands: RwLock::new(HashMap::new()),
             beacons: RwLock::new(HashMap::new()),
             fireballs: RwLock::new(Vec::new()),
+            eyes_of_ender: RwLock::new(Vec::new()),
+            dragon_fight: RwLock::new(dragon_fight),
             mount_chests: RwLock::new(HashMap::new()),
             fluid_queue: std::sync::Mutex::new(FluidTickQueue::new()),
             raining: AtomicBool::new(false),
@@ -538,13 +581,105 @@ impl LiveWorld {
         self.dimension_kind == DimensionKind::Nether
     }
 
+    pub fn is_end(&self) -> bool {
+        self.dimension_kind == DimensionKind::End
+    }
+
     pub fn safe_spawn_pos(&self) -> [f64; 3] {
         match self.dimension_kind {
             DimensionKind::Overworld => {
                 [8.5, (self.generator.surface_height(8, 8) + 1) as f64, 8.5]
             }
             DimensionKind::Nether => self.nether_generator.safe_origin_spawn(),
+            DimensionKind::End => self.end_generator.safe_origin_spawn(),
         }
+    }
+
+    /// World block center of the Overworld Stronghold End Portal room.
+    pub fn stronghold_target(&self) -> [f64; 3] {
+        let (x, y, z) = stronghold_portal_pos(self.seed);
+        [x as f64 + 0.5, y as f64, z as f64 + 0.5]
+    }
+
+    /// Spawns a floating Eye of Ender homing toward this world's Stronghold.
+    pub fn spawn_eye_of_ender(
+        &self,
+        entity_id: i32,
+        origin: [f64; 3],
+        survives: bool,
+    ) -> WorldEyeOfEnder {
+        let eye = WorldEyeOfEnder::new(entity_id, origin, self.stronghold_target(), survives);
+        self.eyes_of_ender
+            .write()
+            .expect("eyes_of_ender lock")
+            .push(eye.clone());
+        eye
+    }
+
+    /// Ensures the obsidian arrival platform at `(100, 48, 0)` is intact in The End.
+    pub fn ensure_end_spawn_platform(&self) {
+        if !self.is_end() {
+            return;
+        }
+        for (x, y, z, st) in build_obsidian_spawn_platform_ops() {
+            self.set_block(x, y, z, st);
+        }
+    }
+
+    /// Snapshots `(entity_id, uuid, pos, yaw_deg, phase_byte, health_frac)` of the living Ender Dragon.
+    pub fn snapshot_dragon(&self) -> Option<(i32, Uuid, [f64; 3], f32, u8, f32)> {
+        let guard = self.dragon_fight.read().expect("dragon_fight lock");
+        let f = guard.as_ref()?;
+        f.alive.then_some((
+            f.dragon_entity_id,
+            f.dragon_uuid,
+            f.position,
+            f.yaw_deg,
+            f.phase.as_u8(),
+            f.health_fraction(),
+        ))
+    }
+
+    /// Snapshots all alive End Crystals in The End.
+    pub fn snapshot_end_crystals(&self) -> Vec<EndCrystal> {
+        let guard = self.dragon_fight.read().expect("dragon_fight lock");
+        guard
+            .as_ref()
+            .map(|f| f.crystals.iter().filter(|c| c.alive).cloned().collect())
+            .unwrap_or_default()
+    }
+
+    /// Places a new End Crystal (e.g. player right-clicking obsidian/bedrock with `end_crystal`).
+    pub fn spawn_end_crystal(&self, entity_id: i32, pos: [f64; 3]) -> Option<EndCrystal> {
+        let mut guard = self.dragon_fight.write().expect("dragon_fight lock");
+        let f = guard.as_mut()?;
+        let c = EndCrystal::new(entity_id, pos, false);
+        f.crystals.push(c.clone());
+        Some(c)
+    }
+
+    /// Damages the Ender Dragon if `target_eid` matches. Returns `(applied, entered_dying, dragon_uuid, health_frac)`.
+    pub fn attack_dragon(
+        &self,
+        target_eid: i32,
+        amount: f32,
+        is_arrow: bool,
+    ) -> Option<(f32, bool, Uuid, f32)> {
+        let mut guard = self.dragon_fight.write().expect("dragon_fight lock");
+        let f = guard.as_mut()?;
+        if f.dragon_entity_id != target_eid {
+            return None;
+        }
+        let (applied, entered_dying) = f.damage_dragon(amount, is_arrow)?;
+        Some((applied, entered_dying, f.dragon_uuid, f.health_fraction()))
+    }
+
+    /// Destroys an End Crystal if `target_eid` matches, returning `(crystal_pos, backlash_damage, dragon_uuid, health_frac)`.
+    pub fn destroy_end_crystal(&self, target_eid: i32) -> Option<([f64; 3], f32, Uuid, f32)> {
+        let mut guard = self.dragon_fight.write().expect("dragon_fight lock");
+        let f = guard.as_mut()?;
+        let (cpos, backlash) = f.destroy_crystal(target_eid)?;
+        Some((cpos, backlash, f.dragon_uuid, f.health_fraction()))
     }
 
     /// Searches for an existing lit `nether_portal` block within Vanilla search radius around
@@ -1037,6 +1172,7 @@ impl LiveWorld {
         let dim = self.dimension_kind;
         let generator = self.generator;
         let nether_generator = self.nether_generator;
+        let end_generator = self.end_generator;
         let built = tokio::task::spawn_blocking(move || {
             let reencoded: Vec<(ChunkPos, Option<WorldChunk>, Bytes)> = modified_existing
                 .into_par_iter()
@@ -1054,6 +1190,7 @@ impl LiveWorld {
                 DimensionKind::Nether => {
                     nether_generator.generate_and_encode_batch_parallel(&brand_new)
                 }
+                DimensionKind::End => end_generator.generate_and_encode_batch_parallel(&brand_new),
             };
             let generated: Vec<(ChunkPos, Option<WorldChunk>, Bytes)> = raw_gen
                 .into_iter()
@@ -1116,6 +1253,7 @@ impl LiveWorld {
                 .or_insert_with(|| match self.dimension_kind {
                     DimensionKind::Overworld => self.generator.generate_chunk(cpos),
                     DimensionKind::Nether => self.nether_generator.generate_chunk(cpos),
+                    DimensionKind::End => self.end_generator.generate_chunk(cpos),
                 });
             chunk.set_world_block(lx, y, lz, state_id);
         }
@@ -3824,7 +3962,84 @@ impl LiveWorld {
             }
         }
 
-        // Step active Nether/Wither fireballs & collect hits
+        // Tick active Eyes of Ender homing toward the Stronghold
+        {
+            let mut eguard = self.eyes_of_ender.write().expect("eyes_of_ender lock");
+            let mut keep = Vec::with_capacity(eguard.len());
+            for mut eye in eguard.drain(..) {
+                if eye.step_flight() {
+                    out.removed_eyes
+                        .push((eye.entity_id, eye.position, eye.survives));
+                } else {
+                    out.moved_eyes.push(eye.clone());
+                    keep.push(eye);
+                }
+            }
+            *eguard = keep;
+        }
+
+        // Tick Ender Dragon boss fight & End Crystal healing beams
+        let mut dragon_damage_players: Vec<(i32, f32)> = Vec::new();
+        {
+            let mut dguard = self.dragon_fight.write().expect("dragon_fight lock");
+            if let Some(fight) = dguard.as_mut() {
+                let dout = fight.step_tick(tick_number, &survival_targets);
+                if dout.moved {
+                    out.dragon_moved = Some((
+                        fight.dragon_entity_id,
+                        fight.dragon_uuid,
+                        fight.position,
+                        fight.yaw_deg,
+                        fight.phase.as_u8(),
+                    ));
+                }
+                if let Some((bu, bp)) = dout.boss_progress {
+                    out.boss_bar_progress.push((bu, bp));
+                }
+                if let Some(bu) = dout.boss_removed {
+                    out.boss_bar_removals.push(bu);
+                }
+                if let Some((origin, target)) = dout.fire_dragon_fireball {
+                    let fid = 910_000 + ((tick_number as i32).wrapping_mul(23).abs() % 70_000);
+                    new_fireballs.push(WorldFireball::toward_target(
+                        fid,
+                        fight.dragon_entity_id,
+                        FireballKind::DragonFireball,
+                        origin,
+                        target,
+                    ));
+                }
+                if let Some(cloud_pos) = dout.spawn_breath_cloud {
+                    out.pending_clouds
+                        .push((cloud_pos, 26, 0xCC_C8_00_E0u32 as i32)); // Harming purple dragon breath
+                }
+                dragon_damage_players.extend(dout.damage_players);
+                out.crystal_heal_links.extend(dout.crystal_heal_links);
+                if dout.dragon_died_finalize {
+                    let ops = build_exit_portal_ops(true, true);
+                    drop(dguard);
+                    for &(x, y, z, st) in &ops {
+                        self.set_block(x, y, z, st);
+                    }
+                    out.dragon_killed_finalize = Some((ops, [0.5, 64.0, 0.5], DRAGON_XP_REWARD));
+                }
+            }
+        }
+        if !dragon_damage_players.is_empty() {
+            let mut pguard = self.players.write().expect("players lock");
+            for (pid, dmg) in dragon_damage_players {
+                if let Some(p) = pguard.get_mut(&pid)
+                    && matches!(p.game_mode, GameMode::Survival | GameMode::Adventure)
+                {
+                    let applied = p.vitals.apply_damage(dmg);
+                    if applied > 0.0 {
+                        out.fluid_hurt_players.push((pid, p.vitals));
+                    }
+                }
+            }
+        }
+
+        // Step active Nether/Wither/Dragon fireballs & collect hits
         let mut pending_fireball_hits: Vec<(i32, [f64; 3], f32, i32)> = Vec::new();
         {
             let mut fb_guard = self.fireballs.write().expect("fireballs lock");
@@ -4068,6 +4283,51 @@ impl LiveWorld {
                 if !passable {
                     aguard.remove(&aid);
                     out.despawned_items.push(aid);
+                    continue;
+                }
+
+                // Check End Crystal or Ender Dragon hit by arrow
+                let (hit_crystal_eid, hit_dragon_eid) = {
+                    let dguard = self.dragon_fight.read().expect("dragon_fight lock");
+                    if let Some(fight) = dguard.as_ref() {
+                        let hc = fight
+                            .crystals
+                            .iter()
+                            .find(|c| c.alive && arrow.intersects_target(c.position, 1.0, 2.0))
+                            .map(|c| c.entity_id);
+                        let hd = if hc.is_none()
+                            && fight.alive
+                            && arrow.intersects_target(fight.position, 4.0, 5.0)
+                        {
+                            Some(fight.dragon_entity_id)
+                        } else {
+                            None
+                        };
+                        (hc, hd)
+                    } else {
+                        (None, None)
+                    }
+                };
+                if let Some(ceid) = hit_crystal_eid {
+                    aguard.remove(&aid);
+                    out.despawned_items.push(aid);
+                    if let Some((cpos, backlash, duuid, hfrac)) = self.destroy_end_crystal(ceid) {
+                        out.crystal_removals.push((ceid, cpos));
+                        if backlash > 0.0 {
+                            out.boss_bar_progress.push((duuid, hfrac));
+                        }
+                    }
+                    continue;
+                }
+                if let Some(deid) = hit_dragon_eid {
+                    aguard.remove(&aid);
+                    out.despawned_items.push(aid);
+                    if let Some((applied, _dying, duuid, hfrac)) =
+                        self.attack_dragon(deid, arrow.damage, true)
+                        && applied > 0.0
+                    {
+                        out.boss_bar_progress.push((duuid, hfrac));
+                    }
                     continue;
                 }
 

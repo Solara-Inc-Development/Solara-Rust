@@ -419,6 +419,44 @@ pub fn encode_horse_metadata(
     w.into_inner()
 }
 
+/// Encodes MC `26.3` `SET_ENTITY_DATA` (`0x65`) for `EndCrystal`:
+/// - Index `8` (`DATA_BEAM_TARGET`, `OPTIONAL_BLOCK_POS = 11`)
+/// - Index `9` (`DATA_SHOW_BOTTOM`, `BOOLEAN = 8`)
+pub fn encode_end_crystal_metadata(
+    entity_id: i32,
+    beam_target: Option<[i32; 3]>,
+    show_bottom: bool,
+) -> Vec<u8> {
+    let mut w = PacketWriter::with_capacity(24);
+    w.write_varint(entity_id);
+    w.write_u8(8);
+    w.write_varint(11);
+    match beam_target {
+        Some([bx, by, bz]) => {
+            w.write_bool(true);
+            w.write_block_pos(bx, by, bz);
+        }
+        None => w.write_bool(false),
+    }
+    w.write_u8(9);
+    w.write_varint(8);
+    w.write_bool(show_bottom);
+    w.write_u8(0xFF);
+    w.into_inner()
+}
+
+/// Encodes MC `26.3` `SET_ENTITY_DATA` (`0x65`) for `EnderDragon`:
+/// - Index `16` (`DATA_PHASE`, `INT = 1`)
+pub fn encode_ender_dragon_metadata(entity_id: i32, phase: u8) -> Vec<u8> {
+    let mut w = PacketWriter::with_capacity(12);
+    w.write_varint(entity_id);
+    w.write_u8(16);
+    w.write_varint(1);
+    w.write_varint(i32::from(phase));
+    w.write_u8(0xFF);
+    w.into_inner()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

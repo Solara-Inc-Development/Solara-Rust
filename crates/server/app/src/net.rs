@@ -40,8 +40,9 @@ use server_protocol::config_play::{
 use server_protocol::crypto::{MinecraftCipher, mojang_server_hash};
 use server_protocol::entities::{
     PlayerInfoEntry, encode_add_entity, encode_add_player_entity,
-    encode_area_effect_cloud_metadata, encode_boat_metadata, encode_entity_metadata_ageable,
-    encode_entity_metadata_full, encode_entity_metadata_with_effects, encode_entity_pose_and_flags,
+    encode_area_effect_cloud_metadata, encode_boat_metadata, encode_end_crystal_metadata,
+    encode_ender_dragon_metadata, encode_entity_metadata_ageable, encode_entity_metadata_full,
+    encode_entity_metadata_with_effects, encode_entity_pose_and_flags,
     encode_experience_orb_metadata, encode_fishing_hook_metadata, encode_horse_metadata,
     encode_player_info_add, encode_player_info_remove, encode_remove_entities,
     encode_set_entity_link, encode_set_equipment, encode_set_passengers, encode_teleport_entity,
@@ -55,14 +56,15 @@ use server_protocol::packets::{
     LoginKeyC2s, ProfileProperty, ServerStatusJson, offline_player_uuid, parse_bungeecord_address,
 };
 use server_protocol::survival::{
-    BOSS_FLAG_CREATE_FOG, BOSS_FLAG_DARKEN_SCREEN, BossBarColor, BossBarOverlay,
-    CLIENT_CMD_PERFORM_RESPAWN, PlayerInputFlags, RecipeBookAddEntry, RecipeBookSettings,
-    RecipeDisplay, SlotDisplay, WireItemStack, decode_attack_entity, decode_client_command,
-    decode_command_suggestion, decode_container_button_click, decode_container_click,
-    decode_container_close, decode_interact_entity, decode_move_vehicle, decode_paddle_boat,
-    decode_place_recipe, decode_player_command, decode_recipe_book_change_settings,
-    decode_recipe_book_seen_recipe, decode_rename_item, decode_set_beacon, decode_use_item_rot,
-    encode_animate, encode_block_destruction, encode_boss_event_add, encode_boss_event_remove,
+    BOSS_FLAG_CREATE_FOG, BOSS_FLAG_DARKEN_SCREEN, BOSS_FLAG_PLAY_MUSIC, BossBarColor,
+    BossBarOverlay, CLIENT_CMD_PERFORM_RESPAWN, PlayerInputFlags, RecipeBookAddEntry,
+    RecipeBookSettings, RecipeDisplay, SlotDisplay, WireItemStack, decode_attack_entity,
+    decode_client_command, decode_command_suggestion, decode_container_button_click,
+    decode_container_click, decode_container_close, decode_interact_entity, decode_move_vehicle,
+    decode_paddle_boat, decode_place_recipe, decode_player_command,
+    decode_recipe_book_change_settings, decode_recipe_book_seen_recipe, decode_rename_item,
+    decode_set_beacon, decode_use_item_rot, encode_animate, encode_block_destruction,
+    encode_boss_event_add, encode_boss_event_progress, encode_boss_event_remove,
     encode_command_suggestions, encode_container_close, encode_container_set_content_full,
     encode_container_set_data, encode_container_set_slot_full, encode_entity_event,
     encode_hurt_animation, encode_level_event, encode_mount_screen_open, encode_open_screen,
@@ -116,6 +118,7 @@ pub struct SharedServerState {
     pub next_entity_id: AtomicI32,
     pub world: LiveWorld,
     pub nether: LiveWorld,
+    pub end: LiveWorld,
     annex: Option<LiveWorld>,
     pub singleplayer_local: bool,
     pub singleplayer_owner: std::sync::Mutex<Option<String>>,
@@ -166,6 +169,13 @@ impl SharedServerState {
             difficulty,
             server_world::DimensionKind::Nether,
         )?;
+        let end = LiveWorld::load_or_generate_dimension(
+            world_dir.join("DIM1/region"),
+            radius.min(4),
+            seed ^ 0x454E_445F_574F_524C,
+            difficulty,
+            server_world::DimensionKind::End,
+        )?;
 
         let annex = enable_annex
             .then(|| {
@@ -179,6 +189,7 @@ impl SharedServerState {
             .transpose()?;
         Ok(Self {
             nether,
+            end,
             annex,
             props,
             server_cfg,
@@ -199,6 +210,7 @@ impl SharedServerState {
 
 const PRIMARY: &str = "minecraft:overworld";
 const NETHER: &str = "minecraft:the_nether";
+const END: &str = "minecraft:the_end";
 const ANNEX: &str = "solara:annex";
 
 /// Scope all gameplay and broadcast operations to one world, sharing server services.
@@ -217,9 +229,9 @@ impl std::ops::Deref for WorldView<'_> {
 
 impl SharedServerState {
     pub fn worlds(&self) -> impl Iterator<Item = WorldView<'_>> {
-        [PRIMARY, NETHER]
+        [PRIMARY, NETHER, END]
             .into_iter()
-            .zip([&self.world, &self.nether])
+            .zip([&self.world, &self.nether, &self.end])
             .chain(self.annex.as_ref().map(|world| (ANNEX, world)))
             .map(|(name, world)| WorldView {
                 server: self,
@@ -2281,6 +2293,57 @@ async fn handle_play(
             }
         }
 
+        if let Some((deid, duuid, dpos, dyaw, dphase, hfrac)) = state.world.snapshot_dragon() {
+            conn.send_packet(
+                s2c::ADD_ENTITY,
+                &encode_add_entity(
+                    deid,
+                    duuid,
+                    server_entity::EnderDragonFight::DRAGON_ENTITY_TYPE,
+                    dpos,
+                    dyaw,
+                    0.0,
+                ),
+            )
+            .await?;
+            conn.send_packet(
+                s2c::SET_ENTITY_DATA,
+                &encode_ender_dragon_metadata(deid, dphase),
+            )
+            .await?;
+            conn.send_packet(
+                s2c::BOSS_EVENT,
+                &encode_boss_event_add(
+                    duuid,
+                    "Ender Dragon",
+                    hfrac,
+                    BossBarColor::Pink,
+                    BossBarOverlay::Progress,
+                    BOSS_FLAG_DARKEN_SCREEN | BOSS_FLAG_PLAY_MUSIC | BOSS_FLAG_CREATE_FOG,
+                ),
+            )
+            .await?;
+        }
+        for c in state.world.snapshot_end_crystals() {
+            conn.send_packet(
+                s2c::ADD_ENTITY,
+                &encode_add_entity(
+                    c.entity_id,
+                    c.uuid,
+                    server_entity::EndCrystal::PROTOCOL_ENTITY_TYPE,
+                    c.position,
+                    0.0,
+                    0.0,
+                ),
+            )
+            .await?;
+            conn.send_packet(
+                s2c::SET_ENTITY_DATA,
+                &encode_end_crystal_metadata(c.entity_id, c.beam_target, c.show_bottom),
+            )
+            .await?;
+        }
+
         for veh in &state.world.snapshot_vehicles() {
             conn.send_packet(
                 s2c::ADD_ENTITY,
@@ -2706,7 +2769,48 @@ async fn handle_play(
                                     })
                                     .unwrap_or((4.0, 1));
                                 let mut hit_landed = false;
-                                if let Some((mob, hurt_yaw, died)) =
+                                if let Some((cpos, backlash, duuid, hfrac)) =
+                                    state.world.destroy_end_crystal(target_id)
+                                {
+                                    hit_landed = true;
+                                    state.world.broadcast_all(
+                                        s2c::REMOVE_ENTITIES,
+                                        encode_remove_entities(&[target_id]),
+                                    );
+                                    state.world.broadcast_all(
+                                        s2c::LEVEL_EVENT,
+                                        encode_level_event(
+                                            2001,
+                                            (
+                                                cpos[0].floor() as i32,
+                                                cpos[1].floor() as i32,
+                                                cpos[2].floor() as i32,
+                                            ),
+                                            0,
+                                            false,
+                                        ),
+                                    );
+                                    if backlash > 0.0 {
+                                        state.world.broadcast_all(
+                                            s2c::BOSS_EVENT,
+                                            encode_boss_event_progress(duuid, hfrac),
+                                        );
+                                    }
+                                } else if let Some((applied, _dying, duuid, hfrac)) =
+                                    state.world.attack_dragon(
+                                        target_id,
+                                        weapon_dmg.max(5.0),
+                                        false,
+                                    )
+                                {
+                                    hit_landed = true;
+                                    if applied > 0.0 {
+                                        state.world.broadcast_all(
+                                            s2c::BOSS_EVENT,
+                                            encode_boss_event_progress(duuid, hfrac),
+                                        );
+                                    }
+                                } else if let Some((mob, hurt_yaw, died)) =
                                     state.world.attack_mob(target_id, player_pos, weapon_dmg.max(5.0))
                                 {
                                     hit_landed = true;
@@ -3138,6 +3242,38 @@ async fn handle_play(
                                     if game_mode != GameMode::Creative
                                         && let Some(slot_after) = state.world.mutate_player(entity_id, |p| {
                                             p.inventory.consume_slot(held_slot, 1)
+                                                .unwrap_or(ItemStack::EMPTY)
+                                        })
+                                    {
+                                        conn.send_packet(
+                                            s2c::SET_PLAYER_INVENTORY,
+                                            &encode_set_player_inventory_slot_full(
+                                                held_slot,
+                                                to_wire_item(&slot_after),
+                                            ),
+                                        )
+                                        .await?;
+                                    }
+                                } else if held_now.item_id == item_id::ENDER_EYE {
+                                    let eye_eid = state.next_entity_id.fetch_add(1, Ordering::Relaxed);
+                                    let origin = [player_pos[0], player_pos[1] + 1.4, player_pos[2]];
+                                    let survives = (state.world.clock_snapshot().0 % 5) != 0;
+                                    let eye = state.world.spawn_eye_of_ender(eye_eid, origin, survives);
+                                    state.world.broadcast_all(
+                                        s2c::ADD_ENTITY,
+                                        encode_add_entity(
+                                            eye.entity_id,
+                                            eye.uuid,
+                                            server_projectile::WorldEyeOfEnder::PROTOCOL_ENTITY_TYPE,
+                                            eye.position,
+                                            y_rot,
+                                            x_rot,
+                                        ),
+                                    );
+                                    if game_mode != GameMode::Creative
+                                        && let Some(slot_after) = state.world.mutate_player(entity_id, |p| {
+                                            p.inventory
+                                                .consume_slot(held_slot, 1)
                                                 .unwrap_or(ItemStack::EMPTY)
                                         })
                                     {
@@ -3899,6 +4035,135 @@ async fn handle_play(
                                                 ),
                                             )
                                             .await?;
+                                        }
+                                    }
+                                    conn.send_packet(
+                                        s2c::BLOCK_CHANGED_ACK,
+                                        &encode_block_changed_ack(use_pkt.sequence),
+                                    )
+                                    .await?;
+                                    continue;
+                                } else if !is_sneaking
+                                    && matches!(clicked_bare, "obsidian" | "bedrock")
+                                    && state.world.is_end()
+                                    && state
+                                        .world
+                                        .mutate_player(entity_id, |p| p.inventory.main[held_slot].item_id)
+                                        == Some(item_id::END_CRYSTAL)
+                                {
+                                    let cpos = [
+                                        use_pkt.pos.0 as f64 + 0.5,
+                                        use_pkt.pos.1 as f64 + 1.0,
+                                        use_pkt.pos.2 as f64 + 0.5,
+                                    ];
+                                    let ceid = state.next_entity_id.fetch_add(1, Ordering::Relaxed);
+                                    if let Some(c) = state.world.spawn_end_crystal(ceid, cpos) {
+                                        state.world.broadcast_all(
+                                            s2c::ADD_ENTITY,
+                                            encode_add_entity(
+                                                c.entity_id,
+                                                c.uuid,
+                                                server_entity::EndCrystal::PROTOCOL_ENTITY_TYPE,
+                                                c.position,
+                                                0.0,
+                                                0.0,
+                                            ),
+                                        );
+                                        if game_mode != GameMode::Creative
+                                            && let Some(slot_after) =
+                                                state.world.mutate_player(entity_id, |p| {
+                                                    p.inventory
+                                                        .consume_slot(held_slot, 1)
+                                                        .unwrap_or(ItemStack::EMPTY)
+                                                })
+                                        {
+                                            conn.send_packet(
+                                                s2c::SET_PLAYER_INVENTORY,
+                                                &encode_set_player_inventory_slot_full(
+                                                    held_slot,
+                                                    to_wire_item(&slot_after),
+                                                ),
+                                            )
+                                            .await?;
+                                        }
+                                    }
+                                    conn.send_packet(
+                                        s2c::BLOCK_CHANGED_ACK,
+                                        &encode_block_changed_ack(use_pkt.sequence),
+                                    )
+                                    .await?;
+                                    continue;
+                                } else if !is_sneaking
+                                    && server_world::portal::is_end_portal_frame(clicked_state)
+                                {
+                                    let held_now = state
+                                        .world
+                                        .mutate_player(entity_id, |p| p.inventory.main[held_slot])
+                                        .unwrap_or(ItemStack::EMPTY);
+                                    if held_now.item_id == item_id::ENDER_EYE
+                                        && server_world::portal::end_portal_frame_has_eye(clicked_state)
+                                            == Some(false)
+                                    {
+                                        let filled = server_world::portal::with_end_portal_frame_eye(
+                                            clicked_state,
+                                            true,
+                                        );
+                                        if state.world.set_block(
+                                            use_pkt.pos.0,
+                                            use_pkt.pos.1,
+                                            use_pkt.pos.2,
+                                            filled,
+                                        ) {
+                                            state.world.broadcast_all(
+                                                s2c::BLOCK_UPDATE,
+                                                encode_block_update(
+                                                    use_pkt.pos.0,
+                                                    use_pkt.pos.1,
+                                                    use_pkt.pos.2,
+                                                    filled,
+                                                ),
+                                            );
+                                            if let Some(interior) =
+                                                server_world::portal::find_end_portal_interior(
+                                                    [use_pkt.pos.0, use_pkt.pos.1, use_pkt.pos.2],
+                                                    |x, y, z| state.world.get_block(x, y, z),
+                                                )
+                                            {
+                                                let end_portal_st =
+                                                    generated_blocks::default_state_by_name(
+                                                        "minecraft:end_portal",
+                                                    )
+                                                    .unwrap_or(0);
+                                                for [px, py, pz] in interior {
+                                                    state.world.set_block(px, py, pz, end_portal_st);
+                                                    state.world.broadcast_all(
+                                                        s2c::BLOCK_UPDATE,
+                                                        encode_block_update(px, py, pz, end_portal_st),
+                                                    );
+                                                }
+                                                send_chat(
+                                                    conn,
+                                                    "[End Portal] All 12 eyes placed — The End portal is open!",
+                                                )
+                                                .await?;
+                                            }
+                                            if game_mode != GameMode::Creative
+                                                && let Some(slot_after) =
+                                                    state.world.mutate_player(entity_id, |p| {
+                                                        p.inventory
+                                                            .consume_slot(held_slot, 1)
+                                                            .unwrap_or(ItemStack::EMPTY)
+                                                    })
+                                            {
+                                                conn.send_packet(
+                                                    s2c::SET_PLAYER_INVENTORY,
+                                                    &encode_set_player_inventory_slot_full(
+                                                        held_slot,
+                                                        to_wire_item(&slot_after),
+                                                    ),
+                                                )
+                                                .await?;
+                                            }
                                         }
                                     }
                                     conn.send_packet(
@@ -5285,12 +5550,13 @@ async fn handle_play(
                                 let target = match (words.next(), words.next()) {
                                     (Some("base" | "overworld"), None) => PRIMARY,
                                     (Some("nether" | "the_nether"), None) => NETHER,
+                                    (Some("end" | "the_end"), None) => END,
                                     (Some("annex"), None) if state.annex.is_some() => ANNEX,
                                     _ => {
                                         let msg = if state.annex.is_some() {
-                                            "Use /world base, /world nether, or /world annex"
+                                            "Use /world base, /world nether, /world end, or /world annex"
                                         } else {
-                                            "Use /world base or /world nether"
+                                            "Use /world base, /world nether, or /world end"
                                         };
                                         send_chat(conn, msg).await?;
                                         continue;
@@ -5716,8 +5982,36 @@ fn try_nether_portal_transition(
     let bx = player_pos[0].floor() as i32;
     let by = (player_pos[1] + 0.5).floor() as i32;
     let bz = player_pos[2].floor() as i32;
-    let in_portal = server_world::portal::is_nether_portal(state.world.get_block(bx, by, bz))
-        || server_world::portal::is_nether_portal(state.world.get_block(bx, by + 1, bz));
+    let feet_blk = state.world.get_block(bx, by, bz);
+    let head_blk = state.world.get_block(bx, by + 1, bz);
+    let in_end_portal = server_world::portal::is_end_portal(feet_blk)
+        || server_world::portal::is_end_portal(head_blk)
+        || server_world::portal::is_end_portal(state.world.get_block(bx, by - 1, bz));
+    if in_end_portal {
+        let can_warp = state
+            .world
+            .mutate_player(entity_id, |p| {
+                if p.portal_cooldown > 0 {
+                    p.portal_cooldown -= 1;
+                    return false;
+                }
+                !p.vitals.is_dead()
+            })
+            .unwrap_or(false);
+        if can_warp {
+            if state.world.is_end() {
+                let dest = state.server.world.safe_spawn_pos();
+                return Some((PRIMARY, dest));
+            } else {
+                state.server.end.ensure_end_spawn_platform();
+                let dest = state.server.end.safe_spawn_pos();
+                return Some((END, dest));
+            }
+        }
+        return None;
+    }
+    let in_portal = server_world::portal::is_nether_portal(feet_blk)
+        || server_world::portal::is_nether_portal(head_blk);
     let threshold = if game_mode == GameMode::Creative {
         1
     } else {

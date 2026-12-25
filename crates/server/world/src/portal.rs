@@ -45,6 +45,78 @@ pub fn is_nether_portal(state_id: u32) -> bool {
 }
 
 #[inline]
+pub fn is_end_portal(state_id: u32) -> bool {
+    crate::placement::bare_block_name(state_id) == "end_portal"
+}
+
+#[inline]
+pub fn is_end_portal_frame(state_id: u32) -> bool {
+    crate::placement::bare_block_name(state_id) == "end_portal_frame"
+}
+
+#[inline]
+pub fn end_portal_frame_has_eye(state_id: u32) -> Option<bool> {
+    if !is_end_portal_frame(state_id) {
+        return None;
+    }
+    Some(generated_blocks::state_property(state_id, "eye") == Some("true"))
+}
+
+#[inline]
+pub fn with_end_portal_frame_eye(state_id: u32, has_eye: bool) -> u32 {
+    let val = if has_eye { "true" } else { "false" };
+    generated_blocks::with_state_property(state_id, "eye", val).unwrap_or(state_id)
+}
+
+/// Checks whether `frame_pos` belongs to a completed 12-frame End Portal ring where every
+/// `end_portal_frame` has `eye=true`. Returns the 9 interior `[x, y, z]` coordinates to fill
+/// with `minecraft:end_portal` when complete.
+pub fn find_end_portal_interior<F>(frame_pos: [i32; 3], get_block: F) -> Option<Vec<[i32; 3]>>
+where
+    F: Fn(i32, i32, i32) -> u32,
+{
+    let [fx, fy, fz] = frame_pos;
+    // Candidate 3x3 interior center offset relative to any frame block around its perimeter
+    for cdx in -2i32..=2 {
+        for cdz in -2i32..=2 {
+            if cdx.abs() != 2 && cdz.abs() != 2 {
+                continue;
+            }
+            if cdx.abs() == 2 && cdz.abs() == 2 {
+                continue;
+            }
+            let cx = fx + cdx;
+            let cz = fz + cdz;
+            let mut all_eyes = true;
+            'ring: for side in -1..=1 {
+                let ring_coords = [
+                    (cx + side, fy, cz - 2),
+                    (cx + side, fy, cz + 2),
+                    (cx - 2, fy, cz + side),
+                    (cx + 2, fy, cz + side),
+                ];
+                for (rx, ry, rz) in ring_coords {
+                    if end_portal_frame_has_eye(get_block(rx, ry, rz)) != Some(true) {
+                        all_eyes = false;
+                        break 'ring;
+                    }
+                }
+            }
+            if all_eyes {
+                let mut interior = Vec::with_capacity(9);
+                for iz in -1..=1 {
+                    for ix in -1..=1 {
+                        interior.push([cx + ix, fy, cz + iz]);
+                    }
+                }
+                return Some(interior);
+            }
+        }
+    }
+    None
+}
+
+#[inline]
 pub fn is_respawn_anchor(state_id: u32) -> bool {
     crate::placement::bare_block_name(state_id) == "respawn_anchor"
 }
@@ -345,5 +417,34 @@ mod tests {
             let st = with_respawn_anchor_charges(c);
             assert_eq!(respawn_anchor_charges(st), Some(c));
         }
+    }
+
+    #[test]
+    fn end_portal_frame_completion_detects_all_12_eyes() {
+        let base_frame =
+            generated_blocks::default_state_by_name("minecraft:end_portal_frame").unwrap();
+        let eye_frame = with_end_portal_frame_eye(base_frame, true);
+        let mut blocks: HashMap<(i32, i32, i32), u32> = HashMap::new();
+        for s in -1..=1 {
+            blocks.insert((s, 20, -2), eye_frame);
+            blocks.insert((s, 20, 2), eye_frame);
+            blocks.insert((-2, 20, s), eye_frame);
+            blocks.insert((2, 20, s), eye_frame);
+        }
+        // Missing one eye -> not complete
+        blocks.insert((1, 20, 2), base_frame);
+        assert!(
+            find_end_portal_interior([0, 20, -2], |x, y, z| {
+                blocks.get(&(x, y, z)).copied().unwrap_or(0)
+            })
+            .is_none()
+        );
+        // Fill last eye -> completes 3x3 interior (9 blocks)
+        blocks.insert((1, 20, 2), eye_frame);
+        let interior = find_end_portal_interior([1, 20, 2], |x, y, z| {
+            blocks.get(&(x, y, z)).copied().unwrap_or(0)
+        })
+        .expect("complete 12-frame End Portal");
+        assert_eq!(interior.len(), 9);
     }
 }

@@ -7,7 +7,8 @@ use rayon::prelude::*;
 use server_api::RegionTickSummary;
 use server_protocol::config_play::{encode_block_update, encode_system_chat};
 use server_protocol::entities::{
-    encode_add_entity, encode_area_effect_cloud_metadata, encode_entity_metadata_ageable,
+    encode_add_entity, encode_area_effect_cloud_metadata, encode_end_crystal_metadata,
+    encode_ender_dragon_metadata, encode_entity_metadata_ageable,
     encode_entity_metadata_with_effects, encode_experience_orb_metadata,
     encode_fishing_hook_metadata, encode_remove_entities, encode_set_entity_link,
     encode_set_passengers, encode_teleport_entity,
@@ -466,6 +467,105 @@ pub fn run_parallel_region_tick(
         state.world.broadcast_all(
             generated_packets::play::clientbound::BOSS_EVENT,
             encode_boss_event_remove(boss_uuid),
+        );
+    }
+    for eye in outcome.moved_eyes {
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::TELEPORT_ENTITY,
+            encode_teleport_entity(eye.entity_id, eye.position, 0.0, 0.0, false),
+        );
+    }
+    for (eye_eid, eye_pos, survives) in outcome.removed_eyes {
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::REMOVE_ENTITIES,
+            encode_remove_entities(&[eye_eid]),
+        );
+        if survives {
+            let drop_eid = state
+                .next_entity_id
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let drop = state.world.spawn_item_drop(
+                drop_eid,
+                solara_data::generated_items::id::ENDER_EYE,
+                1,
+                eye_pos,
+            );
+            state.world.broadcast_all(
+                generated_packets::play::clientbound::ADD_ENTITY,
+                encode_add_entity(
+                    drop.entity_id,
+                    drop.uuid,
+                    server_entity::WorldItemDrop::PROTOCOL_ENTITY_TYPE,
+                    drop.position,
+                    0.0,
+                    0.0,
+                ),
+            );
+        }
+    }
+    if let Some((deid, _duuid, dpos, dyaw, dphase)) = outcome.dragon_moved {
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::TELEPORT_ENTITY,
+            encode_teleport_entity(deid, dpos, dyaw, 0.0, false),
+        );
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::SET_ENTITY_DATA,
+            encode_ender_dragon_metadata(deid, dphase),
+        );
+    }
+    for (ceid, beam_target) in outcome.crystal_heal_links {
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::SET_ENTITY_DATA,
+            encode_end_crystal_metadata(ceid, beam_target, true),
+        );
+    }
+    for (ceid, cpos) in outcome.crystal_removals {
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::REMOVE_ENTITIES,
+            encode_remove_entities(&[ceid]),
+        );
+        let bpos = (
+            cpos[0].floor() as i32,
+            cpos[1].floor() as i32,
+            cpos[2].floor() as i32,
+        );
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::LEVEL_EVENT,
+            encode_level_event(2001, bpos, 0, false),
+        );
+    }
+    if let Some((ops, xp_pos, xp_val)) = outcome.dragon_killed_finalize {
+        for (x, y, z, st) in ops {
+            state.world.broadcast_all(
+                generated_packets::play::clientbound::BLOCK_UPDATE,
+                encode_block_update(x, y, z, st),
+            );
+        }
+        let orb_eid = state
+            .next_entity_id
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let orb = state.world.spawn_xp_orb(orb_eid, xp_pos, xp_val);
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::ADD_ENTITY,
+            encode_add_entity(
+                orb.entity_id,
+                orb.uuid,
+                server_entity::WorldXpOrb::PROTOCOL_ENTITY_TYPE,
+                orb.position,
+                0.0,
+                0.0,
+            ),
+        );
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::SET_ENTITY_DATA,
+            encode_experience_orb_metadata(orb.entity_id, orb.xp_value),
+        );
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::SYSTEM_CHAT,
+            encode_system_chat(
+                "[The End] The Ender Dragon has been defeated! The exit portal is now open.",
+                false,
+            ),
         );
     }
     for pid in outcome.levelup_players {

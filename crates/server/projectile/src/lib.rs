@@ -387,10 +387,11 @@ impl WorldFishingHook {
 /// Active Nether/Boss ranged fireball or skull projectile (`SmallFireball`, `Fireball`, `WitherSkull`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FireballKind {
-    SmallFireball, // Blaze
-    GhastFireball, // Ghast
-    WitherSkull,   // Wither
-    ChargedSkull,  // Blue Wither skull
+    SmallFireball,  // Blaze
+    GhastFireball,  // Ghast
+    WitherSkull,    // Wither
+    ChargedSkull,   // Blue Wither skull
+    DragonFireball, // Ender Dragon
 }
 
 impl FireballKind {
@@ -400,6 +401,7 @@ impl FireballKind {
             Self::SmallFireball => eid::SMALL_FIREBALL as i32,
             Self::GhastFireball => eid::FIREBALL as i32,
             Self::WitherSkull | Self::ChargedSkull => eid::WITHER_SKULL as i32,
+            Self::DragonFireball => eid::DRAGON_FIREBALL as i32,
         }
     }
 
@@ -409,6 +411,7 @@ impl FireballKind {
             Self::GhastFireball => 6.0,
             Self::WitherSkull => 8.0,
             Self::ChargedSkull => 10.0,
+            Self::DragonFireball => 6.0,
         }
     }
 
@@ -418,6 +421,7 @@ impl FireballKind {
             Self::GhastFireball => 0.58,
             Self::WitherSkull => 0.78,
             Self::ChargedSkull => 0.62,
+            Self::DragonFireball => 0.72,
         }
     }
 
@@ -482,6 +486,53 @@ impl WorldFireball {
         let dy = self.position[1] - target[1];
         let dz = self.position[2] - target[2];
         dx * dx + dy * dy + dz * dz <= radius * radius
+    }
+}
+
+/// Active thrown Eye of Ender (`minecraft:eye_of_ender`) floating toward the nearest Stronghold.
+#[derive(Debug, Clone)]
+pub struct WorldEyeOfEnder {
+    pub entity_id: i32,
+    pub uuid: Uuid,
+    pub position: [f64; 3],
+    pub target: [f64; 3],
+    pub ticks_alive: u16,
+    pub survives: bool,
+}
+
+impl WorldEyeOfEnder {
+    pub const PROTOCOL_ENTITY_TYPE: i32 = solara_data::generated_entities::id::EYE_OF_ENDER as i32;
+    pub const MAX_LIFETIME_TICKS: u16 = 80;
+
+    pub fn new(entity_id: i32, origin: [f64; 3], target: [f64; 3], survives: bool) -> Self {
+        Self {
+            entity_id,
+            uuid: Uuid::new_v4(),
+            position: origin,
+            target,
+            ticks_alive: 0,
+            survives,
+        }
+    }
+
+    /// Moves toward Stronghold XZ while gracefully rising; returns `true` when expired.
+    pub fn step_flight(&mut self) -> bool {
+        self.ticks_alive = self.ticks_alive.saturating_add(1);
+        let dx = self.target[0] - self.position[0];
+        let dz = self.target[2] - self.position[2];
+        let horiz = dx.hypot(dz);
+        if horiz > 1.0 {
+            let step = horiz.min(0.45);
+            self.position[0] += (dx / horiz) * step;
+            self.position[2] += (dz / horiz) * step;
+        }
+        let target_y = if horiz < 12.0 {
+            self.target[1]
+        } else {
+            self.position[1] + 0.14
+        };
+        self.position[1] += (target_y - self.position[1]).clamp(-0.25, 0.22);
+        self.ticks_alive >= Self::MAX_LIFETIME_TICKS
     }
 }
 

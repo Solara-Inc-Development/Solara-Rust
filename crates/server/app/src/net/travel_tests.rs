@@ -13,9 +13,10 @@ async fn receive_world(
             s2c::LOGIN => {
                 r.read_i32()?;
                 r.read_bool()?;
-                assert_eq!(r.read_varint()?, 3);
+                assert_eq!(r.read_varint()?, 4);
                 assert_eq!(r.read_string(64)?, PRIMARY);
                 assert_eq!(r.read_string(64)?, NETHER);
+                assert_eq!(r.read_string(64)?, END);
                 assert_eq!(r.read_string(64)?, ANNEX);
                 assert_eq!(expected, PRIMARY);
                 arrived = true;
@@ -26,6 +27,8 @@ async fn receive_world(
                 assert_eq!(dim_name, expected);
                 if expected == NETHER {
                     assert_eq!(dim_type, 3);
+                } else if expected == END {
+                    assert_eq!(dim_type, 2);
                 } else {
                     assert_eq!(dim_type, 0);
                 }
@@ -207,7 +210,7 @@ async fn tcp_two_clients_travel_independently_between_overworld_and_nether() -> 
     let mut p1 = FramedConnection::new(c1, MAX_WIRE_FRAME_BYTES, 0);
     let mut p2 = FramedConnection::new(c2, MAX_WIRE_FRAME_BYTES, 0);
 
-    // Custom receive helper allowing 2 dimensions (overworld + the_nether)
+    // Custom receive helper allowing 3 dimensions (overworld + the_nether + the_end)
     async fn await_dim(
         peer: &mut FramedConnection<impl PacketStream>,
         expected: &str,
@@ -220,9 +223,10 @@ async fn tcp_two_clients_travel_independently_between_overworld_and_nether() -> 
                 s2c::LOGIN => {
                     r.read_i32()?;
                     r.read_bool()?;
-                    assert_eq!(r.read_varint()?, 2);
+                    assert_eq!(r.read_varint()?, 3);
                     assert_eq!(r.read_string(64)?, PRIMARY);
                     assert_eq!(r.read_string(64)?, NETHER);
+                    assert_eq!(r.read_string(64)?, END);
                     arrived = true;
                 }
                 s2c::RESPAWN => {

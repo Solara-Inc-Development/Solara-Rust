@@ -3,6 +3,7 @@
 
 pub mod anvil;
 pub mod biomes;
+pub mod end;
 pub mod farming;
 pub mod fluids;
 pub use solara_data::generated_blocks;
@@ -23,12 +24,16 @@ pub const OVERWORLD_SECTIONS: usize = 24; // -64..320
 pub const NETHER_MIN_Y: i32 = 0;
 pub const NETHER_SECTIONS: usize = 16; // 0..256
 pub const NETHER_HEIGHT: i32 = (NETHER_SECTIONS * 16) as i32;
+pub const END_MIN_Y: i32 = 0;
+pub const END_SECTIONS: usize = 16; // 0..256
+pub const END_HEIGHT: i32 = (END_SECTIONS * 16) as i32;
 
 /// Dimension archetype governing vertical bounds, skylight, fluid physics, and portal scaling.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DimensionKind {
     Overworld,
     Nether,
+    End,
 }
 
 impl DimensionKind {
@@ -36,6 +41,7 @@ impl DimensionKind {
         match self {
             Self::Overworld => OVERWORLD_MIN_Y,
             Self::Nether => NETHER_MIN_Y,
+            Self::End => END_MIN_Y,
         }
     }
 
@@ -43,12 +49,13 @@ impl DimensionKind {
         match self {
             Self::Overworld => OVERWORLD_SECTIONS,
             Self::Nether => NETHER_SECTIONS,
+            Self::End => END_SECTIONS,
         }
     }
 
     pub const fn has_skylight(self) -> bool {
         match self {
-            Self::Overworld => true,
+            Self::Overworld | Self::End => true,
             Self::Nether => false,
         }
     }
@@ -57,6 +64,7 @@ impl DimensionKind {
         match self {
             Self::Overworld => -56,
             Self::Nether => 31,
+            Self::End => 0,
         }
     }
 
@@ -64,6 +72,7 @@ impl DimensionKind {
         match self {
             Self::Overworld => "minecraft:overworld",
             Self::Nether => "minecraft:the_nether",
+            Self::End => "minecraft:the_end",
         }
     }
 }

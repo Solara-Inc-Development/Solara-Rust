@@ -12,12 +12,13 @@ Summary of implemented features across **`solara-client`** and **`solara-server`
 - [x] ACL management (`ops.json`, `whitelist.json`, `banned-players.json`, `banned-ips.json`)
 
 ## World, Dimensions & Persistence
-- [x] Multi-dimension engine (`DimensionKind::Overworld` `24` sections `Y=-64..320` w/ skylight; `DimensionKind::Nether` `16` sections `Y=0..256` w/ zero skylight)
-- [x] Parallel `rayon` Overworld generator (`5` biomes, ores, caves, trees, Watchtower Ruins, Desert Wells)
+- [x] Multi-dimension engine (`DimensionKind::Overworld` `24` sections `Y=-64..320` w/ skylight; `DimensionKind::Nether` `16` sections `Y=0..256` w/ zero skylight; `DimensionKind::End` `16` sections `Y=0..256` w/ skylight)
+- [x] Parallel `rayon` Overworld generator (`5` biomes, ores, caves, trees, Watchtower Ruins, Desert Wells, deterministic Strongholds w/ End Portal rooms)
 - [x] Nether generator (`5` MC `26.3` biomes, lava ocean `Y=31`, ancient debris/quartz/gold, glowstone, fungi/shroomlight, basalt columns, Fortresses, Bastion Remnants)
-- [x] `1:8` Nether Portals (frame ignition `4x5`–`23x23`, break cascade, safe destination builder) & Respawn Anchors (`0..=4`)
+- [x] The End generator (main `end_stone` island, `5x5` obsidian arrival platform, `10` obsidian pillars w/ iron-bar cages & crystal pedestals, central bedrock exit portal fountain & `dragon_egg`)
+- [x] `1:8` Nether Portals (frame ignition `4x5`–`23x23`, break cascade, safe destination builder), Respawn Anchors (`0..=4`), Eyes of Ender & `12`-frame End Portals
 - [x] Fast BFS Sky & Block lighting + dynamic torch/glowstone/lava/fire re-lighting
-- [x] Async Anvil (`.mca`) region saving isolated per dimension (`region/`, `DIM-1/region/`) + optional `--annex` world
+- [x] Async Anvil (`.mca`) region saving isolated per dimension (`region/`, `DIM-1/region/`, `DIM1/region/`) + optional `--annex` world
 - [x] Cellular Water (`5`-tick) & Lava (`30`-tick Overworld / `10`-tick Nether) flow, infinite water, cobble/stone/obsidian generation, water evaporation in Nether, buckets & waterlogging
 - [x] Farming (hoe tilling, hydration, wheat/carrots/potatoes/beetroots, random-tick growth, Bone Meal)
 
@@ -26,7 +27,7 @@ Summary of implemented features across **`solara-client`** and **`solara-server`
 - [x] Dual-path `rayon` mesher: 2D greedy opaque cubes + non-cube JSON block models + sloped translucent fluid pass
 - [x] Single-VBO GPU mega-buffer + `multi_draw_indexed_indirect`
 - [x] Stitched `.mcmeta` animated texture atlas, biome colormaps & per-vertex smooth lighting / AO
-- [x] Dynamic Day/Sunset/Night sky & fog, underwater/lava fog, Nether crimson-ember fog/lighting, animated purple Nether Portal overlay & Nether biome ambient particles
+- [x] Dynamic Day/Sunset/Night sky & fog, underwater/lava fog, Nether crimson-ember fog/lighting, End void-purple sky/fog, animated purple Nether Portal overlay & Nether biome ambient particles
 - [x] Scrolling additive enchantment glint shader (`glint.wgsl`)
 - [x] Pure-Rust `.ogg` Vorbis audio (`lewton`) + `sounds.json` catalog + 32-voice stereo spatial mixer + category volume sliders
 - [x] `64x64` classic/slim player skins & capes (strict `https://textures.minecraft.net/texture/...` fetch)
@@ -42,5 +43,6 @@ Summary of implemented features across **`solara-client`** and **`solara-server`
 - [x] `8` Overworld mobs, melee PvP/PvE combat, shields, bows/arrows, animal breeding, baby mobs & Sheep shearing
 - [x] Boats & Chest Boats, Minecarts & rail variants, Horses/Donkeys/Mules (taming, saddle, armor, chest, jump), Leads & Fishing
 - [x] Nether mobs & endgame: Blaze, Ghast, Piglin bartering, Hoglin, Wither Skeleton, Wither boss (`soul_sand` T-pattern summon, `BOSS_EVENT` bossbar, Wither skulls & `nether_star`), Smithing upgrades/trims (`18` patterns, `11` materials, `DATA_COMPONENT_TRIM_ID = 58`) & Beacons (pyramid levels `1..=4`, `SET_BEACON`, effect pulses & sky beams)
+- [x] The End & Ender Dragon: Eyes of Ender, Strongholds, End Portal activation, `10` End Crystals (healing beams, backlash damage & placement), multi-phase Ender Dragon AI (`Circling`, `Strafing`, `Charging`, `Perching`, `Dying` ascension finale w/ exit portal, `dragon_egg` & `500` XP), `DragonFireball`, Endermen, Endermite, articulated flapping dragon 3D rig & death rays
 - [x] Native Rust `ServerPlugin` API (`server-api`) & zero-C `.lua` plugin scripting (`server-scripting`)
 - [x] Folia-style regionized `20 TPS` tick loop, `/tps` profiler & core admin commands (`/seed`, `/difficulty`, `/gamemode`, `/tp`, `/give`, `/kill`, `/enchant`, `/effect`, `/weather`, `/time`, `/world`)
