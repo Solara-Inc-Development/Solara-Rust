@@ -81,7 +81,11 @@ pub const fn entity_hitbox(entity_type: u32) -> (f32, f32) {
         generated_entities::id::FIREBALL | generated_entities::id::DRAGON_FIREBALL => (1.0, 1.0),
         generated_entities::id::ENDER_DRAGON => (16.0, 8.0),
         generated_entities::id::END_CRYSTAL => (2.0, 2.0),
-        generated_entities::id::EYE_OF_ENDER => (0.25, 0.25),
+        generated_entities::id::EYE_OF_ENDER
+        | generated_entities::id::ENDER_PEARL
+        | generated_entities::id::FIREWORK_ROCKET => (0.25, 0.25),
+        generated_entities::id::SHULKER => (1.0, 1.0),
+        generated_entities::id::SHULKER_BULLET => (0.3125, 0.3125),
         generated_entities::id::ENDERMAN => (0.6, 2.9),
         generated_entities::id::ENDERMITE => (0.4, 0.3),
         _ => (0.8, 1.5),
@@ -466,6 +470,11 @@ pub fn is_trimmable_armor_item(item_id: u32) -> bool {
         || short.ends_with("_chestplate")
         || short.ends_with("_leggings")
         || short.ends_with("_boots")
+}
+
+/// Returns `true` if `item_id` is any Shulker Box item (uncolored or dyed).
+pub fn is_shulker_box_item(item_id: u32) -> bool {
+    generated_items::by_id(item_id).is_some_and(|d| d.key.ends_with("shulker_box"))
 }
 
 /// Returns `true` if `item_id` is a valid beacon payment item (`minecraft:beacon_payment_items`).

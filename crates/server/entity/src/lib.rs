@@ -1,6 +1,7 @@
 //! Survival player vitals (health, hunger, fall damage), melee combat knockback,
 //! floating item drops, and Folia-region-safe mob AI for Solara-Server.
 
+pub mod advancements;
 pub mod combat;
 pub mod dragon;
 pub mod item_drop;
@@ -9,6 +10,7 @@ pub mod vehicle;
 pub mod vitals;
 pub mod xp_orb;
 
+pub use advancements::{CORE_ADVANCEMENTS, PlayerAdvancements, PlayerStats, advancement_title};
 pub use combat::compute_melee_knockback;
 pub use dragon::{
     CRYSTAL_BACKLASH_DAMAGE, DRAGON_DEATH_TICKS, DRAGON_MAX_HEALTH, DRAGON_XP_REWARD, DragonPhase,
@@ -208,5 +210,27 @@ mod tests {
         assert!(finalized);
         assert!(!fight.alive);
         assert!(fight.portal_active && fight.egg_placed);
+    }
+
+    #[test]
+    fn phase25_shulker_advancements_and_stats_work() {
+        assert_eq!(MobKind::from_name("shulker"), Some(MobKind::Shulker));
+        assert_eq!(MobKind::Shulker.death_loot(), (item_id::SHULKER_SHELL, 1));
+        assert_eq!(MobKind::Shulker.max_health(), 30.0);
+
+        let mut adv = PlayerAdvancements::new();
+        assert!(adv.has("minecraft:story/root"));
+        assert_eq!(adv.grant("minecraft:end/kill_dragon"), Some("Free the End"));
+        assert_eq!(adv.grant("minecraft:end/kill_dragon"), None); // idempotent
+        assert_eq!(adv.count(), 2);
+
+        let stats = PlayerStats {
+            blocks_mined: 42,
+            mobs_killed: 7,
+            dragons_slain: 1,
+            distance_cm: 12_300,
+            ..Default::default()
+        };
+        assert!(stats.format_summary().contains("123m"));
     }
 }

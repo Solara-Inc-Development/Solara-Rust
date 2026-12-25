@@ -24,6 +24,7 @@ pub enum MobKind {
     Enderman,
     Endermite,
     EnderDragon,
+    Shulker,
 }
 
 impl MobKind {
@@ -55,6 +56,7 @@ impl MobKind {
             "enderman" => Some(Self::Enderman),
             "endermite" => Some(Self::Endermite),
             "ender_dragon" => Some(Self::EnderDragon),
+            "shulker" => Some(Self::Shulker),
             _ => None,
         }
     }
@@ -81,6 +83,7 @@ impl MobKind {
             Self::Enderman => entity_id::ENDERMAN as i32,
             Self::Endermite => entity_id::ENDERMITE as i32,
             Self::EnderDragon => entity_id::ENDER_DRAGON as i32,
+            Self::Shulker => entity_id::SHULKER as i32,
         }
     }
 
@@ -101,6 +104,7 @@ impl MobKind {
             Self::Horse => 22.0,
             Self::Ghast => 10.0,
             Self::Hoglin | Self::Enderman => 40.0,
+            Self::Shulker => 30.0,
             Self::Endermite => 8.0,
             Self::EnderDragon => 200.0,
             Self::Wither => 300.0,
@@ -131,6 +135,7 @@ impl MobKind {
                 | Self::Enderman
                 | Self::Endermite
                 | Self::EnderDragon
+                | Self::Shulker
         )
     }
 
@@ -199,6 +204,7 @@ impl MobKind {
             Self::Enderman => (item_id::ENDER_PEARL, 1),
             Self::Endermite => (item_id::ENDER_PEARL, 1),
             Self::EnderDragon => (item_id::DRAGON_EGG, 1),
+            Self::Shulker => (item_id::SHULKER_SHELL, 1),
         }
     }
 
@@ -216,7 +222,8 @@ impl MobKind {
             | Self::Piglin
             | Self::Hoglin
             | Self::WitherSkeleton
-            | Self::Enderman => 5,
+            | Self::Enderman
+            | Self::Shulker => 5,
             Self::Endermite => 3,
             Self::Pig
             | Self::Cow

@@ -536,6 +536,110 @@ impl WorldEyeOfEnder {
     }
 }
 
+/// Active thrown Ender Pearl (`minecraft:ender_pearl`): teleports thrower on impact (`5.0` dmg).
+#[derive(Debug, Clone)]
+pub struct WorldEnderPearl {
+    pub entity_id: i32,
+    pub uuid: Uuid,
+    pub owner_entity_id: i32,
+    pub position: [f64; 3],
+    pub velocity: [f64; 3],
+    pub ticks_alive: u16,
+}
+
+impl WorldEnderPearl {
+    pub const PROTOCOL_ENTITY_TYPE: i32 = solara_data::generated_entities::id::ENDER_PEARL as i32;
+    pub const MAX_LIFETIME_TICKS: u16 = 120;
+    pub const TELEPORT_DAMAGE: f32 = 5.0;
+
+    pub fn from_aim(
+        entity_id: i32,
+        owner_entity_id: i32,
+        eye_pos: [f64; 3],
+        yaw_deg: f32,
+        pitch_deg: f32,
+    ) -> Self {
+        let yaw_r = f64::from(yaw_deg).to_radians();
+        let pitch_r = f64::from(pitch_deg.clamp(-89.0, 89.0)).to_radians();
+        let cp = pitch_r.cos();
+        let dir = [-yaw_r.sin() * cp, -pitch_r.sin(), yaw_r.cos() * cp];
+        let speed = 1.35;
+        Self {
+            entity_id,
+            uuid: Uuid::new_v4(),
+            owner_entity_id,
+            position: [eye_pos[0], eye_pos[1] - 0.1, eye_pos[2]],
+            velocity: [dir[0] * speed, dir[1] * speed, dir[2] * speed],
+            ticks_alive: 0,
+        }
+    }
+
+    pub fn step_flight(&mut self) {
+        self.position[0] += self.velocity[0];
+        self.position[1] += self.velocity[1];
+        self.position[2] += self.velocity[2];
+        self.velocity[0] *= 0.99;
+        self.velocity[1] = self.velocity[1] * 0.99 - 0.03;
+        self.velocity[2] *= 0.99;
+        self.ticks_alive = self.ticks_alive.saturating_add(1);
+    }
+
+    pub const fn is_expired(&self) -> bool {
+        self.ticks_alive >= Self::MAX_LIFETIME_TICKS
+    }
+}
+
+/// Active homing Shulker Bullet (`minecraft:shulker_bullet`): deals `4.0` dmg + `Levitation I` (`10s`).
+#[derive(Debug, Clone)]
+pub struct WorldShulkerBullet {
+    pub entity_id: i32,
+    pub uuid: Uuid,
+    pub target_entity_id: i32,
+    pub position: [f64; 3],
+    pub velocity: [f64; 3],
+    pub ticks_alive: u16,
+}
+
+impl WorldShulkerBullet {
+    pub const PROTOCOL_ENTITY_TYPE: i32 =
+        solara_data::generated_entities::id::SHULKER_BULLET as i32;
+    pub const MAX_LIFETIME_TICKS: u16 = 200;
+    pub const DIRECT_DAMAGE: f32 = 4.0;
+    pub const LEVITATION_TICKS: i32 = 200;
+
+    pub fn new(entity_id: i32, target_entity_id: i32, origin: [f64; 3]) -> Self {
+        Self {
+            entity_id,
+            uuid: Uuid::new_v4(),
+            target_entity_id,
+            position: origin,
+            velocity: [0.0, 0.25, 0.0],
+            ticks_alive: 0,
+        }
+    }
+
+    /// Steers gently toward `target_pos`; returns `true` if close enough to hit.
+    pub fn step_homing(&mut self, target_pos: [f64; 3]) -> bool {
+        self.ticks_alive = self.ticks_alive.saturating_add(1);
+        let dx = target_pos[0] - self.position[0];
+        let dy = (target_pos[1] + 1.0) - self.position[1];
+        let dz = target_pos[2] - self.position[2];
+        let dist = (dx * dx + dy * dy + dz * dz).sqrt().max(1e-4);
+        let speed = 0.24;
+        self.velocity[0] = self.velocity[0] * 0.72 + (dx / dist) * speed * 0.28;
+        self.velocity[1] = self.velocity[1] * 0.72 + (dy / dist) * speed * 0.28;
+        self.velocity[2] = self.velocity[2] * 0.72 + (dz / dist) * speed * 0.28;
+        self.position[0] += self.velocity[0];
+        self.position[1] += self.velocity[1];
+        self.position[2] += self.velocity[2];
+        dist <= 0.95
+    }
+
+    pub const fn is_expired(&self) -> bool {
+        self.ticks_alive >= Self::MAX_LIFETIME_TICKS
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -564,5 +668,22 @@ mod tests {
         assert!(hook.is_biting());
         let (loot_id, cnt, xp) = WorldFishingHook::roll_fishing_loot(42);
         assert!(loot_id > 0 && cnt == 1 && (1..=6).contains(&xp));
+    }
+
+    #[test]
+    fn phase25_ender_pearl_and_shulker_bullet_step_cleanly() {
+        let mut pearl = WorldEnderPearl::from_aim(910, 1, [0.0, 65.6, 0.0], 0.0, 0.0);
+        pearl.step_flight();
+        assert!(pearl.position[2] > 1.2);
+
+        let mut bullet = WorldShulkerBullet::new(911, 1, [0.0, 66.0, 0.0]);
+        let mut hit = false;
+        for _ in 0..40 {
+            if bullet.step_homing([2.0, 65.0, 0.0]) {
+                hit = true;
+                break;
+            }
+        }
+        assert!(hit);
     }
 }

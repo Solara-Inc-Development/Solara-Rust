@@ -39,6 +39,7 @@ pub struct ServerProperties {
     pub gamemode: String,
     pub difficulty: String,
     pub level_seed: String,
+    pub hardcore: bool,
 }
 
 impl Default for ServerProperties {
@@ -56,6 +57,7 @@ impl Default for ServerProperties {
             gamemode: "survival".into(),
             difficulty: "normal".into(),
             level_seed: String::new(),
+            hardcore: false,
         }
     }
 }
@@ -126,6 +128,9 @@ impl ServerProperties {
         if let Some(&v) = map.get("level-seed") {
             p.level_seed = v.to_owned();
         }
+        if let Some(v) = map.get("hardcore").and_then(|s| s.parse().ok()) {
+            p.hardcore = v;
+        }
         p
     }
 
@@ -143,7 +148,8 @@ impl ServerProperties {
              network-compression-threshold={}\n\
              gamemode={}\n\
              difficulty={}\n\
-             level-seed={}\n",
+             level-seed={}\n\
+             hardcore={}\n",
             self.server_ip,
             self.server_port,
             self.motd,
@@ -155,7 +161,8 @@ impl ServerProperties {
             self.network_compression_threshold,
             self.gamemode,
             self.difficulty,
-            self.level_seed
+            self.level_seed,
+            self.hardcore
         )
     }
 }

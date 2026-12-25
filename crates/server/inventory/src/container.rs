@@ -18,6 +18,8 @@ pub enum MenuKind {
     Enchantment,  // 13 = minecraft:enchantment
     Furnace,      // 14 = minecraft:furnace
     Grindstone,   // 15 = minecraft:grindstone
+    ShulkerBox,   // 20 = minecraft:shulker_box
+    EnderChest,   // 2 = minecraft:generic_9x3 (per-player persistent)
     Smithing,     // 21 = minecraft:smithing
     Smoker,       // 22 = minecraft:smoker
 }
@@ -26,7 +28,7 @@ impl MenuKind {
     pub const fn menu_protocol_id(self) -> Option<i32> {
         match self {
             Self::Player => None,
-            Self::Chest => Some(2),
+            Self::Chest | Self::EnderChest => Some(2),
             Self::DoubleChest => Some(5),
             Self::Anvil => Some(8),
             Self::Beacon => Some(9),
@@ -36,6 +38,7 @@ impl MenuKind {
             Self::Enchantment => Some(13),
             Self::Furnace => Some(14),
             Self::Grindstone => Some(15),
+            Self::ShulkerBox => Some(20),
             Self::Smithing => Some(21),
             Self::Smoker => Some(22),
         }
@@ -45,6 +48,7 @@ impl MenuKind {
         match self {
             Self::Player => "Inventory",
             Self::Chest => "Chest",
+            Self::EnderChest => "Ender Chest",
             Self::DoubleChest => "Large Chest",
             Self::Anvil => "Repair & Name",
             Self::Beacon => "Beacon",
@@ -54,6 +58,7 @@ impl MenuKind {
             Self::Enchantment => "Enchant",
             Self::Furnace => "Furnace",
             Self::Grindstone => "Repair & Disenchant",
+            Self::ShulkerBox => "Shulker Box",
             Self::Smithing => "Upgrade Gear",
             Self::Smoker => "Smoker",
         }
@@ -63,9 +68,9 @@ impl MenuKind {
         match self {
             Self::Player => 46, // 0 out, 1..5 craft, 5..9 armor, 9..36 main, 36..45 hotbar, 45 offhand
             Self::Crafting => 46, // 0 out, 1..10 craft, 10..37 main, 37..46 hotbar
-            Self::Chest => 63,  // 0..27 chest, 27..54 main, 54..63 hotbar
+            Self::Chest | Self::EnderChest | Self::ShulkerBox => 63, // 0..27 box, 27..54 main, 54..63 hotbar
             Self::DoubleChest => 90, // 0..54 chest, 54..81 main, 81..90 hotbar
-            Self::Beacon => 37, // 0 payment, 1..28 main, 28..37 hotbar
+            Self::Beacon => 37,      // 0 payment, 1..28 main, 28..37 hotbar
             Self::Enchantment => 38, // 0 item, 1 lapis, 2..29 main, 29..38 hotbar
             Self::BrewingStand => 41, // 0..3 bottles, 3 reagent, 4 fuel, 5..32 main, 32..41 hotbar
             Self::Smithing => 40, // 0 template, 1 base, 2 addition, 3 result, 4..31 main, 31..40 hotbar
@@ -79,7 +84,7 @@ impl MenuKind {
         match self {
             Self::Player => 9,
             Self::Crafting => 10,
-            Self::Chest => 27,
+            Self::Chest | Self::EnderChest | Self::ShulkerBox => 27,
             Self::DoubleChest => 54,
             Self::Beacon => 1,
             Self::Enchantment => 2,
@@ -676,7 +681,7 @@ impl<'a> WindowSlotView<'a> {
                 37..=45 => self.player_inv.main[slot - 37],
                 _ => ItemStack::EMPTY,
             },
-            MenuKind::Chest => {
+            MenuKind::Chest | MenuKind::EnderChest | MenuKind::ShulkerBox => {
                 if slot < 27 {
                     self.container_slots.get(slot).copied().unwrap_or_default()
                 } else if slot < 54 {
@@ -783,7 +788,7 @@ impl<'a> WindowSlotView<'a> {
                 37..=45 => self.player_inv.main[slot - 37] = val,
                 _ => {}
             },
-            MenuKind::Chest => {
+            MenuKind::Chest | MenuKind::EnderChest | MenuKind::ShulkerBox => {
                 if slot < 27 {
                     if let Some(s) = self.container_slots.get_mut(slot) {
                         *s = val;
@@ -1189,7 +1194,13 @@ impl<'a> WindowSlotView<'a> {
                     } else {
                         self.move_into_range(cur, 10..37)
                     }
-                } else if matches!(self.menu, MenuKind::Chest | MenuKind::DoubleChest) {
+                } else if matches!(
+                    self.menu,
+                    MenuKind::Chest
+                        | MenuKind::DoubleChest
+                        | MenuKind::EnderChest
+                        | MenuKind::ShulkerBox
+                ) {
                     self.move_into_range(cur, 0..cont_n)
                 } else if self.menu == MenuKind::Beacon {
                     self.move_into_range(cur, 0..1)

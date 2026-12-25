@@ -15,7 +15,7 @@ Summary of implemented features across **`solara-client`** and **`solara-server`
 - [x] Multi-dimension engine (`DimensionKind::Overworld` `24` sections `Y=-64..320` w/ skylight; `DimensionKind::Nether` `16` sections `Y=0..256` w/ zero skylight; `DimensionKind::End` `16` sections `Y=0..256` w/ skylight)
 - [x] Parallel `rayon` Overworld generator (`5` biomes, ores, caves, trees, Watchtower Ruins, Desert Wells, deterministic Strongholds w/ End Portal rooms)
 - [x] Nether generator (`5` MC `26.3` biomes, lava ocean `Y=31`, ancient debris/quartz/gold, glowstone, fungi/shroomlight, basalt columns, Fortresses, Bastion Remnants)
-- [x] The End generator (main `end_stone` island, `5x5` obsidian arrival platform, `10` obsidian pillars w/ iron-bar cages & crystal pedestals, central bedrock exit portal fountain & `dragon_egg`)
+- [x] The End generator (main `end_stone` island, `5x5` obsidian arrival platform, `10` obsidian pillars w/ iron-bar cages & crystal pedestals, central bedrock exit portal fountain, `dragon_egg`, End Gateways, Outer End islands, Chorus plants, End Cities & End Ships)
 - [x] `1:8` Nether Portals (frame ignition `4x5`–`23x23`, break cascade, safe destination builder), Respawn Anchors (`0..=4`), Eyes of Ender & `12`-frame End Portals
 - [x] Fast BFS Sky & Block lighting + dynamic torch/glowstone/lava/fire re-lighting
 - [x] Async Anvil (`.mca`) region saving isolated per dimension (`region/`, `DIM-1/region/`, `DIM1/region/`) + optional `--annex` world
@@ -36,7 +36,7 @@ Summary of implemented features across **`solara-client`** and **`solara-server`
 
 ## Gameplay, Survival, Vehicles & Plugins
 - [x] Block hardness, tool tiers, `0..=9` crack overlay, durability bars, `Shift` sneak/ledge-guard & sprint sync
-- [x] Interactive mouse container GUIs (`3x3` Crafting Table, Chest/Double Chest, Furnace/Smoker/Blast Furnace, Enchanting Table, Anvil, Grindstone, Brewing Stand, Smithing Table, Beacon, Mount chests)
+- [x] Interactive mouse container GUIs (`3x3` Crafting Table, Chest/Double Chest, Ender Chest, Shulker Box, Furnace/Smoker/Blast Furnace, Enchanting Table, Anvil, Grindstone, Brewing Stand, Smithing Table, Beacon, Mount chests)
 - [x] Runtime datapack loader (`1,669` recipes, `1,187` block loot tables, `236` item tags) gated behind `eula=true`
 - [x] All `40` vanilla mob effects, `46` potions, splash/lingering potion clouds & tipped arrows
 - [x] Enchanting (9 core enchantments, bookshelf power `0..=15`), Anvil repair/combine/rename, Grindstone disenchant & XP orbs
@@ -44,5 +44,6 @@ Summary of implemented features across **`solara-client`** and **`solara-server`
 - [x] Boats & Chest Boats, Minecarts & rail variants, Horses/Donkeys/Mules (taming, saddle, armor, chest, jump), Leads & Fishing
 - [x] Nether mobs & endgame: Blaze, Ghast, Piglin bartering, Hoglin, Wither Skeleton, Wither boss (`soul_sand` T-pattern summon, `BOSS_EVENT` bossbar, Wither skulls & `nether_star`), Smithing upgrades/trims (`18` patterns, `11` materials, `DATA_COMPONENT_TRIM_ID = 58`) & Beacons (pyramid levels `1..=4`, `SET_BEACON`, effect pulses & sky beams)
 - [x] The End & Ender Dragon: Eyes of Ender, Strongholds, End Portal activation, `10` End Crystals (healing beams, backlash damage & placement), multi-phase Ender Dragon AI (`Circling`, `Strafing`, `Charging`, `Perching`, `Dying` ascension finale w/ exit portal, `dragon_egg` & `500` XP), `DragonFireball`, Endermen, Endermite, articulated flapping dragon 3D rig & death rays
+- [x] Outer End, Elytra & Modes: End Gateways, Outer End islands/cities/ships, Chorus Fruit teleport, Shulkers & homing Shulker Bullets (`Levitation`), Ender Chests, Shulker Boxes, Ender Pearls, Elytra + Firework boost, Advancements (`L` screen + toasts), Stats, Hardcore hearts/death-to-Spectator & Spectator HUD
 - [x] Native Rust `ServerPlugin` API (`server-api`) & zero-C `.lua` plugin scripting (`server-scripting`)
 - [x] Folia-style regionized `20 TPS` tick loop, `/tps` profiler & core admin commands (`/seed`, `/difficulty`, `/gamemode`, `/tp`, `/give`, `/kill`, `/enchant`, `/effect`, `/weather`, `/time`, `/world`)

@@ -13,6 +13,9 @@ pub const END_PILLAR_COUNT: usize = 10;
 pub const END_SPAWN_PLATFORM_CENTER: (i32, i32, i32) = (100, 48, 0);
 pub const END_SPAWN_FEET_POS: [f64; 3] = [100.5, 49.0, 0.5];
 pub const END_EXIT_PORTAL_POS: (i32, i32, i32) = (0, 62, 0);
+pub const END_GATEWAY_POS: (i32, i32, i32) = (96, 75, 0);
+pub const OUTER_END_MIN_RADIUS: f64 = 960.0;
+pub const OUTER_END_ARRIVAL_POS: [f64; 3] = [1024.5, 65.0, 0.5];
 
 /// Geometry specification for one of the 10 obsidian End pillars circling `(0, 0)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -143,6 +146,103 @@ pub fn build_exit_portal_ops(lit: bool, place_egg: bool) -> Vec<(i32, i32, i32, 
     }
 
     ops
+}
+
+/// Block edits building a bedrock-framed End Gateway capsule centered at `pos`.
+pub fn build_end_gateway_ops(pos: (i32, i32, i32)) -> Vec<(i32, i32, i32, u32)> {
+    let bedrock = generated_blocks::default_state::BEDROCK;
+    let gateway = generated_blocks::default_state_by_name("minecraft:end_gateway").unwrap_or(0);
+    let (cx, cy, cz) = pos;
+    let mut ops = Vec::with_capacity(16);
+    ops.push((cx, cy, cz, gateway));
+    for dy in [-2, -1, 1, 2] {
+        ops.push((cx, cy + dy, cz, bedrock));
+    }
+    for dy in [-1, 1] {
+        for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            ops.push((cx + dx, cy + dy, cz + dz, bedrock));
+        }
+    }
+    ops
+}
+
+/// Stamps a branching Chorus Plant rising from `base_y` inside a single chunk.
+fn place_chorus_plant(chunk: &mut WorldChunk, lx: usize, base_y: i32, lz: usize, height: i32) {
+    let plant = generated_blocks::default_state_by_name("minecraft:chorus_plant").unwrap_or(0);
+    let flower = generated_blocks::default_state_by_name("minecraft:chorus_flower").unwrap_or(0);
+    if plant == 0 || flower == 0 {
+        return;
+    }
+    for dy in 1..height {
+        chunk.set_world_block(lx, base_y + dy, lz, plant);
+    }
+    chunk.set_world_block(lx, base_y + height, lz, flower);
+    if lx > 1 && lx < 14 && height >= 4 {
+        chunk.set_world_block(lx + 1, base_y + height - 2, lz, plant);
+        chunk.set_world_block(lx + 1, base_y + height - 1, lz, flower);
+    }
+}
+
+/// Stamps a self-contained End City Purpur tower with loot chest & end rods.
+fn place_end_city_tower(chunk: &mut WorldChunk, base_y: i32) {
+    let purpur = generated_blocks::default_state_by_name("minecraft:purpur_block").unwrap_or(0);
+    let pillar =
+        generated_blocks::default_state_by_name("minecraft:purpur_pillar").unwrap_or(purpur);
+    let end_bricks =
+        generated_blocks::default_state_by_name("minecraft:end_stone_bricks").unwrap_or(purpur);
+    let end_rod = generated_blocks::default_state_by_name("minecraft:end_rod").unwrap_or(0);
+    let chest = generated_blocks::default_state_by_name("minecraft:chest").unwrap_or(purpur);
+    let air = generated_blocks::default_state::AIR;
+    for lz in 4..=11usize {
+        for lx in 4..=11usize {
+            let wall = lx == 4 || lx == 11 || lz == 4 || lz == 11;
+            let corner = (lx == 4 || lx == 11) && (lz == 4 || lz == 11);
+            chunk.set_world_block(lx, base_y, lz, end_bricks);
+            for dy in 1..=10 {
+                let floor = dy == 5 || dy == 10;
+                let doorway = lx == 7 && lz == 4 && dy <= 2;
+                let blk = if corner {
+                    pillar
+                } else if floor {
+                    purpur
+                } else if wall && !doorway {
+                    if dy % 4 == 0 { end_bricks } else { purpur }
+                } else {
+                    air
+                };
+                chunk.set_world_block(lx, base_y + dy, lz, blk);
+            }
+        }
+    }
+    chunk.set_world_block(7, base_y + 1, 9, chest);
+    chunk.set_world_block(8, base_y + 6, 9, chest);
+    if end_rod != 0 {
+        chunk.set_world_block(5, base_y + 1, 5, end_rod);
+        chunk.set_world_block(10, base_y + 11, 10, end_rod);
+    }
+}
+
+/// Stamps an iconic floating End Ship (Purpur hull, mast, Elytra chest landmark).
+fn place_end_ship(chunk: &mut WorldChunk, base_y: i32) {
+    let purpur = generated_blocks::default_state_by_name("minecraft:purpur_block").unwrap_or(0);
+    let obsidian = generated_blocks::default_state_by_name("minecraft:obsidian").unwrap_or(purpur);
+    let end_rod = generated_blocks::default_state_by_name("minecraft:end_rod").unwrap_or(0);
+    let chest = generated_blocks::default_state_by_name("minecraft:chest").unwrap_or(purpur);
+    let air = generated_blocks::default_state::AIR;
+    for lz in 2..=13usize {
+        for lx in 5..=10usize {
+            let rim = lx == 5 || lx == 10 || lz == 2 || lz == 13;
+            chunk.set_world_block(lx, base_y, lz, if rim { obsidian } else { purpur });
+            chunk.set_world_block(lx, base_y + 1, lz, if rim { purpur } else { air });
+        }
+    }
+    for dy in 1..=6 {
+        chunk.set_world_block(7, base_y + dy, 7, purpur);
+    }
+    if end_rod != 0 {
+        chunk.set_world_block(7, base_y + 7, 7, end_rod);
+    }
+    chunk.set_world_block(7, base_y + 1, 11, chest);
 }
 
 #[inline]
@@ -330,6 +430,48 @@ impl EndGenerator {
             }
         }
 
+        // Outer End islands (dist >= 960), Chorus plants, End Cities & floating End Ships
+        let center_dist = ((base_x + 8) as f64).hypot((base_z + 8) as f64);
+        if center_dist >= OUTER_END_MIN_RADIUS - 32.0 {
+            let outer_biome = EndBiome::EndHighlands.protocol_id();
+            for sec in &mut chunk.sections {
+                sec.set_biome_id(outer_biome);
+            }
+            for lz in 0..16 {
+                let wz = base_z + lz as i32;
+                for lx in 0..16 {
+                    let wx = base_x + lx as i32;
+                    let island_n = value_noise_2d(
+                        self.seed ^ 0x0E7E_0001,
+                        wx as f64 * 0.025,
+                        wz as f64 * 0.025,
+                    );
+                    let near_arrival = ((wx - 1024) as f64).hypot(wz as f64) < 18.0;
+                    if near_arrival || island_n > 0.15 {
+                        let h = 61 + (island_n.max(0.0) * 6.0).round() as i32;
+                        let bot = h - if near_arrival {
+                            8
+                        } else {
+                            (island_n.max(0.0) * 14.0).round() as i32 + 4
+                        };
+                        for y in bot.max(36)..=h {
+                            chunk.set_world_block(lx, y, lz, b.end_stone);
+                        }
+                    }
+                }
+            }
+            let cx_mod = pos.x.rem_euclid(16);
+            let cz_mod = pos.z.rem_euclid(16);
+            let center_y = chunk.get_world_block(7, 62, 7);
+            if cx_mod == 4 && cz_mod == 4 {
+                place_end_city_tower(&mut chunk, 63);
+            } else if cx_mod == 12 && cz_mod == 12 {
+                place_end_ship(&mut chunk, 84);
+            } else if center_y == b.end_stone && (cx_mod + cz_mod).rem_euclid(3) == 0 {
+                place_chorus_plant(&mut chunk, 7, 62, 7, 3 + (cx_mod % 3));
+            }
+        }
+
         let _ = END_HEIGHT;
         chunk
     }
@@ -405,5 +547,21 @@ mod tests {
         let ops = build_exit_portal_ops(true, true);
         assert!(ops.iter().any(|&(_, _, _, st)| st == end_portal));
         assert!(ops.iter().any(|&(_, _, _, st)| st == dragon_egg));
+    }
+
+    #[test]
+    fn end_gateway_and_outer_end_cities_and_ships_generate() {
+        let gateway = generated_blocks::default_state_by_name("minecraft:end_gateway").unwrap();
+        let gops = build_end_gateway_ops(END_GATEWAY_POS);
+        assert!(gops.iter().any(|&(_, _, _, st)| st == gateway));
+
+        let generator = EndGenerator::new(0xE1D_2026);
+        let purpur = generated_blocks::default_state_by_name("minecraft:purpur_block").unwrap();
+        let pillar = generated_blocks::default_state_by_name("minecraft:purpur_pillar").unwrap();
+        let city = generator.generate_chunk(ChunkPos { x: 68, z: 4 });
+        assert_eq!(city.get_world_block(4, 64, 4), pillar);
+        assert_eq!(city.get_world_block(5, 64, 4), purpur);
+        let ship = generator.generate_chunk(ChunkPos { x: 76, z: 12 });
+        assert_eq!(ship.get_world_block(6, 84, 6), purpur);
     }
 }

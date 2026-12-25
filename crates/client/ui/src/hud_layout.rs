@@ -134,6 +134,7 @@ pub enum ContainerMenuKind {
     Enchantment,
     Anvil,
     Grindstone,
+    ShulkerBox,
     Smithing,
     Beacon,
     Mount {
@@ -154,6 +155,7 @@ impl ContainerMenuKind {
             13 => Some(Self::Enchantment),
             14 => Some(Self::Furnace),
             15 => Some(Self::Grindstone),
+            20 => Some(Self::ShulkerBox),
             21 => Some(Self::Smithing),
             22 => Some(Self::Smoker),
             _ => None,
@@ -163,7 +165,7 @@ impl ContainerMenuKind {
     pub const fn total_slots(self) -> usize {
         match self {
             Self::Player | Self::Crafting => 46,
-            Self::Chest => 63,
+            Self::Chest | Self::ShulkerBox => 63,
             Self::DoubleChest => 90,
             Self::Beacon => 37,
             Self::Enchantment => 38,
@@ -193,6 +195,20 @@ pub struct BossBarView {
     pub progress: f32,
     pub color: [u8; 4],
     pub notches: u8,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AdvancementToastView {
+    pub title: String,
+    pub subtitle: String,
+    pub remaining_sec: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdvancementEntryUi {
+    pub key: String,
+    pub title: String,
+    pub done: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -341,7 +357,7 @@ fn container_panel_bounds(sw: f32, sh: f32, menu: ContainerMenuKind) -> [f32; 4]
     let pw = 408.0f32;
     let ph = match menu {
         ContainerMenuKind::DoubleChest => 438.0,
-        ContainerMenuKind::Chest => 332.0,
+        ContainerMenuKind::Chest | ContainerMenuKind::ShulkerBox => 332.0,
         _ => 328.0,
     };
     let px = ((sw * 0.5) - pw * 0.5).max(12.0);
@@ -375,7 +391,7 @@ pub fn container_slot_rects(sw: f32, sh: f32, menu: ContainerMenuKind) -> Vec<(u
             }
             cy + 6.0 * (cell + gap) + 12.0
         }
-        ContainerMenuKind::Chest => {
+        ContainerMenuKind::Chest | ContainerMenuKind::ShulkerBox => {
             let cy = py + 36.0;
             for row in 0..3usize {
                 for col in 0..9usize {
@@ -530,7 +546,7 @@ pub fn container_slot_rects(sw: f32, sh: f32, menu: ContainerMenuKind) -> Vec<(u
     let main_base = match menu {
         ContainerMenuKind::Player => 9usize,
         ContainerMenuKind::Crafting => 10,
-        ContainerMenuKind::Chest => 27,
+        ContainerMenuKind::Chest | ContainerMenuKind::ShulkerBox => 27,
         ContainerMenuKind::DoubleChest => 54,
         ContainerMenuKind::Beacon => 1,
         ContainerMenuKind::Enchantment => 2,
@@ -860,6 +876,12 @@ pub struct HudModel {
     pub head_in_lava: bool,
     pub in_nether: bool,
     pub in_end: bool,
+    pub hardcore: bool,
+    pub spectator: bool,
+    pub gliding: bool,
+    pub advancements_open: bool,
+    pub advancements: Vec<AdvancementEntryUi>,
+    pub toast: Option<AdvancementToastView>,
     pub portal_intensity: f32,
     pub on_fire: bool,
     pub anim_phase: f32,
@@ -906,6 +928,12 @@ impl Default for HudModel {
             head_in_lava: false,
             in_nether: false,
             in_end: false,
+            hardcore: false,
+            spectator: false,
+            gliding: false,
+            advancements_open: false,
+            advancements: Vec::new(),
+            toast: None,
             portal_intensity: 0.0,
             on_fire: false,
             anim_phase: 0.0,
@@ -1281,6 +1309,95 @@ pub fn build_full_ui_vertices(m: &HudModel) -> Vec<UiVertex> {
         );
     }
 
+    // 1c. Top-Right Advancement Toast Popup
+    if let Some(toast) = &m.toast {
+        let tw = 276.0f32;
+        let th = 46.0f32;
+        let tx = (sw - tw - 16.0).max(16.0);
+        let ty = 16.0;
+        push_rect_px(
+            &mut out,
+            sw,
+            sh,
+            [tx - 2.0, ty - 2.0, tw + 4.0, th + 4.0],
+            [238, 194, 62, 240],
+        );
+        push_rect_px(&mut out, sw, sh, [tx, ty, tw, th], [26, 28, 36, 242]);
+        push_text_px(
+            &mut out,
+            (sw, sh),
+            (tx + 12.0, ty + 8.0),
+            1.5,
+            &toast.title,
+            [255, 218, 72, 255],
+        );
+        push_text_px(
+            &mut out,
+            (sw, sh),
+            (tx + 12.0, ty + 25.0),
+            1.45,
+            &toast.subtitle,
+            [242, 246, 255, 255],
+        );
+    }
+
+    // 1d. Advancements Modal Panel (`L` toggle)
+    if m.advancements_open {
+        let pw = 460.0f32.min(sw - 32.0);
+        let ph = 320.0f32.min(sh - 48.0);
+        let px = ((sw - pw) * 0.5).floor();
+        let py = ((sh - ph) * 0.5).floor();
+        push_rect_px(
+            &mut out,
+            sw,
+            sh,
+            [px - 3.0, py - 3.0, pw + 6.0, ph + 6.0],
+            [18, 20, 28, 235],
+        );
+        push_rect_px(&mut out, sw, sh, [px, py, pw, ph], [44, 48, 60, 242]);
+        push_text_px(
+            &mut out,
+            (sw, sh),
+            (px + 18.0, py + 14.0),
+            2.0,
+            "ADVANCEMENTS  [L]",
+            [248, 230, 146, 255],
+        );
+        for (idx, adv) in m.advancements.iter().take(10).enumerate() {
+            let ay = py + 48.0 + (idx as f32) * 24.0;
+            let badge = if adv.done {
+                [74, 214, 108, 255]
+            } else {
+                [92, 98, 114, 220]
+            };
+            push_rect_px(&mut out, sw, sh, [px + 18.0, ay, 14.0, 14.0], badge);
+            push_text_px(
+                &mut out,
+                (sw, sh),
+                (px + 40.0, ay + 1.0),
+                1.5,
+                &adv.title,
+                if adv.done {
+                    [244, 255, 244, 255]
+                } else {
+                    [176, 182, 198, 220]
+                },
+            );
+        }
+    }
+
+    // 1e. Spectator Mode HUD hint
+    if m.spectator {
+        push_text_px(
+            &mut out,
+            (sw, sh),
+            (sw * 0.5 - 88.0, sh - 78.0),
+            1.7,
+            "SPECTATOR MODE",
+            [188, 218, 255, 240],
+        );
+    }
+
     // 2. Center Crosshair (when playing actively)
     let cx = (sw * 0.5).floor();
     let cy = (sh * 0.5).floor();
@@ -1478,6 +1595,16 @@ pub fn build_full_ui_vertices(m: &HudModel) -> Vec<UiVertex> {
             [236, 246, 255, 245],
         );
     }
+    let heart_fill = if m.hardcore {
+        [176, 22, 34, 255]
+    } else {
+        [232, 46, 62, 255]
+    };
+    let heart_hi = if m.hardcore {
+        [102, 10, 18, 255]
+    } else {
+        [255, 160, 170, 255]
+    };
     for h in 0..10i32 {
         let hx = bar_x + (h as f32) * 17.0;
         push_rect_px(
@@ -1494,14 +1621,14 @@ pub fn build_full_ui_vertices(m: &HudModel) -> Vec<UiVertex> {
                 sw,
                 sh,
                 [hx + 2.0, hearts_y + 2.0, 10.0, 9.0],
-                [232, 46, 62, 255],
+                heart_fill,
             );
             push_rect_px(
                 &mut out,
                 sw,
                 sh,
                 [hx + 3.0, hearts_y + 3.0, 3.0, 3.0],
-                [255, 160, 170, 255],
+                heart_hi,
             );
         } else if hp_half_units == full_thresh - 1 {
             push_rect_px(
@@ -1509,7 +1636,7 @@ pub fn build_full_ui_vertices(m: &HudModel) -> Vec<UiVertex> {
                 sw,
                 sh,
                 [hx + 2.0, hearts_y + 2.0, 5.0, 9.0],
-                [232, 46, 62, 255],
+                heart_fill,
             );
         }
     }

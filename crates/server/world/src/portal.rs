@@ -50,6 +50,11 @@ pub fn is_end_portal(state_id: u32) -> bool {
 }
 
 #[inline]
+pub fn is_end_gateway(state_id: u32) -> bool {
+    crate::placement::bare_block_name(state_id) == "end_gateway"
+}
+
+#[inline]
 pub fn is_end_portal_frame(state_id: u32) -> bool {
     crate::placement::bare_block_name(state_id) == "end_portal_frame"
 }

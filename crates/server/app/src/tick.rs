@@ -469,6 +469,53 @@ pub fn run_parallel_region_tick(
             encode_boss_event_remove(boss_uuid),
         );
     }
+    for pearl in outcome.moved_pearls {
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::TELEPORT_ENTITY,
+            encode_teleport_entity(pearl.entity_id, pearl.position, 0.0, 0.0, false),
+        );
+    }
+    for (pearl_eid, owner_eid, land_pos, vitals) in outcome.landed_pearls {
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::REMOVE_ENTITIES,
+            encode_remove_entities(&[pearl_eid]),
+        );
+        state.world.send_direct(
+            owner_eid,
+            generated_packets::play::clientbound::PLAYER_POSITION,
+            server_protocol::config_play::encode_player_position(999_001, land_pos, 0.0, 0.0),
+        );
+        state.world.send_direct(
+            owner_eid,
+            generated_packets::play::clientbound::SET_HEALTH,
+            encode_set_health(vitals.health, vitals.food, vitals.saturation),
+        );
+    }
+    for bullet in outcome.spawned_shulker_bullets {
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::ADD_ENTITY,
+            encode_add_entity(
+                bullet.entity_id,
+                bullet.uuid,
+                server_projectile::WorldShulkerBullet::PROTOCOL_ENTITY_TYPE,
+                bullet.position,
+                0.0,
+                0.0,
+            ),
+        );
+    }
+    for bullet in outcome.moved_shulker_bullets {
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::TELEPORT_ENTITY,
+            encode_teleport_entity(bullet.entity_id, bullet.position, 0.0, 0.0, false),
+        );
+    }
+    if !outcome.removed_shulker_bullets.is_empty() {
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::REMOVE_ENTITIES,
+            encode_remove_entities(&outcome.removed_shulker_bullets),
+        );
+    }
     for eye in outcome.moved_eyes {
         state.world.broadcast_all(
             generated_packets::play::clientbound::TELEPORT_ENTITY,

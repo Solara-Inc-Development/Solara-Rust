@@ -16,12 +16,13 @@ pub struct UiVertex {
 }
 
 pub use hud_layout::{
-    BossBarView, ContainerExtraHit, ContainerMenuKind, ContainerWindowModel, F3DebugInfo, HudModel,
-    QUICK_CRAFT_RECIPES, RecipeBookEntryUi, RecipeBookHitAction, RecipeBookModel, UiSlotDisplay,
-    anvil_rename_box_rect, build_full_ui_vertices, container_slot_rects,
-    durability_bar_color_and_ratio, enchant_offer_rects, format_enchantment_line,
-    hit_test_container_extra, hit_test_container_slot, hit_test_recipe_book,
-    is_inside_container_panel, is_inside_recipe_book_panel,
+    AdvancementEntryUi, AdvancementToastView, BossBarView, ContainerExtraHit, ContainerMenuKind,
+    ContainerWindowModel, F3DebugInfo, HudModel, QUICK_CRAFT_RECIPES, RecipeBookEntryUi,
+    RecipeBookHitAction, RecipeBookModel, UiSlotDisplay, anvil_rename_box_rect,
+    build_full_ui_vertices, container_slot_rects, durability_bar_color_and_ratio,
+    enchant_offer_rects, format_enchantment_line, hit_test_container_extra,
+    hit_test_container_slot, hit_test_recipe_book, is_inside_container_panel,
+    is_inside_recipe_book_panel,
 };
 pub use menus::{
     AppScreen, MenuHitAction, MenuState, OptionsTab, build_menu_ui_vertices, hit_test_menu,
@@ -218,5 +219,37 @@ mod tests {
         model.container.beacon_sel_primary = Some(0);
         model.container.beacon_sel_secondary = Some(9);
         assert!(build_full_ui_vertices(&model).len() > 1000);
+
+        // Phase 25: Shulker Box menu, Hardcore hearts, Spectator badge, Advancement toast & modal
+        assert_eq!(
+            ContainerMenuKind::from_protocol_id(20),
+            Some(ContainerMenuKind::ShulkerBox)
+        );
+        assert_eq!(
+            container_slot_rects(1280.0, 720.0, ContainerMenuKind::ShulkerBox).len(),
+            63
+        );
+        model.container.open = false;
+        model.hardcore = true;
+        model.spectator = true;
+        model.advancements_open = true;
+        model.advancements = vec![
+            AdvancementEntryUi {
+                key: "minecraft:end/kill_dragon".into(),
+                title: "Free the End".into(),
+                done: true,
+            },
+            AdvancementEntryUi {
+                key: "minecraft:end/elytra".into(),
+                title: "Sky's the Limit".into(),
+                done: false,
+            },
+        ];
+        model.toast = Some(AdvancementToastView {
+            title: "Advancement Made!".into(),
+            subtitle: "Free the End".into(),
+            remaining_sec: 4.0,
+        });
+        assert!(build_full_ui_vertices(&model).len() > 2000);
     }
 }

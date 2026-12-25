@@ -2061,6 +2061,10 @@ async fn handle_play(
         riding_entity_id: None,
         active_fishing_hook: None,
         mount_screen_eid: None,
+        ender_chest: [ItemStack::EMPTY; 27],
+        advancements: server_entity::PlayerAdvancements::new(),
+        stats: server_entity::PlayerStats::default(),
+        is_gliding: false,
     };
     if state.singleplayer_local {
         let mut owner_guard = state
@@ -2128,7 +2132,7 @@ async fn handle_play(
         };
         let login_pkt = PlayLoginS2c {
             entity_id,
-            hardcore: false,
+            hardcore: state.props.hardcore,
             dimension_names: state.worlds().map(|view| view.name.to_owned()).collect(),
             max_players: state.props.max_players as i32,
             view_distance: view_radius,
@@ -3026,6 +3030,10 @@ async fn handle_play(
                                 let (target_spawn, vitals, cleared_fx) = state
                                     .world
                                     .mutate_player(entity_id, |p| {
+                                        p.stats.deaths += 1;
+                                        if state.props.hardcore {
+                                            p.game_mode = GameMode::Spectator;
+                                        }
                                         let dest = p.bed_spawn.unwrap_or(spawn_pos);
                                         p.position = dest;
                                         p.vitals.respawn_reset(dest[1]);
@@ -3035,6 +3043,14 @@ async fn handle_play(
                                     .unwrap_or_else(|| {
                                         (spawn_pos, PlayerVitals::new_full(spawn_pos[1]), Vec::new())
                                     });
+                                if state.props.hardcore {
+                                    game_mode = GameMode::Spectator;
+                                    send_chat(
+                                        conn,
+                                        "[Hardcore] You died! Switching to Spectator Mode.",
+                                    )
+                                    .await?;
+                                }
                                 player_pos = target_spawn;
                                 player_yaw = 0.0;
                                 player_pitch = 0.0;
@@ -3244,6 +3260,124 @@ async fn handle_play(
                                             p.inventory.consume_slot(held_slot, 1)
                                                 .unwrap_or(ItemStack::EMPTY)
                                         })
+                                    {
+                                        conn.send_packet(
+                                            s2c::SET_PLAYER_INVENTORY,
+                                            &encode_set_player_inventory_slot_full(
+                                                held_slot,
+                                                to_wire_item(&slot_after),
+                                            ),
+                                        )
+                                        .await?;
+                                    }
+                                } else if held_now.item_id == item_id::ENDER_PEARL {
+                                    let pearl_eid = state.next_entity_id.fetch_add(1, Ordering::Relaxed);
+                                    let eye = [player_pos[0], player_pos[1] + 1.5, player_pos[2]];
+                                    let pearl = state
+                                        .world
+                                        .spawn_ender_pearl(pearl_eid, entity_id, eye, y_rot, x_rot);
+                                    state.world.broadcast_all(
+                                        s2c::ADD_ENTITY,
+                                        encode_add_entity(
+                                            pearl.entity_id,
+                                            pearl.uuid,
+                                            server_projectile::WorldEnderPearl::PROTOCOL_ENTITY_TYPE,
+                                            pearl.position,
+                                            y_rot,
+                                            x_rot,
+                                        ),
+                                    );
+                                    if game_mode != GameMode::Creative
+                                        && let Some(slot_after) = state.world.mutate_player(entity_id, |p| {
+                                            p.inventory
+                                                .consume_slot(held_slot, 1)
+                                                .unwrap_or(ItemStack::EMPTY)
+                                        })
+                                    {
+                                        conn.send_packet(
+                                            s2c::SET_PLAYER_INVENTORY,
+                                            &encode_set_player_inventory_slot_full(
+                                                held_slot,
+                                                to_wire_item(&slot_after),
+                                            ),
+                                        )
+                                        .await?;
+                                    }
+                                } else if held_now.item_id == item_id::FIREWORK_ROCKET {
+                                    let wearing_elytra = state
+                                        .world
+                                        .mutate_player(entity_id, |p| {
+                                            p.inventory.armor[1].item_id == item_id::ELYTRA
+                                        })
+                                        .unwrap_or(false);
+                                    if wearing_elytra {
+                                        let yaw_r = f64::from(y_rot).to_radians();
+                                        let pitch_r = f64::from(x_rot).to_radians();
+                                        let boost = 14.0;
+                                        let next_pos = [
+                                            player_pos[0] - yaw_r.sin() * pitch_r.cos() * boost,
+                                            (player_pos[1] - pitch_r.sin() * boost).clamp(0.0, 320.0),
+                                            player_pos[2] + yaw_r.cos() * pitch_r.cos() * boost,
+                                        ];
+                                        player_pos = next_pos;
+                                        state.world.mutate_player(entity_id, |p| {
+                                            p.position = next_pos;
+                                            p.is_gliding = true;
+                                            if let Some(t) = p.advancements.grant("minecraft:end/elytra") {
+                                                let _ = t;
+                                            }
+                                        });
+                                        next_tp_id += 1;
+                                        conn.send_packet(
+                                            s2c::PLAYER_POSITION,
+                                            &encode_player_position(next_tp_id, next_pos, y_rot, x_rot),
+                                        )
+                                        .await?;
+                                        if game_mode != GameMode::Creative
+                                            && let Some(slot_after) =
+                                                state.world.mutate_player(entity_id, |p| {
+                                                    p.inventory
+                                                        .consume_slot(held_slot, 1)
+                                                        .unwrap_or(ItemStack::EMPTY)
+                                                })
+                                        {
+                                            conn.send_packet(
+                                                s2c::SET_PLAYER_INVENTORY,
+                                                &encode_set_player_inventory_slot_full(
+                                                    held_slot,
+                                                    to_wire_item(&slot_after),
+                                                ),
+                                            )
+                                            .await?;
+                                        }
+                                    }
+                                } else if held_now.item_id == item_id::CHORUS_FRUIT {
+                                    let t = state.world.clock_snapshot().0;
+                                    let off_x = ((t.wrapping_mul(31) & 15) as f64) - 7.5;
+                                    let off_z = ((t.wrapping_mul(17) & 15) as f64) - 7.5;
+                                    let next_pos = [
+                                        player_pos[0] + off_x,
+                                        player_pos[1],
+                                        player_pos[2] + off_z,
+                                    ];
+                                    player_pos = next_pos;
+                                    state.world.mutate_player(entity_id, |p| {
+                                        p.position = next_pos;
+                                        let _ = p.vitals.eat_food(4, 2.4);
+                                    });
+                                    next_tp_id += 1;
+                                    conn.send_packet(
+                                        s2c::PLAYER_POSITION,
+                                        &encode_player_position(next_tp_id, next_pos, y_rot, x_rot),
+                                    )
+                                    .await?;
+                                    if game_mode != GameMode::Creative
+                                        && let Some(slot_after) =
+                                            state.world.mutate_player(entity_id, |p| {
+                                                p.inventory
+                                                    .consume_slot(held_slot, 1)
+                                                    .unwrap_or(ItemStack::EMPTY)
+                                            })
                                     {
                                         conn.send_packet(
                                             s2c::SET_PLAYER_INVENTORY,
@@ -3962,6 +4096,10 @@ async fn handle_play(
                                         "minecraft:crafting_table" => Some(MenuKind::Crafting),
                                         "minecraft:chest" | "minecraft:trapped_chest" => {
                                             Some(MenuKind::Chest)
+                                        }
+                                        "minecraft:ender_chest" => Some(MenuKind::EnderChest),
+                                        name if name.ends_with("shulker_box") => {
+                                            Some(MenuKind::ShulkerBox)
                                         }
                                         "minecraft:furnace" => Some(MenuKind::Furnace),
                                         "minecraft:smoker" => Some(MenuKind::Smoker),
@@ -5599,6 +5737,36 @@ async fn handle_play(
                                 destination = target;
                                 continue 'visit;
                             }
+                            if cmd.trim().eq_ignore_ascii_case("advancements") {
+                                let msg = state
+                                    .world
+                                    .mutate_player(entity_id, |p| {
+                                        format!(
+                                            "[Advancements] {}/{} unlocked: {}",
+                                            p.advancements.count(),
+                                            server_entity::CORE_ADVANCEMENTS.len(),
+                                            p.advancements
+                                                .unlocked_keys()
+                                                .iter()
+                                                .map(|k| server_entity::advancement_title(k))
+                                                .collect::<Vec<_>>()
+                                                .join(", ")
+                                        )
+                                    })
+                                    .unwrap_or_default();
+                                send_chat(conn, &msg).await?;
+                                continue;
+                            }
+                            if cmd.trim().eq_ignore_ascii_case("stats") {
+                                let msg = state
+                                    .world
+                                    .mutate_player(entity_id, |p| {
+                                        format!("[Stats] {}", p.stats.format_summary())
+                                    })
+                                    .unwrap_or_default();
+                                send_chat(conn, &msg).await?;
+                                continue;
+                            }
                             execute_command(
                                 &cmd,
                                 conn,
@@ -5984,6 +6152,32 @@ fn try_nether_portal_transition(
     let bz = player_pos[2].floor() as i32;
     let feet_blk = state.world.get_block(bx, by, bz);
     let head_blk = state.world.get_block(bx, by + 1, bz);
+    let in_end_gateway = server_world::portal::is_end_gateway(feet_blk)
+        || server_world::portal::is_end_gateway(head_blk)
+        || server_world::portal::is_end_gateway(state.world.get_block(bx, by - 1, bz));
+    if in_end_gateway && state.world.is_end() {
+        let can_warp = state
+            .world
+            .mutate_player(entity_id, |p| {
+                if p.portal_cooldown > 0 {
+                    p.portal_cooldown -= 1;
+                    return false;
+                }
+                p.portal_cooldown = 40;
+                true
+            })
+            .unwrap_or(false);
+        if can_warp {
+            let dest = if player_pos[0].hypot(player_pos[2]) > 500.0 {
+                state.server.end.ensure_end_spawn_platform();
+                state.server.end.safe_spawn_pos()
+            } else {
+                state.server.end.outer_end_arrival_pos()
+            };
+            return Some((END, dest));
+        }
+        return None;
+    }
     let in_end_portal = server_world::portal::is_end_portal(feet_blk)
         || server_world::portal::is_end_portal(head_blk)
         || server_world::portal::is_end_portal(state.world.get_block(bx, by - 1, bz));

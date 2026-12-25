@@ -506,6 +506,9 @@ pub struct RemoteEntityVisual {
     pub rope_target: Option<Vec3>,
     pub dragon_wing_phase: f32,
     pub dragon_death_progress: f32,
+    pub shulker_peek: f32,
+    pub wearing_elytra: bool,
+    pub is_gliding: bool,
 }
 
 pub type RemotePlayerVisual = RemoteEntityVisual;
@@ -1957,6 +1960,102 @@ pub fn build_scene_entities_particles_and_outline_mesh_with_cracks(
                     [14, 34, 36, 255],
                 );
             }
+            generated_entities::id::ENDER_PEARL => {
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.14, 0.0, -0.14),
+                    Vec3::new(0.14, 0.28, 0.14),
+                    [18, 92, 88, 255],
+                );
+            }
+            generated_entities::id::FIREWORK_ROCKET => {
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.08, 0.0, -0.08),
+                    Vec3::new(0.08, 0.42, 0.08),
+                    [236, 64, 52, 255],
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.085, 0.16, -0.085),
+                    Vec3::new(0.085, 0.26, 0.085),
+                    [246, 246, 248, 255],
+                );
+            }
+            generated_entities::id::SHULKER => {
+                let shell = [148, 102, 148, 255];
+                let head = [242, 224, 198, 255];
+                let eye = [20, 20, 24, 255];
+                let peek = e.shulker_peek.clamp(0.0, 1.0) * 0.42;
+                // Bottom shell half
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.5, 0.0, -0.5),
+                    Vec3::new(0.5, 0.5, 0.5),
+                    shell,
+                );
+                // Inner peeking cream head + dark eyes
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.28, 0.28 + peek * 0.35, -0.28),
+                    Vec3::new(0.28, 0.72 + peek * 0.35, 0.28),
+                    head,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.18, 0.48 + peek * 0.35, 0.26),
+                    Vec3::new(-0.06, 0.58 + peek * 0.35, 0.30),
+                    eye,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(0.06, 0.48 + peek * 0.35, 0.26),
+                    Vec3::new(0.18, 0.58 + peek * 0.35, 0.30),
+                    eye,
+                );
+                // Lifting top shell half
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad + peek * 0.6,
+                    Vec3::new(-0.5, 0.5 + peek, -0.5),
+                    Vec3::new(0.5, 1.0 + peek, 0.5),
+                    shell,
+                );
+            }
+            generated_entities::id::SHULKER_BULLET => {
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.18, 0.0, -0.18),
+                    Vec3::new(0.18, 0.36, 0.18),
+                    [236, 224, 248, 255],
+                );
+            }
             generated_entities::id::ENDERMAN => {
                 let dark = [18, 18, 22, 255];
                 let eye = [224, 96, 255, 255];
@@ -2366,6 +2465,30 @@ pub fn build_scene_entities_particles_and_outline_mesh_with_cracks(
                     skin,
                 );
             }
+        }
+
+        // Phase 25: Elytra wings on wearing/gliding players
+        if e.wearing_elytra && e.entity_type == generated_entities::id::PLAYER {
+            let span = if e.is_gliding { 1.15f32 } else { 0.42f32 };
+            let wing_col = [118, 122, 134, 240];
+            push_oriented_box(
+                &mut verts,
+                &mut indices,
+                e.feet_pos,
+                yaw_rad,
+                Vec3::new(-span, 0.95, -0.32),
+                Vec3::new(-0.12, 1.48, -0.18),
+                wing_col,
+            );
+            push_oriented_box(
+                &mut verts,
+                &mut indices,
+                e.feet_pos,
+                yaw_rad,
+                Vec3::new(0.12, 0.95, -0.32),
+                Vec3::new(span, 1.48, -0.18),
+                wing_col,
+            );
         }
 
         // Phase 20 / 24: 3D Connecting Rope (Fishing Line / Leash) or End Crystal Healing Beam
@@ -3598,6 +3721,12 @@ impl VoxelRenderer {
             head_in_lava: false,
             in_nether: false,
             in_end: false,
+            hardcore: false,
+            spectator: false,
+            gliding: false,
+            advancements_open: false,
+            advancements: Vec::new(),
+            toast: None,
             portal_intensity: 0.0,
             on_fire: false,
             anim_phase: 0.0,
@@ -4097,6 +4226,8 @@ impl VoxelRenderer {
                     {
                         e.rope_target = Some(dpos);
                     }
+                } else if e.entity_type == generated_entities::id::SHULKER {
+                    e.shulker_peek = (anim_t * 1.4).sin().max(0.0);
                 }
                 e
             })
@@ -6166,6 +6297,15 @@ impl ApplicationHandler for VoxelApp {
                             }
                             return;
                         }
+                        KeyCode::KeyL
+                            if !self.paused && !self.inventory_open && !self.chat_open =>
+                        {
+                            if let Some(r) = &mut self.renderer {
+                                r.hud_mut().advancements_open = !r.hud_model.advancements_open;
+                                r.rebuild_hud();
+                            }
+                            return;
+                        }
                         KeyCode::KeyT | KeyCode::Slash if !self.paused && !self.inventory_open => {
                             self.chat_open = true;
                             self.set_cursor_locked(false);
@@ -7532,5 +7672,44 @@ mod tests {
         ];
         let (ev, ei) = build_entities_and_outline_mesh(&end_visuals, None);
         assert!(ev.len() > 800 && ei.len() == (ev.len() / 4) * 6);
+
+        // Phase 25: Shulker animation, Shulker Bullet, Ender Pearl, Firework Rocket & Elytra wings
+        let p25_visuals = [
+            RemoteEntityVisual {
+                entity_id: 210,
+                entity_type: generated_entities::id::SHULKER,
+                feet_pos: Vec3::new(0.0, 64.0, 0.0),
+                shulker_peek: 0.9,
+                ..Default::default()
+            },
+            RemoteEntityVisual {
+                entity_id: 211,
+                entity_type: generated_entities::id::SHULKER_BULLET,
+                feet_pos: Vec3::new(2.0, 65.0, 0.0),
+                ..Default::default()
+            },
+            RemoteEntityVisual {
+                entity_id: 212,
+                entity_type: generated_entities::id::ENDER_PEARL,
+                feet_pos: Vec3::new(4.0, 65.0, 0.0),
+                ..Default::default()
+            },
+            RemoteEntityVisual {
+                entity_id: 213,
+                entity_type: generated_entities::id::FIREWORK_ROCKET,
+                feet_pos: Vec3::new(6.0, 65.0, 0.0),
+                ..Default::default()
+            },
+            RemoteEntityVisual {
+                entity_id: 214,
+                entity_type: generated_entities::id::PLAYER,
+                feet_pos: Vec3::new(8.0, 64.0, 0.0),
+                wearing_elytra: true,
+                is_gliding: true,
+                ..Default::default()
+            },
+        ];
+        let (pv, pi) = build_entities_and_outline_mesh(&p25_visuals, None);
+        assert!(pv.len() > 200 && pi.len() == (pv.len() / 4) * 6);
     }
 }

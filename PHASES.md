@@ -2,7 +2,7 @@
 
 Unified **7-stage, 41-phase** playable-first roadmap covering both **`solara-client`** and **`solara-server`** in every phase.
 
-> **Current Status:** `Stage 0 (0–10)`, `Stage 1 (11–18)`, and `Stage 2 Phases 19–24` **Complete** (`23` workspace members, `127/127` tests passing).
+> **Current Status:** `Stage 0 (0–10)`, `Stage 1 (11–18)`, and `Stage 2 (19–25)` **Complete** (`23` workspace members, `130/130` tests passing).
 
 ---
 
@@ -40,7 +40,7 @@ Unified **7-stage, 41-phase** playable-first roadmap covering both **`solara-cli
 | `22` | **Shared Core Extraction** — Extract shared `solara-protocol` & `solara-data` crates + unified `tools/solara-codegen` | Done |
 | `23` | **Nether Endgame & Utility** — Blaze, Ghast, Piglin bartering, Hoglin, Wither Skeleton, Smithing (Netherite + trims), Wither boss + bossbar & Beacons | Done |
 | `24` | **The End & Ender Dragon** — Eyes of Ender, strongholds, End portal, `the_end` dimension + End sky, obsidian pillars/crystals & Ender Dragon AI/rig | Done |
-| `25` | **Outer End, Elytra & Modes** — End gateways/cities/ships, Shulkers + boxes, Ender Chests/Pearls, Elytra + fireworks, Advancements + toasts, stats, Hardcore & Spectator | Planned |
+| `25` | **Outer End, Elytra & Modes** — End gateways/cities/ships, Shulkers + boxes, Ender Chests/Pearls, Elytra + fireworks, Advancements + toasts, stats, Hardcore & Spectator | Done |
 
 ## Stage 3 — Redstone & Simulation (`Phases 26–28`)
 

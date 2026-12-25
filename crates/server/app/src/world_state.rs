@@ -7,9 +7,9 @@ use server_block_entity::{
 };
 use server_effects::{PlayerEffects, is_instantaneous, potion_color, potion_effects};
 use server_entity::{
-    DRAGON_XP_REWARD, EndCrystal, EnderDragonFight, MobKind, PlayerVitals, VehicleKind,
-    WorldItemDrop, WorldMob, WorldVehicle, WorldXpOrb, check_wither_summon_pattern,
-    compute_melee_knockback,
+    DRAGON_XP_REWARD, EndCrystal, EnderDragonFight, MobKind, PlayerAdvancements, PlayerStats,
+    PlayerVitals, VehicleKind, WorldItemDrop, WorldMob, WorldVehicle, WorldXpOrb,
+    check_wither_summon_pattern, compute_melee_knockback,
 };
 use server_inventory::{
     ClickMode, EnchantingOffers, ItemStack, MenuKind, PlayerInventory, WindowSlotView,
@@ -17,16 +17,16 @@ use server_inventory::{
     compute_smithing_output, count_bookshelves, roll_enchantments_for_slot,
 };
 use server_projectile::{
-    FireballKind, WorldAreaEffectCloud, WorldArrow, WorldEyeOfEnder, WorldFireball,
-    WorldFishingHook, WorldThrownPotion,
+    FireballKind, WorldAreaEffectCloud, WorldArrow, WorldEnderPearl, WorldEyeOfEnder,
+    WorldFireball, WorldFishingHook, WorldShulkerBullet, WorldThrownPotion,
 };
 use server_protocol::config_play::{Difficulty, GameMode};
 use server_protocol::packets::ProfileProperty;
 use server_protocol::survival::WireItemStack;
 use server_world::anvil::{AnvilRegion, region_coords, region_file_path};
 use server_world::end::{
-    EndGenerator, build_exit_portal_ops, build_obsidian_spawn_platform_ops,
-    end_crystal_spawn_positions,
+    END_GATEWAY_POS, EndGenerator, OUTER_END_ARRIVAL_POS, build_end_gateway_ops,
+    build_exit_portal_ops, build_obsidian_spawn_platform_ops, end_crystal_spawn_positions,
 };
 use server_world::fluids::{
     FIRE_TICK_DELAY, FluidTickQueue, fluid_at, is_fire, is_lava, is_water_or_waterlogged,
@@ -167,6 +167,10 @@ pub struct ConnectedPlayer {
     pub riding_entity_id: Option<i32>,
     pub active_fishing_hook: Option<i32>,
     pub mount_screen_eid: Option<i32>,
+    pub ender_chest: [ItemStack; 27],
+    pub advancements: PlayerAdvancements,
+    pub stats: PlayerStats,
+    pub is_gliding: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -355,6 +359,11 @@ pub struct WorldTickOutcome {
     pub dragon_killed_finalize: Option<DragonFinalizeOutcome>,
     pub crystal_heal_links: Vec<(i32, Option<[i32; 3]>)>,
     pub crystal_removals: Vec<(i32, [f64; 3])>,
+    pub moved_pearls: Vec<WorldEnderPearl>,
+    pub landed_pearls: Vec<(i32, i32, [f64; 3], PlayerVitals)>,
+    pub spawned_shulker_bullets: Vec<WorldShulkerBullet>,
+    pub moved_shulker_bullets: Vec<WorldShulkerBullet>,
+    pub removed_shulker_bullets: Vec<i32>,
 }
 
 /// Thread-safe multi-core procedural Overworld chunk store, zero-copy `Bytes` packet cache,
@@ -383,8 +392,11 @@ pub struct LiveWorld {
     furnaces: RwLock<HashMap<(i32, i32, i32), FurnaceBlockEntity>>,
     brewing_stands: RwLock<HashMap<(i32, i32, i32), BrewingStandBlockEntity>>,
     beacons: RwLock<HashMap<(i32, i32, i32), BeaconBlockEntity>>,
+    shulker_boxes: RwLock<HashMap<(i32, i32, i32), [ItemStack; 27]>>,
     fireballs: RwLock<Vec<WorldFireball>>,
     eyes_of_ender: RwLock<Vec<WorldEyeOfEnder>>,
+    ender_pearls: RwLock<Vec<WorldEnderPearl>>,
+    shulker_bullets: RwLock<Vec<WorldShulkerBullet>>,
     dragon_fight: RwLock<Option<EnderDragonFight>>,
     mount_chests: RwLock<HashMap<i32, [ItemStack; 15]>>,
     fluid_queue: std::sync::Mutex<FluidTickQueue>,
@@ -561,8 +573,11 @@ impl LiveWorld {
             furnaces: RwLock::new(HashMap::new()),
             brewing_stands: RwLock::new(HashMap::new()),
             beacons: RwLock::new(HashMap::new()),
+            shulker_boxes: RwLock::new(HashMap::new()),
             fireballs: RwLock::new(Vec::new()),
             eyes_of_ender: RwLock::new(Vec::new()),
+            ender_pearls: RwLock::new(Vec::new()),
+            shulker_bullets: RwLock::new(Vec::new()),
             dragon_fight: RwLock::new(dragon_fight),
             mount_chests: RwLock::new(HashMap::new()),
             fluid_queue: std::sync::Mutex::new(FluidTickQueue::new()),
@@ -614,6 +629,29 @@ impl LiveWorld {
             .expect("eyes_of_ender lock")
             .push(eye.clone());
         eye
+    }
+
+    /// Spawns a thrown Ender Pearl projectile.
+    pub fn spawn_ender_pearl(
+        &self,
+        entity_id: i32,
+        owner_entity_id: i32,
+        eye_pos: [f64; 3],
+        yaw_deg: f32,
+        pitch_deg: f32,
+    ) -> WorldEnderPearl {
+        let pearl =
+            WorldEnderPearl::from_aim(entity_id, owner_entity_id, eye_pos, yaw_deg, pitch_deg);
+        self.ender_pearls
+            .write()
+            .expect("ender_pearls lock")
+            .push(pearl.clone());
+        pearl
+    }
+
+    /// Ensures the Outer End arrival platform near `OUTER_END_ARRIVAL_POS` exists.
+    pub fn outer_end_arrival_pos(&self) -> [f64; 3] {
+        OUTER_END_ARRIVAL_POS
     }
 
     /// Ensures the obsidian arrival platform at `(100, 48, 0)` is intact in The End.
@@ -2323,6 +2361,46 @@ impl LiveWorld {
                     extra_data: Vec::new(),
                 })
             }
+            MenuKind::EnderChest => {
+                let view = WindowSlotView {
+                    menu: effective_menu,
+                    player_inv: &mut p.inventory,
+                    container_slots: &mut p.ender_chest,
+                    craft_grid: &mut p.container.craft_grid,
+                    carried: &mut p.container.carried,
+                    drag_slots: &mut p.container.drag_slots,
+                    drag_button: &mut p.container.drag_button,
+                };
+                Some(OpenedContainerSnapshot {
+                    container_id: cid,
+                    state_id,
+                    menu: effective_menu,
+                    slots: view.snapshot_all_slots(),
+                    furnace_data: None,
+                    extra_data: Vec::new(),
+                })
+            }
+            MenuKind::ShulkerBox => {
+                let mut sguard = self.shulker_boxes.write().expect("shulker_boxes lock");
+                let box_slots = sguard.entry(primary_pos).or_insert([ItemStack::EMPTY; 27]);
+                let view = WindowSlotView {
+                    menu: effective_menu,
+                    player_inv: &mut p.inventory,
+                    container_slots: box_slots,
+                    craft_grid: &mut p.container.craft_grid,
+                    carried: &mut p.container.carried,
+                    drag_slots: &mut p.container.drag_slots,
+                    drag_button: &mut p.container.drag_button,
+                };
+                Some(OpenedContainerSnapshot {
+                    container_id: cid,
+                    state_id,
+                    menu: effective_menu,
+                    slots: view.snapshot_all_slots(),
+                    furnace_data: None,
+                    extra_data: Vec::new(),
+                })
+            }
             MenuKind::Furnace | MenuKind::Smoker | MenuKind::BlastFurnace => {
                 let mut fguard = self.furnaces.write().expect("furnaces lock");
                 let furnace = fguard.entry(block_pos).or_default();
@@ -2744,6 +2822,33 @@ impl LiveWorld {
                     };
                     view.apply_click(slot_num, button_num, mode)
                 }
+                MenuKind::EnderChest => {
+                    let mut view = WindowSlotView {
+                        menu,
+                        player_inv: &mut p.inventory,
+                        container_slots: &mut p.ender_chest,
+                        craft_grid: &mut p.container.craft_grid,
+                        carried: &mut p.container.carried,
+                        drag_slots: &mut p.container.drag_slots,
+                        drag_button: &mut p.container.drag_button,
+                    };
+                    view.apply_click(slot_num, button_num, mode)
+                }
+                MenuKind::ShulkerBox => {
+                    let pos = bpos?;
+                    let mut sguard = self.shulker_boxes.write().expect("shulker_boxes lock");
+                    let box_slots = sguard.entry(pos).or_insert([ItemStack::EMPTY; 27]);
+                    let mut view = WindowSlotView {
+                        menu,
+                        player_inv: &mut p.inventory,
+                        container_slots: box_slots,
+                        craft_grid: &mut p.container.craft_grid,
+                        carried: &mut p.container.carried,
+                        drag_slots: &mut p.container.drag_slots,
+                        drag_button: &mut p.container.drag_button,
+                    };
+                    view.apply_click(slot_num, button_num, mode)
+                }
                 MenuKind::Furnace | MenuKind::Smoker | MenuKind::BlastFurnace => {
                     let pos = bpos?;
                     let mut fguard = self.furnaces.write().expect("furnaces lock");
@@ -2945,6 +3050,31 @@ impl LiveWorld {
                     menu,
                     player_inv: &mut p.inventory,
                     container_slots: &mut chest.slots,
+                    craft_grid: &mut p.container.craft_grid,
+                    carried: &mut p.container.carried,
+                    drag_slots: &mut p.container.drag_slots,
+                    drag_button: &mut p.container.drag_button,
+                }
+                .snapshot_all_slots()
+            }
+            MenuKind::EnderChest => WindowSlotView {
+                menu,
+                player_inv: &mut p.inventory,
+                container_slots: &mut p.ender_chest,
+                craft_grid: &mut p.container.craft_grid,
+                carried: &mut p.container.carried,
+                drag_slots: &mut p.container.drag_slots,
+                drag_button: &mut p.container.drag_button,
+            }
+            .snapshot_all_slots(),
+            MenuKind::ShulkerBox => {
+                let pos = bpos?;
+                let mut sguard = self.shulker_boxes.write().expect("shulker_boxes lock");
+                let box_slots = sguard.entry(pos).or_insert([ItemStack::EMPTY; 27]);
+                WindowSlotView {
+                    menu,
+                    player_inv: &mut p.inventory,
+                    container_slots: box_slots,
                     craft_grid: &mut p.container.craft_grid,
                     carried: &mut p.container.carried,
                     drag_slots: &mut p.container.drag_slots,
@@ -3962,6 +4092,86 @@ impl LiveWorld {
             }
         }
 
+        // Tick active thrown Ender Pearls (teleport owner + 5.0 fall damage on impact)
+        {
+            let mut ep_guard = self.ender_pearls.write().expect("ender_pearls lock");
+            let mut keep = Vec::with_capacity(ep_guard.len());
+            for mut pearl in ep_guard.drain(..) {
+                pearl.step_flight();
+                let bx = pearl.position[0].floor() as i32;
+                let by = pearl.position[1].floor() as i32;
+                let bz = pearl.position[2].floor() as i32;
+                let solid = !server_world::placement::is_passable_state(self.get_block(bx, by, bz));
+                if solid || pearl.is_expired() {
+                    let land_pos = [
+                        pearl.position[0],
+                        pearl.position[1] + 0.25,
+                        pearl.position[2],
+                    ];
+                    let mut pguard = self.players.write().expect("players lock");
+                    if let Some(owner) = pguard.get_mut(&pearl.owner_entity_id) {
+                        owner.position = land_pos;
+                        if matches!(owner.game_mode, GameMode::Survival | GameMode::Adventure) {
+                            let _ = owner.vitals.apply_damage(WorldEnderPearl::TELEPORT_DAMAGE);
+                        }
+                        owner.stats.pearls_thrown += 1;
+                        out.landed_pearls.push((
+                            pearl.entity_id,
+                            pearl.owner_entity_id,
+                            land_pos,
+                            owner.vitals,
+                        ));
+                    } else {
+                        out.removed_shulker_bullets.push(pearl.entity_id);
+                    }
+                } else {
+                    out.moved_pearls.push(pearl.clone());
+                    keep.push(pearl);
+                }
+            }
+            *ep_guard = keep;
+        }
+
+        // Tick active homing Shulker Bullets (Levitation I + 4.0 dmg on hit)
+        {
+            let mut sb_guard = self.shulker_bullets.write().expect("shulker_bullets lock");
+            let mut keep = Vec::with_capacity(sb_guard.len());
+            for mut bullet in sb_guard.drain(..) {
+                let target_pos = player_positions.get(&bullet.target_entity_id).copied();
+                let hit = target_pos.is_some_and(|tp| bullet.step_homing(tp));
+                if hit {
+                    let mut pguard = self.players.write().expect("players lock");
+                    if let Some(victim) = pguard.get_mut(&bullet.target_entity_id)
+                        && matches!(victim.game_mode, GameMode::Survival | GameMode::Adventure)
+                    {
+                        let _ = victim
+                            .vitals
+                            .apply_damage(WorldShulkerBullet::DIRECT_DAMAGE);
+                        victim.effects.apply(
+                            effect_id::LEVITATION,
+                            0,
+                            WorldShulkerBullet::LEVITATION_TICKS,
+                        );
+                        out.applied_effects.push((
+                            victim.entity_id,
+                            effect_id::LEVITATION,
+                            0,
+                            WorldShulkerBullet::LEVITATION_TICKS,
+                        ));
+                        out.fluid_hurt_players
+                            .push((victim.entity_id, victim.vitals));
+                    }
+                    out.removed_shulker_bullets.push(bullet.entity_id);
+                } else if bullet.is_expired() || target_pos.is_none() {
+                    out.removed_shulker_bullets.push(bullet.entity_id);
+                } else {
+                    out.moved_shulker_bullets.push(bullet.clone());
+                    keep.push(bullet);
+                }
+            }
+            *sb_guard = keep;
+        }
+
         // Tick active Eyes of Ender homing toward the Stronghold
         {
             let mut eguard = self.eyes_of_ender.write().expect("eyes_of_ender lock");
@@ -4016,7 +4226,8 @@ impl LiveWorld {
                 dragon_damage_players.extend(dout.damage_players);
                 out.crystal_heal_links.extend(dout.crystal_heal_links);
                 if dout.dragon_died_finalize {
-                    let ops = build_exit_portal_ops(true, true);
+                    let mut ops = build_exit_portal_ops(true, true);
+                    ops.extend(build_end_gateway_ops(END_GATEWAY_POS));
                     drop(dguard);
                     for &(x, y, z, st) in &ops {
                         self.set_block(x, y, z, st);
