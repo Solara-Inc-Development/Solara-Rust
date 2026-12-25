@@ -1,5 +1,17 @@
 //! Brigadier-style command catalog and `Tab` auto-completion engine for Solara-Server.
 
+pub mod brigadier;
+pub mod systems;
+
+pub use brigadier::{
+    ArgParser, BrigadierNode, BrigadierNodeKind, BrigadierTree, NODE_ARGUMENT, NODE_EXECUTABLE,
+    NODE_LITERAL, NODE_REDIRECT, NODE_ROOT, build_default_brigadier_tree,
+};
+pub use systems::{
+    BossBarSystem, CustomBossBar, DisplaySlot, PlayerTeam, ScoreObjective, ScoreboardSystem,
+    TabListState, TitleState, WorldBorderState,
+};
+
 #[derive(Debug, Clone, Copy)]
 pub struct CommandSpec {
     pub name: &'static str,
@@ -444,5 +456,69 @@ mod tests {
 
         let (_, _, diff_args) = complete_command_input("/difficulty p", true, &[]);
         assert_eq!(diff_args, vec!["peaceful"]);
+    }
+
+    #[test]
+    fn phase35_brigadier_tree_scoreboards_teams_bossbars_titles_and_worldborder_work() {
+        let tree = build_default_brigadier_tree();
+        let roots = tree.root_literals();
+        for expected in [
+            "scoreboard",
+            "team",
+            "bossbar",
+            "title",
+            "worldborder",
+            "gamemode",
+        ] {
+            assert!(
+                roots.contains(&expected),
+                "missing root literal /{expected}"
+            );
+        }
+        let encoded = tree.encode_payload();
+        assert!(encoded.len() > 200);
+
+        let mut sb = ScoreboardSystem::default();
+        assert!(sb.add_objective("kills", "playerKillCount", "TOP KILLS"));
+        sb.set_display(DisplaySlot::Sidebar, Some("kills"));
+        assert!(sb.set_score("kills", "Alice", 5));
+        assert_eq!(sb.add_score("kills", "Bob", 9), Some(9));
+        let (title, rows) = sb.sidebar_snapshot().expect("sidebar");
+        assert_eq!(title, "TOP KILLS");
+        assert_eq!(rows[0], ("Bob".into(), 9));
+
+        assert!(sb.add_team("red", "Red Team", [235, 64, 52, 255]));
+        if let Some(t) = sb.teams.get_mut("red") {
+            t.prefix = "[RED] ".into();
+        }
+        assert!(sb.join_team("red", "Alice"));
+        assert_eq!(sb.format_player_name("Alice"), "[RED] Alice");
+
+        let mut bb = BossBarSystem::default();
+        assert!(bb.add("solara:event", "Event Boss"));
+        if let Some(bar) = bb.bars.get_mut("solara:event") {
+            bar.value = 25;
+            bar.max_value = 100;
+            assert!((bar.progress() - 0.25).abs() < 0.001);
+        }
+
+        let mut titles = TitleState::default();
+        titles.show_title("VICTORY");
+        titles.show_subtitle("Wave 5 Cleared");
+        titles.show_action_bar("+100 XP");
+        assert!(titles.ticks_remaining > 0 && titles.action_bar_ticks > 0);
+        titles.clear();
+        assert!(titles.title.is_empty() && titles.action_bar.is_empty());
+
+        let mut wb = WorldBorderState::default();
+        wb.set_size(100.0, 0);
+        assert!(wb.is_inside(49.0, 0.0));
+        assert!(!wb.is_inside(55.0, 0.0));
+        assert_eq!(wb.outside_damage_per_sec(60.0, 0.0), 1.0);
+        wb.set_size(200.0, 10);
+        for _ in 0..10 {
+            wb.tick();
+        }
+        assert!((wb.diameter - 200.0).abs() < 0.001);
     }
 }

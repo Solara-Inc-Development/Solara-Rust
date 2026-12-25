@@ -240,6 +240,27 @@ pub struct AdvancementToastView {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScoreboardSidebarView {
+    pub title: String,
+    pub entries: Vec<(String, i32)>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TitleOverlayView {
+    pub title: String,
+    pub subtitle: String,
+    pub action_bar: String,
+    pub alpha: f32,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TabListView {
+    pub header: String,
+    pub footer: String,
+    pub players: Vec<(String, i32, Option<[u8; 4]>)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdvancementEntryUi {
     pub key: String,
     pub title: String,
@@ -1016,6 +1037,14 @@ pub struct HudModel {
     pub entity_count: usize,
     pub effect_badges: Vec<(String, [u8; 4])>,
     pub boss_bars: Vec<BossBarView>,
+    pub scoreboard: Option<ScoreboardSidebarView>,
+    pub title_overlay: Option<TitleOverlayView>,
+    pub tab_list_open: bool,
+    pub tab_list: TabListView,
+    pub border_warning_alpha: f32,
+    pub creative_open: bool,
+    pub creative_tab: usize,
+    pub creative_search: String,
     pub chat_lines: Vec<String>,
     pub container: ContainerWindowModel,
 }
@@ -1068,6 +1097,14 @@ impl Default for HudModel {
             entity_count: 0,
             effect_badges: Vec::new(),
             boss_bars: Vec::new(),
+            scoreboard: None,
+            title_overlay: None,
+            tab_list_open: false,
+            tab_list: TabListView::default(),
+            border_warning_alpha: 0.0,
+            creative_open: false,
+            creative_tab: 0,
+            creative_search: String::new(),
             chat_lines: Vec::new(),
             container: ContainerWindowModel::default(),
         }
@@ -1422,6 +1459,213 @@ pub fn build_full_ui_vertices(m: &HudModel) -> Vec<UiVertex> {
             1.6,
             label,
             [242, 246, 255, 250],
+        );
+    }
+
+    // 1c. World Border crimson edge warning tint
+    if m.border_warning_alpha > 0.01 {
+        let a = (m.border_warning_alpha.clamp(0.0, 0.55) * 255.0) as u8;
+        let edge = 28.0;
+        let col = [214, 34, 34, a];
+        push_rect_px(&mut out, sw, sh, [0.0, 0.0, sw, edge], col);
+        push_rect_px(&mut out, sw, sh, [0.0, sh - edge, sw, edge], col);
+        push_rect_px(&mut out, sw, sh, [0.0, edge, edge, sh - edge * 2.0], col);
+        push_rect_px(
+            &mut out,
+            sw,
+            sh,
+            [sw - edge, edge, edge, sh - edge * 2.0],
+            col,
+        );
+    }
+
+    // 1d. Right-side Scoreboard Sidebar
+    if let Some(sb) = &m.scoreboard {
+        let rows = sb.entries.len().min(15);
+        let row_h = 18.0;
+        let pw = 196.0f32.min(sw * 0.28);
+        let ph = 24.0 + (rows as f32) * row_h + 6.0;
+        let px = sw - pw - 10.0;
+        let py = ((sh - ph) * 0.5).max(160.0);
+        push_rect_px(&mut out, sw, sh, [px, py, pw, ph], [16, 18, 26, 165]);
+        push_text_px(
+            &mut out,
+            (sw, sh),
+            (px + 8.0, py + 6.0),
+            1.6,
+            &sb.title,
+            [255, 224, 96, 255],
+        );
+        for (i, (name, score)) in sb.entries.iter().take(15).enumerate() {
+            let ry = py + 24.0 + (i as f32) * row_h;
+            push_text_px(
+                &mut out,
+                (sw, sh),
+                (px + 8.0, ry + 3.0),
+                1.4,
+                name,
+                [238, 240, 246, 245],
+            );
+            let s_txt = score.to_string();
+            let sx = px + pw - 8.0 - (s_txt.len() as f32) * 8.4;
+            push_text_px(
+                &mut out,
+                (sw, sh),
+                (sx.max(px + 8.0), ry + 3.0),
+                1.4,
+                &s_txt,
+                [252, 92, 92, 255],
+            );
+        }
+    }
+
+    // 1e. Center Title / Subtitle / Action Bar overlay
+    if let Some(t) = &m.title_overlay {
+        let a = (t.alpha.clamp(0.0, 1.0) * 255.0) as u8;
+        if a > 4 {
+            if !t.title.is_empty() {
+                let scale = 3.2;
+                let tx = (sw - (t.title.len() as f32) * 6.0 * scale) * 0.5;
+                push_text_px(
+                    &mut out,
+                    (sw, sh),
+                    (tx.max(16.0), sh * 0.36),
+                    scale,
+                    &t.title,
+                    [255, 255, 255, a],
+                );
+            }
+            if !t.subtitle.is_empty() {
+                let scale = 2.0;
+                let tx = (sw - (t.subtitle.len() as f32) * 6.0 * scale) * 0.5;
+                push_text_px(
+                    &mut out,
+                    (sw, sh),
+                    (tx.max(16.0), sh * 0.44),
+                    scale,
+                    &t.subtitle,
+                    [224, 230, 242, a],
+                );
+            }
+            if !t.action_bar.is_empty() {
+                let scale = 1.65;
+                let tx = (sw - (t.action_bar.len() as f32) * 6.0 * scale) * 0.5;
+                push_text_px(
+                    &mut out,
+                    (sw, sh),
+                    (tx.max(16.0), sh - 122.0),
+                    scale,
+                    &t.action_bar,
+                    [250, 244, 212, a],
+                );
+            }
+        }
+    }
+
+    // 1f. Tab List overlay (player list, header, footer, team colors & ping)
+    if m.tab_list_open {
+        let rows = m.tab_list.players.len().clamp(1, 16);
+        let pw = 420.0f32.min(sw - 64.0);
+        let ph = 60.0 + (rows as f32) * 20.0 + 28.0;
+        let px = (sw - pw) * 0.5;
+        let py = 48.0;
+        push_rect_px(&mut out, sw, sh, [px, py, pw, ph], [14, 16, 24, 215]);
+        if !m.tab_list.header.is_empty() {
+            push_text_px(
+                &mut out,
+                (sw, sh),
+                (px + 14.0, py + 10.0),
+                1.6,
+                &m.tab_list.header,
+                [122, 224, 255, 255],
+            );
+        }
+        for (i, (name, ping, team_col)) in m.tab_list.players.iter().take(16).enumerate() {
+            let ry = py + 38.0 + (i as f32) * 20.0;
+            push_rect_px(
+                &mut out,
+                sw,
+                sh,
+                [px + 10.0, ry, pw - 20.0, 17.0],
+                [34, 38, 52, 185],
+            );
+            push_text_px(
+                &mut out,
+                (sw, sh),
+                (px + 16.0, ry + 3.0),
+                1.4,
+                name,
+                team_col.unwrap_or([242, 246, 255, 255]),
+            );
+            let p_txt = format!("{ping}MS");
+            push_text_px(
+                &mut out,
+                (sw, sh),
+                (px + pw - 68.0, ry + 3.0),
+                1.35,
+                &p_txt,
+                [132, 244, 148, 245],
+            );
+        }
+        if !m.tab_list.footer.is_empty() {
+            push_text_px(
+                &mut out,
+                (sw, sh),
+                (px + 14.0, py + ph - 22.0),
+                1.45,
+                &m.tab_list.footer,
+                [198, 206, 224, 245],
+            );
+        }
+    }
+
+    // 1g. Creative Inventory Tab Bar Header (when creative_open is true)
+    if m.creative_open {
+        let pw = 468.0f32.min(sw - 40.0);
+        let px = (sw - pw) * 0.5;
+        let py = (sh - 340.0).max(52.0) * 0.5;
+        push_rect_px(&mut out, sw, sh, [px, py, pw, 320.0], [28, 32, 42, 232]);
+        let tabs = [
+            "BUILD", "REDSTN", "TOOLS", "COMBAT", "FOOD", "INGR", "EGGS", "SEARCH",
+        ];
+        let tw = pw / tabs.len() as f32;
+        for (i, label) in tabs.iter().enumerate() {
+            let bg = if i == m.creative_tab {
+                [72, 118, 178, 245]
+            } else {
+                [44, 48, 60, 225]
+            };
+            push_rect_px(
+                &mut out,
+                sw,
+                sh,
+                [px + i as f32 * tw + 1.0, py, tw - 2.0, 26.0],
+                bg,
+            );
+            push_text_px(
+                &mut out,
+                (sw, sh),
+                (px + i as f32 * tw + 5.0, py + 8.0),
+                1.15,
+                label,
+                [245, 248, 255, 255],
+            );
+        }
+        let search_txt = format!("SEARCH: {}", m.creative_search);
+        push_rect_px(
+            &mut out,
+            sw,
+            sh,
+            [px + 12.0, py + 34.0, pw - 24.0, 22.0],
+            [16, 18, 24, 235],
+        );
+        push_text_px(
+            &mut out,
+            (sw, sh),
+            (px + 18.0, py + 40.0),
+            1.4,
+            &search_txt,
+            [236, 242, 255, 255],
         );
     }
 

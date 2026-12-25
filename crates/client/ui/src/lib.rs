@@ -18,11 +18,11 @@ pub struct UiVertex {
 pub use hud_layout::{
     AdvancementEntryUi, AdvancementToastView, BossBarView, ContainerExtraHit, ContainerMenuKind,
     ContainerWindowModel, F3DebugInfo, HudModel, MerchantOfferUi, QUICK_CRAFT_RECIPES,
-    RecipeBookEntryUi, RecipeBookHitAction, RecipeBookModel, UiSlotDisplay, anvil_rename_box_rect,
-    build_full_ui_vertices, container_slot_rects, durability_bar_color_and_ratio,
-    enchant_offer_rects, format_enchantment_line, hit_test_container_extra,
-    hit_test_container_slot, hit_test_recipe_book, is_inside_container_panel,
-    is_inside_recipe_book_panel,
+    RecipeBookEntryUi, RecipeBookHitAction, RecipeBookModel, ScoreboardSidebarView, TabListView,
+    TitleOverlayView, UiSlotDisplay, anvil_rename_box_rect, build_full_ui_vertices,
+    container_slot_rects, durability_bar_color_and_ratio, enchant_offer_rects,
+    format_enchantment_line, hit_test_container_extra, hit_test_container_slot,
+    hit_test_recipe_book, is_inside_container_panel, is_inside_recipe_book_panel,
 };
 pub use menus::{
     AppScreen, MenuHitAction, MenuState, OptionsTab, build_menu_ui_vertices, hit_test_menu,
@@ -36,6 +36,36 @@ pub use options::{
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn phase35_hud_scoreboard_titles_tab_list_border_and_creative_render() {
+        let model = HudModel {
+            scoreboard: Some(ScoreboardSidebarView {
+                title: "TOP KILLS".into(),
+                entries: vec![("Alice".into(), 12), ("Bob".into(), 7)],
+            }),
+            title_overlay: Some(TitleOverlayView {
+                title: "VICTORY".into(),
+                subtitle: "Wave 5".into(),
+                action_bar: "+100 XP".into(),
+                alpha: 0.9,
+            }),
+            tab_list_open: true,
+            tab_list: TabListView {
+                header: "Solara-Rust".into(),
+                footer: "MC 26.3".into(),
+                players: vec![("Alice".into(), 18, Some([240, 90, 90, 255]))],
+            },
+            border_warning_alpha: 0.35,
+            creative_open: true,
+            creative_tab: 1,
+            creative_search: "piston".into(),
+            ..Default::default()
+        };
+        let verts = build_full_ui_vertices(&model);
+        assert!(verts.len() > 2000);
+        assert_eq!(verts.len() % 6, 0);
+    }
 
     #[test]
     fn pixel_font_inventory_chat_durability_bars_and_survival_hud_emit_valid_triangles() {

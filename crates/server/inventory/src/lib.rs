@@ -3,6 +3,7 @@
 pub mod brewing;
 pub mod bundle;
 pub mod container;
+pub mod creative;
 pub mod datapack;
 pub mod enchantments;
 pub mod item_stack;
@@ -13,6 +14,9 @@ pub mod smithing;
 pub use brewing::{brew_transform, is_brewing_fuel, is_brewing_reagent, is_potion_bottle};
 pub use bundle::{BUNDLE_MAX_WEIGHT, BundleContents, bundle_item_weight};
 pub use container::{ClickMode, MenuKind, WindowSlotView, match_crafting_grid};
+pub use creative::{
+    CreativeTab, creative_tab_items, resolve_pick_block_item, validate_creative_slot_write,
+};
 pub use datapack::{RuntimeDataPack, RuntimeRecipe, RuntimeRecipeKind, SmeltStationKind};
 pub use enchantments::{
     AnvilResult, EnchantingOffers, GrindstoneResult, compute_anvil_output, compute_enchant_offers,
@@ -283,5 +287,32 @@ mod tests {
         assert_eq!(MenuKind::Loom.menu_protocol_id(), Some(18));
         assert_eq!(MenuKind::Cartography.menu_protocol_id(), Some(23));
         assert_eq!(MenuKind::Stonecutter.menu_protocol_id(), Some(24));
+    }
+
+    #[test]
+    fn phase35_creative_tabs_slot_validation_and_pick_block_work() {
+        let redstone = creative_tab_items(CreativeTab::Redstone, "piston");
+        assert!(!redstone.is_empty());
+        let all_items = creative_tab_items(CreativeTab::Search, "");
+        assert!(all_items.len() > 1000);
+
+        let diamond = ItemStack::new(item_id::DIAMOND, 64);
+        assert!(validate_creative_slot_write(36, diamond, true));
+        assert!(!validate_creative_slot_write(36, diamond, false));
+        assert!(!validate_creative_slot_write(99, diamond, true));
+        assert!(!validate_creative_slot_write(
+            36,
+            ItemStack::new(item_id::DIAMOND, 99),
+            true
+        ));
+
+        assert_eq!(
+            resolve_pick_block_item("minecraft:redstone_wire"),
+            Some(item_id::REDSTONE)
+        );
+        assert_eq!(
+            resolve_pick_block_item("minecraft:wheat"),
+            Some(item_id::WHEAT_SEEDS)
+        );
     }
 }

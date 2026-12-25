@@ -9,7 +9,7 @@ Solara-Rust follows a **7-stage, playable-first** roadmap (`Phase 0–40`) where
 | **Stage 2** | `19–25` | Brewing, vehicles/mounts/fishing, The Nether, Shared Core Extraction, Wither/Smithing/Beacons, The End & Ender Dragon, Elytra & game modes | **Done** |
 | **Stage 3** | `26–28` | Redstone graph, pistons, hoppers/dispensers/crafter, TNT/explosions & physics entities | **Done** |
 | **Stage 4** | `29–33` | All `50+` biomes, structures, villages/raids, oceans, Deep Dark/Warden & Trial Chambers | **Done** |
-| **Stage 5** | `34–37` | All `161` entities & `128` particles, utility blocks, creative/commands/HUD, packs/i18n & WASM plugins | In Progress (`34` Done) |
+| **Stage 5** | `34–37` | All `161` entities & `128` particles, utility blocks, creative/commands/HUD, packs/i18n & WASM plugins | In Progress (`34–35` Done) |
 | **Stage 6** | `38–40` | Server & client extreme optimization, differential parity/fuzzing, tagged releases & `solara-launcher` integration | Planned |
 
 ---

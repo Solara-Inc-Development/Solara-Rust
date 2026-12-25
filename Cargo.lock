@@ -2679,6 +2679,10 @@ dependencies = [
 [[package]]
 name = "server-command"
 version = "0.1.0-alpha.1"
+dependencies = [
+ "solara-protocol",
+ "uuid",
+]
 
 [[package]]
 name = "server-effects"

@@ -3,6 +3,7 @@
 pub mod beacon;
 pub mod brewing_stand;
 pub mod chest;
+pub mod creative;
 pub mod furnace;
 pub mod utility;
 
@@ -15,6 +16,10 @@ pub use brewing_stand::{
     BREWING_FUEL_USES_PER_POWDER, BREWING_TOTAL_TIME_TICKS, BrewingStandBlockEntity,
 };
 pub use chest::{CHEST_SLOTS, ChestBlockEntity};
+pub use creative::{
+    CommandBlockEntity, CommandBlockMode, StructureBlockEntity, StructureBlockMode,
+    StructureSnapshot,
+};
 pub use furnace::{COOK_DURATION_TICKS, FurnaceBlockEntity, fuel_burn_ticks, smelt_output_for};
 pub use utility::{
     BannerBlockEntity, BannerLayer, CampfireBlockEntity, CandleState, ChiseledBookshelfBlockEntity,
@@ -139,5 +144,35 @@ mod tests {
             Some(ItemStack::new(item_id::BOOK, 1))
         );
         assert_eq!(shelf.occupied_mask(), 0);
+    }
+
+    #[test]
+    fn phase35_command_block_and_structure_block_entities_work() {
+        let mut cb = CommandBlockEntity {
+            mode: CommandBlockMode::Impulse,
+            command: "/say hello".into(),
+            conditional: true,
+            always_active: false,
+            powered: true,
+            ..Default::default()
+        };
+        assert!(!cb.should_execute(false, false));
+        assert!(cb.should_execute(false, true));
+        assert!(!cb.should_execute(true, true));
+        cb.mode = CommandBlockMode::Repeat;
+        assert!(cb.should_execute(true, true));
+
+        let mut sb = StructureBlockEntity {
+            name: "solara:test_box".into(),
+            offset: [1, 2, 3],
+            ..Default::default()
+        };
+        sb.set_size(2, 2, 2);
+        let snap = sb.save_region(|x, y, z| (x * 100 + y * 10 + z) as u32);
+        assert_eq!(snap.blocks.len(), 8);
+        let mut written = Vec::new();
+        let count = sb.load_region(&snap, |x, y, z, s| written.push((x, y, z, s)));
+        assert_eq!(count, 8);
+        assert_eq!(written[0], (1, 2, 3, 123));
     }
 }
