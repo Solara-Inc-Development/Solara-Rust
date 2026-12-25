@@ -1972,6 +1972,183 @@ fn build_procedural_state_visual(state_id: u32, bare: &str, cmaps: &BiomeColorma
         return StateVisual::CustomModel(Arc::new(q));
     }
 
+    // 8c. Phase 27 Automation Component Models (`piston`, `sticky_piston`, `piston_head`, `hopper`, `observer`, `dispenser`, `dropper`, `crafter`)
+    if matches!(bare, "piston" | "sticky_piston") {
+        let facing = state_property(state_id, "facing").unwrap_or("north");
+        let extended = state_property(state_id, "extended") == Some("true");
+        let sticky = bare == "sticky_piston";
+        let face_tint = if sticky {
+            TintSource::Fixed([112, 186, 86, 255])
+        } else {
+            TintSource::Fixed([188, 152, 98, 255])
+        };
+        let mut q = Vec::with_capacity(12);
+        let z_front = if extended { 4.0 } else { 0.0 };
+        push_proc_box(
+            &mut q,
+            [0.0, 0.0, z_front + 4.0],
+            [16.0, 16.0, 16.0],
+            u16::from(LAYER_STONE),
+            u16::from(LAYER_STONE),
+            TintSource::Fixed([118, 118, 122, 255]),
+            true,
+        );
+        if !extended {
+            push_proc_box(
+                &mut q,
+                [0.0, 0.0, 0.0],
+                [16.0, 16.0, 4.0],
+                u16::from(LAYER_TINTED_SOLID),
+                u16::from(LAYER_TINTED_SOLID),
+                face_tint,
+                true,
+            );
+        }
+        rotate_box_y_quads(&mut q, facing_y_deg_from_north(facing));
+        return StateVisual::CustomModel(Arc::new(q));
+    }
+    if bare == "piston_head" {
+        let facing = state_property(state_id, "facing").unwrap_or("north");
+        let sticky = state_property(state_id, "type") == Some("sticky");
+        let head_tint = if sticky {
+            TintSource::Fixed([112, 186, 86, 255])
+        } else {
+            TintSource::Fixed([188, 152, 98, 255])
+        };
+        let mut q = Vec::with_capacity(12);
+        push_proc_box(
+            &mut q,
+            [0.0, 0.0, 0.0],
+            [16.0, 16.0, 4.0],
+            u16::from(LAYER_TINTED_SOLID),
+            u16::from(LAYER_TINTED_SOLID),
+            head_tint,
+            false,
+        );
+        push_proc_box(
+            &mut q,
+            [6.0, 6.0, 4.0],
+            [10.0, 10.0, 16.0],
+            u16::from(LAYER_OAK_PLANKS),
+            u16::from(LAYER_OAK_PLANKS),
+            TintSource::None,
+            false,
+        );
+        rotate_box_y_quads(&mut q, facing_y_deg_from_north(facing));
+        return StateVisual::CustomModel(Arc::new(q));
+    }
+    if bare == "hopper" {
+        let facing = state_property(state_id, "facing").unwrap_or("down");
+        let metal = TintSource::Fixed([84, 84, 92, 255]);
+        let mut q = Vec::with_capacity(18);
+        push_proc_box(
+            &mut q,
+            [0.0, 10.0, 0.0],
+            [16.0, 16.0, 16.0],
+            u16::from(LAYER_TINTED_SOLID),
+            u16::from(LAYER_TINTED_SOLID),
+            metal,
+            false,
+        );
+        push_proc_box(
+            &mut q,
+            [4.0, 4.0, 4.0],
+            [12.0, 10.0, 12.0],
+            u16::from(LAYER_TINTED_SOLID),
+            u16::from(LAYER_TINTED_SOLID),
+            metal,
+            false,
+        );
+        if facing == "down" {
+            push_proc_box(
+                &mut q,
+                [6.0, 0.0, 6.0],
+                [10.0, 4.0, 10.0],
+                u16::from(LAYER_TINTED_SOLID),
+                u16::from(LAYER_TINTED_SOLID),
+                metal,
+                false,
+            );
+        } else {
+            push_proc_box(
+                &mut q,
+                [6.0, 4.0, 0.0],
+                [10.0, 8.0, 4.0],
+                u16::from(LAYER_TINTED_SOLID),
+                u16::from(LAYER_TINTED_SOLID),
+                metal,
+                false,
+            );
+            rotate_box_y_quads(&mut q, facing_y_deg_from_north(facing));
+        }
+        return StateVisual::CustomModel(Arc::new(q));
+    }
+    if bare == "observer" {
+        let facing = state_property(state_id, "facing").unwrap_or("north");
+        let powered = state_property(state_id, "powered") == Some("true");
+        let dot_tint = if powered {
+            TintSource::Fixed([255, 56, 40, 255])
+        } else {
+            TintSource::Fixed([98, 28, 28, 255])
+        };
+        let mut q = Vec::with_capacity(12);
+        push_proc_box(
+            &mut q,
+            [0.0, 0.0, 0.0],
+            [16.0, 16.0, 16.0],
+            u16::from(LAYER_STONE),
+            u16::from(LAYER_STONE),
+            TintSource::Fixed([108, 106, 114, 255]),
+            true,
+        );
+        push_proc_box(
+            &mut q,
+            [6.0, 6.0, 15.2],
+            [10.0, 10.0, 16.2],
+            u16::from(LAYER_TINTED_SOLID),
+            u16::from(LAYER_TINTED_SOLID),
+            dot_tint,
+            false,
+        );
+        rotate_box_y_quads(&mut q, facing_y_deg_from_north(facing));
+        return StateVisual::CustomModel(Arc::new(q));
+    }
+    if matches!(bare, "dispenser" | "dropper" | "crafter") {
+        let facing = state_property(state_id, "facing").unwrap_or("north");
+        let crafting = state_property(state_id, "crafting") == Some("true");
+        let body_tint = if bare == "crafter" {
+            TintSource::Fixed([126, 98, 84, 255])
+        } else {
+            TintSource::Fixed([124, 124, 128, 255])
+        };
+        let slot_tint = if crafting {
+            TintSource::Fixed([255, 118, 44, 255])
+        } else {
+            TintSource::Fixed([32, 32, 38, 255])
+        };
+        let mut q = Vec::with_capacity(12);
+        push_proc_box(
+            &mut q,
+            [0.0, 0.0, 0.0],
+            [16.0, 16.0, 16.0],
+            u16::from(LAYER_STONE),
+            u16::from(LAYER_STONE),
+            body_tint,
+            true,
+        );
+        push_proc_box(
+            &mut q,
+            [5.0, 5.0, -0.2],
+            [11.0, 11.0, 0.8],
+            u16::from(LAYER_TINTED_SOLID),
+            u16::from(LAYER_TINTED_SOLID),
+            slot_tint,
+            false,
+        );
+        rotate_box_y_quads(&mut q, facing_y_deg_from_north(facing));
+        return StateVisual::CustomModel(Arc::new(q));
+    }
+
     // 9. Lanterns (`lantern`, `soul_lantern`)
     if matches!(bare, "lantern" | "soul_lantern") {
         let hanging = state_property(state_id, "hanging") == Some("true");
@@ -2825,6 +3002,14 @@ mod tests {
             "light_weighted_pressure_plate",
             "heavy_weighted_pressure_plate",
             "daylight_detector",
+            "piston",
+            "sticky_piston",
+            "piston_head",
+            "hopper",
+            "observer",
+            "dispenser",
+            "dropper",
+            "crafter",
         ] {
             let sid = generated_blocks::default_state_by_name(name).unwrap();
             let vis = reg.state_visual(sid);

@@ -10,6 +10,8 @@ pub enum MenuKind {
     Player,       // container_id = 0
     Chest,        // 2 = minecraft:generic_9x3
     DoubleChest,  // 5 = minecraft:generic_9x6
+    Generic3x3,   // 6 = minecraft:generic_3x3 (dispenser / dropper)
+    Crafter,      // 7 = minecraft:crafter_3x3
     Anvil,        // 8 = minecraft:anvil
     Beacon,       // 9 = minecraft:beacon
     BlastFurnace, // 10 = minecraft:blast_furnace
@@ -18,6 +20,7 @@ pub enum MenuKind {
     Enchantment,  // 13 = minecraft:enchantment
     Furnace,      // 14 = minecraft:furnace
     Grindstone,   // 15 = minecraft:grindstone
+    Hopper,       // 16 = minecraft:hopper
     ShulkerBox,   // 20 = minecraft:shulker_box
     EnderChest,   // 2 = minecraft:generic_9x3 (per-player persistent)
     Smithing,     // 21 = minecraft:smithing
@@ -30,6 +33,8 @@ impl MenuKind {
             Self::Player => None,
             Self::Chest | Self::EnderChest => Some(2),
             Self::DoubleChest => Some(5),
+            Self::Generic3x3 => Some(6),
+            Self::Crafter => Some(7),
             Self::Anvil => Some(8),
             Self::Beacon => Some(9),
             Self::BlastFurnace => Some(10),
@@ -38,6 +43,7 @@ impl MenuKind {
             Self::Enchantment => Some(13),
             Self::Furnace => Some(14),
             Self::Grindstone => Some(15),
+            Self::Hopper => Some(16),
             Self::ShulkerBox => Some(20),
             Self::Smithing => Some(21),
             Self::Smoker => Some(22),
@@ -50,6 +56,8 @@ impl MenuKind {
             Self::Chest => "Chest",
             Self::EnderChest => "Ender Chest",
             Self::DoubleChest => "Large Chest",
+            Self::Generic3x3 => "Dispenser",
+            Self::Crafter => "Crafter",
             Self::Anvil => "Repair & Name",
             Self::Beacon => "Beacon",
             Self::BlastFurnace => "Blast Furnace",
@@ -58,6 +66,7 @@ impl MenuKind {
             Self::Enchantment => "Enchant",
             Self::Furnace => "Furnace",
             Self::Grindstone => "Repair & Disenchant",
+            Self::Hopper => "Item Hopper",
             Self::ShulkerBox => "Shulker Box",
             Self::Smithing => "Upgrade Gear",
             Self::Smoker => "Smoker",
@@ -70,6 +79,8 @@ impl MenuKind {
             Self::Crafting => 46, // 0 out, 1..10 craft, 10..37 main, 37..46 hotbar
             Self::Chest | Self::EnderChest | Self::ShulkerBox => 63, // 0..27 box, 27..54 main, 54..63 hotbar
             Self::DoubleChest => 90, // 0..54 chest, 54..81 main, 81..90 hotbar
+            Self::Generic3x3 | Self::Crafter => 45, // 0..9 grid, 9..36 main, 36..45 hotbar
+            Self::Hopper => 41,      // 0..5 hopper, 5..32 main, 32..41 hotbar
             Self::Beacon => 37,      // 0 payment, 1..28 main, 28..37 hotbar
             Self::Enchantment => 38, // 0 item, 1 lapis, 2..29 main, 29..38 hotbar
             Self::BrewingStand => 41, // 0..3 bottles, 3 reagent, 4 fuel, 5..32 main, 32..41 hotbar
@@ -86,6 +97,8 @@ impl MenuKind {
             Self::Crafting => 10,
             Self::Chest | Self::EnderChest | Self::ShulkerBox => 27,
             Self::DoubleChest => 54,
+            Self::Generic3x3 | Self::Crafter => 9,
+            Self::Hopper => 5,
             Self::Beacon => 1,
             Self::Enchantment => 2,
             Self::BrewingStand => 5,
@@ -703,6 +716,28 @@ impl<'a> WindowSlotView<'a> {
                     ItemStack::EMPTY
                 }
             }
+            MenuKind::Generic3x3 | MenuKind::Crafter => {
+                if slot < 9 {
+                    self.container_slots.get(slot).copied().unwrap_or_default()
+                } else if slot < 36 {
+                    self.player_inv.main[slot - 9 + 9]
+                } else if slot < 45 {
+                    self.player_inv.main[slot - 36]
+                } else {
+                    ItemStack::EMPTY
+                }
+            }
+            MenuKind::Hopper => {
+                if slot < 5 {
+                    self.container_slots.get(slot).copied().unwrap_or_default()
+                } else if slot < 32 {
+                    self.player_inv.main[slot - 5 + 9]
+                } else if slot < 41 {
+                    self.player_inv.main[slot - 32]
+                } else {
+                    ItemStack::EMPTY
+                }
+            }
             MenuKind::Beacon => {
                 if slot == 0 {
                     self.container_slots.first().copied().unwrap_or_default()
@@ -808,6 +843,28 @@ impl<'a> WindowSlotView<'a> {
                     self.player_inv.main[slot - 54 + 9] = val;
                 } else if slot < 90 {
                     self.player_inv.main[slot - 81] = val;
+                }
+            }
+            MenuKind::Generic3x3 | MenuKind::Crafter => {
+                if slot < 9 {
+                    if let Some(s) = self.container_slots.get_mut(slot) {
+                        *s = val;
+                    }
+                } else if slot < 36 {
+                    self.player_inv.main[slot - 9 + 9] = val;
+                } else if slot < 45 {
+                    self.player_inv.main[slot - 36] = val;
+                }
+            }
+            MenuKind::Hopper => {
+                if slot < 5 {
+                    if let Some(s) = self.container_slots.get_mut(slot) {
+                        *s = val;
+                    }
+                } else if slot < 32 {
+                    self.player_inv.main[slot - 5 + 9] = val;
+                } else if slot < 41 {
+                    self.player_inv.main[slot - 32] = val;
                 }
             }
             MenuKind::Beacon => {
@@ -1200,6 +1257,9 @@ impl<'a> WindowSlotView<'a> {
                         | MenuKind::DoubleChest
                         | MenuKind::EnderChest
                         | MenuKind::ShulkerBox
+                        | MenuKind::Generic3x3
+                        | MenuKind::Crafter
+                        | MenuKind::Hopper
                 ) {
                     self.move_into_range(cur, 0..cont_n)
                 } else if self.menu == MenuKind::Beacon {

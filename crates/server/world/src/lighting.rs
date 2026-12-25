@@ -103,6 +103,8 @@ fn light_opacity(state_id: u32) -> u8 {
                 | "comparator"
                 | "lever"
                 | "daylight_detector"
+                | "hopper"
+                | "piston_head"
                 | "lantern"
                 | "soul_lantern"
                 | "ladder"

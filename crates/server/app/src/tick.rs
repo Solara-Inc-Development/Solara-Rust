@@ -340,6 +340,91 @@ pub fn run_parallel_region_tick(
     for (dpos, bare, st) in rs_out.door_toggles {
         crate::sounds::broadcast_door_toggle_sound(state.world, bare, st, dpos);
     }
+
+    // Step automation blocks: pistons/sticky pistons, observers, hoppers, dispensers/droppers, crafters & note blocks
+    let auto_out = state.world.step_automation(&state.next_entity_id);
+    for ((wx, wy, wz), new_st) in auto_out.block_changes {
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::BLOCK_UPDATE,
+            encode_block_update(wx, wy, wz, new_st),
+        );
+    }
+    for eid in auto_out.despawned_items {
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::REMOVE_ENTITIES,
+            encode_remove_entities(&[eid]),
+        );
+    }
+    for ((wx, wy, wz), broken_st) in auto_out.dropped_blocks {
+        if let Some(binfo) = generated_blocks::block_by_state_id(broken_st)
+            && let Some((item_id, count)) = server_entity::block_survival_drop(binfo.name)
+        {
+            let drop_eid = state
+                .next_entity_id
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let drop = state.world.spawn_item_drop(
+                drop_eid,
+                item_id,
+                count,
+                [wx as f64 + 0.5, wy as f64 + 0.35, wz as f64 + 0.5],
+            );
+            state.world.broadcast_all(
+                generated_packets::play::clientbound::ADD_ENTITY,
+                encode_add_entity(
+                    drop.entity_id,
+                    drop.uuid,
+                    server_entity::WorldItemDrop::PROTOCOL_ENTITY_TYPE,
+                    drop.position,
+                    0.0,
+                    0.0,
+                ),
+            );
+        }
+    }
+    for (spos, item) in auto_out.spawned_items {
+        let drop_eid = state
+            .next_entity_id
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let drop = state
+            .world
+            .spawn_item_drop(drop_eid, item.item_id, item.count, spos);
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::ADD_ENTITY,
+            encode_add_entity(
+                drop.entity_id,
+                drop.uuid,
+                server_entity::WorldItemDrop::PROTOCOL_ENTITY_TYPE,
+                drop.position,
+                0.0,
+                0.0,
+            ),
+        );
+    }
+    for arrow in auto_out.spawned_arrows {
+        state.world.broadcast_all(
+            generated_packets::play::clientbound::ADD_ENTITY,
+            encode_add_entity(
+                arrow.entity_id,
+                arrow.uuid,
+                server_projectile::WorldArrow::PROTOCOL_ENTITY_TYPE,
+                arrow.position,
+                arrow.yaw_deg,
+                arrow.pitch_deg,
+            ),
+        );
+    }
+    for (ppos, extend) in auto_out.piston_sounds {
+        crate::sounds::broadcast_piston_sound(state.world, extend, ppos);
+    }
+    for (npos, inst, note) in auto_out.note_sounds {
+        crate::sounds::broadcast_note_block_sound(state.world, inst, note, npos);
+    }
+    for (dpos, failed, launch) in auto_out.dispenser_sounds {
+        crate::sounds::broadcast_dispenser_sound(state.world, failed, launch, dpos);
+    }
+    for (cpos, ok) in auto_out.crafter_sounds {
+        crate::sounds::broadcast_crafter_sound(state.world, ok, cpos);
+    }
     for ((wx, wy, wz), washed_st) in fluid_out.washed_drops {
         if let Some(binfo) = generated_blocks::block_by_state_id(washed_st)
             && let Some((item_id, count)) = server_entity::block_survival_drop(binfo.name)

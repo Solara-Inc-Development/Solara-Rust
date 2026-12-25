@@ -585,6 +585,129 @@ pub fn broadcast_torch_burnout_sound(world: &LiveWorld, pos: (i32, i32, i32)) {
     );
 }
 
+pub fn broadcast_piston_sound(world: &LiveWorld, extend: bool, pos: (i32, i32, i32)) {
+    let sid = if extend {
+        sound_id::BLOCK_PISTON_EXTEND
+    } else {
+        sound_id::BLOCK_PISTON_CONTRACT
+    };
+    broadcast_pos_sound(
+        world,
+        sid,
+        SoundSource::Blocks,
+        [pos.0 as f64 + 0.5, pos.1 as f64 + 0.5, pos.2 as f64 + 0.5],
+        0.5,
+        0.8,
+    );
+}
+
+pub fn broadcast_note_block_sound(
+    world: &LiveWorld,
+    instrument: &str,
+    note: u8,
+    pos: (i32, i32, i32),
+) {
+    let sid = match instrument {
+        "basedrum" => sound_id::BLOCK_NOTE_BLOCK_BASEDRUM,
+        "snare" => sound_id::BLOCK_NOTE_BLOCK_SNARE,
+        "hat" => sound_id::BLOCK_NOTE_BLOCK_HAT,
+        "bass" => sound_id::BLOCK_NOTE_BLOCK_BASS,
+        "bell" => sound_id::BLOCK_NOTE_BLOCK_BELL,
+        "flute" => sound_id::BLOCK_NOTE_BLOCK_FLUTE,
+        "chime" => sound_id::BLOCK_NOTE_BLOCK_CHIME,
+        "guitar" => sound_id::BLOCK_NOTE_BLOCK_GUITAR,
+        "xylophone" => sound_id::BLOCK_NOTE_BLOCK_XYLOPHONE,
+        "iron_xylophone" => sound_id::BLOCK_NOTE_BLOCK_IRON_XYLOPHONE,
+        "cow_bell" => sound_id::BLOCK_NOTE_BLOCK_COW_BELL,
+        "didgeridoo" => sound_id::BLOCK_NOTE_BLOCK_DIDGERIDOO,
+        "bit" => sound_id::BLOCK_NOTE_BLOCK_BIT,
+        "banjo" => sound_id::BLOCK_NOTE_BLOCK_BANJO,
+        "pling" => sound_id::BLOCK_NOTE_BLOCK_PLING,
+        _ => sound_id::BLOCK_NOTE_BLOCK_HARP,
+    };
+    let pitch = server_world::automation::note_block_pitch(note);
+    broadcast_pos_sound(
+        world,
+        sid,
+        SoundSource::Records,
+        [pos.0 as f64 + 0.5, pos.1 as f64 + 0.5, pos.2 as f64 + 0.5],
+        3.0,
+        pitch,
+    );
+}
+
+pub fn broadcast_dispenser_sound(
+    world: &LiveWorld,
+    failed: bool,
+    launch: bool,
+    pos: (i32, i32, i32),
+) {
+    let sid = if failed {
+        sound_id::BLOCK_DISPENSER_FAIL
+    } else if launch {
+        sound_id::BLOCK_DISPENSER_LAUNCH
+    } else {
+        sound_id::BLOCK_DISPENSER_DISPENSE
+    };
+    broadcast_pos_sound(
+        world,
+        sid,
+        SoundSource::Blocks,
+        [pos.0 as f64 + 0.5, pos.1 as f64 + 0.5, pos.2 as f64 + 0.5],
+        1.0,
+        if failed { 1.2 } else { 1.0 },
+    );
+}
+
+pub fn broadcast_crafter_sound(world: &LiveWorld, ok: bool, pos: (i32, i32, i32)) {
+    let sid = if ok {
+        sound_id::BLOCK_CRAFTER_CRAFT
+    } else {
+        sound_id::BLOCK_CRAFTER_FAIL
+    };
+    broadcast_pos_sound(
+        world,
+        sid,
+        SoundSource::Blocks,
+        [pos.0 as f64 + 0.5, pos.1 as f64 + 0.5, pos.2 as f64 + 0.5],
+        1.0,
+        1.0,
+    );
+}
+
+pub fn broadcast_music_disc_sound(world: &LiveWorld, disc_item_id: u32, pos: (i32, i32, i32)) {
+    use solara_data::generated_items::id as item_id;
+    let sid = match disc_item_id {
+        item_id::MUSIC_DISC_13 => sound_id::MUSIC_DISC_13,
+        item_id::MUSIC_DISC_CAT => sound_id::MUSIC_DISC_CAT,
+        item_id::MUSIC_DISC_BLOCKS => sound_id::MUSIC_DISC_BLOCKS,
+        item_id::MUSIC_DISC_CHIRP => sound_id::MUSIC_DISC_CHIRP,
+        item_id::MUSIC_DISC_FAR => sound_id::MUSIC_DISC_FAR,
+        item_id::MUSIC_DISC_MALL => sound_id::MUSIC_DISC_MALL,
+        item_id::MUSIC_DISC_MELLOHI => sound_id::MUSIC_DISC_MELLOHI,
+        item_id::MUSIC_DISC_STAL => sound_id::MUSIC_DISC_STAL,
+        item_id::MUSIC_DISC_STRAD => sound_id::MUSIC_DISC_STRAD,
+        item_id::MUSIC_DISC_WARD => sound_id::MUSIC_DISC_WARD,
+        item_id::MUSIC_DISC_11 => sound_id::MUSIC_DISC_11,
+        item_id::MUSIC_DISC_WAIT => sound_id::MUSIC_DISC_WAIT,
+        item_id::MUSIC_DISC_OTHERSIDE => sound_id::MUSIC_DISC_OTHERSIDE,
+        item_id::MUSIC_DISC_PIGSTEP => sound_id::MUSIC_DISC_PIGSTEP,
+        item_id::MUSIC_DISC_RELIC => sound_id::MUSIC_DISC_RELIC,
+        item_id::MUSIC_DISC_5 => sound_id::MUSIC_DISC_5,
+        item_id::MUSIC_DISC_CREATOR => sound_id::MUSIC_DISC_CREATOR,
+        item_id::MUSIC_DISC_PRECIPICE => sound_id::MUSIC_DISC_PRECIPICE,
+        _ => return,
+    };
+    broadcast_pos_sound(
+        world,
+        sid,
+        SoundSource::Records,
+        [pos.0 as f64 + 0.5, pos.1 as f64 + 0.5, pos.2 as f64 + 0.5],
+        4.0,
+        1.0,
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

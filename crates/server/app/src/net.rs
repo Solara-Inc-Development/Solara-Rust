@@ -4120,6 +4120,11 @@ async fn handle_play(
                                         "minecraft:grindstone" => Some(MenuKind::Grindstone),
                                         "minecraft:smithing_table" => Some(MenuKind::Smithing),
                                         "minecraft:beacon" => Some(MenuKind::Beacon),
+                                        "minecraft:dispenser" | "minecraft:dropper" => {
+                                            Some(MenuKind::Generic3x3)
+                                        }
+                                        "minecraft:crafter" => Some(MenuKind::Crafter),
+                                        "minecraft:hopper" => Some(MenuKind::Hopper),
                                         _ => None,
                                     }
                                 } else {
@@ -4404,6 +4409,106 @@ async fn handle_play(
                                         .await?;
                                     } else {
                                         send_chat(conn, "[Bed] Respawn point set!").await?;
+                                    }
+                                    conn.send_packet(
+                                        s2c::BLOCK_CHANGED_ACK,
+                                        &encode_block_changed_ack(use_pkt.sequence),
+                                    )
+                                    .await?;
+                                    continue;
+                                } else if !is_sneaking
+                                    && let Some((nst, inst, note)) = state
+                                        .world
+                                        .tune_and_play_note_block(use_pkt.pos, clicked_state)
+                                {
+                                    state.world.broadcast_all(
+                                        s2c::BLOCK_UPDATE,
+                                        encode_block_update(
+                                            use_pkt.pos.0,
+                                            use_pkt.pos.1,
+                                            use_pkt.pos.2,
+                                            nst,
+                                        ),
+                                    );
+                                    crate::sounds::broadcast_note_block_sound(
+                                        state.world,
+                                        inst,
+                                        note,
+                                        use_pkt.pos,
+                                    );
+                                    conn.send_packet(
+                                        s2c::BLOCK_CHANGED_ACK,
+                                        &encode_block_changed_ack(use_pkt.sequence),
+                                    )
+                                    .await?;
+                                    continue;
+                                } else if !is_sneaking
+                                    && server_world::automation::is_jukebox(clicked_state)
+                                    && let Some((jst, inserted_disc, ejected_disc)) = {
+                                        let held_id = state
+                                            .world
+                                            .mutate_player(entity_id, |p| p.inventory.main[held_slot].item_id)
+                                            .unwrap_or(0);
+                                        state.world.interact_jukebox(use_pkt.pos, clicked_state, held_id)
+                                    }
+                                {
+                                    state.world.broadcast_all(
+                                        s2c::BLOCK_UPDATE,
+                                        encode_block_update(
+                                            use_pkt.pos.0,
+                                            use_pkt.pos.1,
+                                            use_pkt.pos.2,
+                                            jst,
+                                        ),
+                                    );
+                                    if let Some(disc_id) = inserted_disc {
+                                        if game_mode == GameMode::Survival
+                                            && let Some(inv_after) =
+                                                state.world.mutate_player(entity_id, |p| {
+                                                    let _ = p.inventory.consume_slot(held_slot, 1);
+                                                    p.inventory.clone()
+                                                })
+                                        {
+                                            sync_player_inventory(conn, &inv_after).await?;
+                                        }
+                                        crate::sounds::broadcast_music_disc_sound(
+                                            state.world,
+                                            disc_id,
+                                            use_pkt.pos,
+                                        );
+                                    }
+                                    if let Some(disc_stack) = ejected_disc {
+                                        let drop_eid =
+                                            state.next_entity_id.fetch_add(1, Ordering::Relaxed);
+                                        let drop = state.world.spawn_item_drop(
+                                            drop_eid,
+                                            disc_stack.item_id,
+                                            disc_stack.count,
+                                            [
+                                                use_pkt.pos.0 as f64 + 0.5,
+                                                use_pkt.pos.1 as f64 + 1.1,
+                                                use_pkt.pos.2 as f64 + 0.5,
+                                            ],
+                                        );
+                                        state.world.broadcast_all(
+                                            s2c::ADD_ENTITY,
+                                            encode_add_entity(
+                                                drop.entity_id,
+                                                drop.uuid,
+                                                server_entity::WorldItemDrop::PROTOCOL_ENTITY_TYPE,
+                                                drop.position,
+                                                0.0,
+                                                0.0,
+                                            ),
+                                        );
+                                    }
+                                    for (wpos, wst) in
+                                        state.world.notify_redstone_update(use_pkt.pos)
+                                    {
+                                        state.world.broadcast_all(
+                                            s2c::BLOCK_UPDATE,
+                                            encode_block_update(wpos.0, wpos.1, wpos.2, wst),
+                                        );
                                     }
                                     conn.send_packet(
                                         s2c::BLOCK_CHANGED_ACK,

@@ -127,6 +127,9 @@ pub enum ContainerMenuKind {
     Crafting,
     Chest,
     DoubleChest,
+    Generic3x3,
+    Crafter,
+    Hopper,
     Furnace,
     Smoker,
     BlastFurnace,
@@ -147,6 +150,8 @@ impl ContainerMenuKind {
         match id {
             2 => Some(Self::Chest),
             5 => Some(Self::DoubleChest),
+            6 => Some(Self::Generic3x3),
+            7 => Some(Self::Crafter),
             8 => Some(Self::Anvil),
             9 => Some(Self::Beacon),
             10 => Some(Self::BlastFurnace),
@@ -155,6 +160,7 @@ impl ContainerMenuKind {
             13 => Some(Self::Enchantment),
             14 => Some(Self::Furnace),
             15 => Some(Self::Grindstone),
+            16 => Some(Self::Hopper),
             20 => Some(Self::ShulkerBox),
             21 => Some(Self::Smithing),
             22 => Some(Self::Smoker),
@@ -167,6 +173,8 @@ impl ContainerMenuKind {
             Self::Player | Self::Crafting => 46,
             Self::Chest | Self::ShulkerBox => 63,
             Self::DoubleChest => 90,
+            Self::Generic3x3 | Self::Crafter => 45,
+            Self::Hopper => 41,
             Self::Beacon => 37,
             Self::Enchantment => 38,
             Self::BrewingStand => 41,
@@ -443,6 +451,32 @@ pub fn container_slot_rects(sw: f32, sh: f32, menu: ContainerMenuKind) -> Vec<(u
             out.push((2, [gx + 250.0, cy, cell, cell])); // output
             py + 168.0
         }
+        ContainerMenuKind::Generic3x3 | ContainerMenuKind::Crafter => {
+            let cy = py + 36.0;
+            let gx0 = gx + 120.0;
+            for row in 0..3usize {
+                for col in 0..3usize {
+                    out.push((
+                        row * 3 + col,
+                        [
+                            gx0 + (col as f32) * (cell + gap),
+                            cy + (row as f32) * (cell + gap),
+                            cell,
+                            cell,
+                        ],
+                    ));
+                }
+            }
+            cy + 3.0 * (cell + gap) + 12.0
+        }
+        ContainerMenuKind::Hopper => {
+            let cy = py + 76.0;
+            let hx0 = gx + 80.0;
+            for col in 0..5usize {
+                out.push((col, [hx0 + (col as f32) * (cell + gap), cy, cell, cell]));
+            }
+            py + 168.0
+        }
         ContainerMenuKind::Beacon => {
             out.push((0, [gx + 158.0, py + 122.0, cell, cell])); // payment ingot/gem
             py + 168.0
@@ -548,6 +582,8 @@ pub fn container_slot_rects(sw: f32, sh: f32, menu: ContainerMenuKind) -> Vec<(u
         ContainerMenuKind::Crafting => 10,
         ContainerMenuKind::Chest | ContainerMenuKind::ShulkerBox => 27,
         ContainerMenuKind::DoubleChest => 54,
+        ContainerMenuKind::Generic3x3 | ContainerMenuKind::Crafter => 9,
+        ContainerMenuKind::Hopper => 5,
         ContainerMenuKind::Beacon => 1,
         ContainerMenuKind::Enchantment => 2,
         ContainerMenuKind::Smithing => 4,

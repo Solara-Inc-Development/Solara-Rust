@@ -2,6 +2,7 @@
 //! and generated MC 26.3 block tables.
 
 pub mod anvil;
+pub mod automation;
 pub mod biomes;
 pub mod end;
 pub mod farming;

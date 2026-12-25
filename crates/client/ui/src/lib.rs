@@ -200,6 +200,18 @@ mod tests {
             container_slot_rects(1280.0, 720.0, ContainerMenuKind::Beacon).len(),
             37
         );
+        assert_eq!(
+            container_slot_rects(1280.0, 720.0, ContainerMenuKind::Generic3x3).len(),
+            45
+        );
+        assert_eq!(
+            container_slot_rects(1280.0, 720.0, ContainerMenuKind::Crafter).len(),
+            45
+        );
+        assert_eq!(
+            container_slot_rects(1280.0, 720.0, ContainerMenuKind::Hopper).len(),
+            41
+        );
         let mut trimmed = model.inventory_slots[0];
         trimmed.trim = Some((4, 10)); // gold silence
         model.boss_bars = vec![BossBarView {

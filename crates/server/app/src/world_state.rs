@@ -24,6 +24,12 @@ use server_protocol::config_play::{Difficulty, GameMode};
 use server_protocol::packets::ProfileProperty;
 use server_protocol::survival::WireItemStack;
 use server_world::anvil::{AnvilRegion, region_coords, region_file_path};
+use server_world::automation::{
+    Dir6, HOPPER_TRANSFER_COOLDOWN, OBSERVER_PULSE_TICKS, crafter_front_dir, is_crafter,
+    is_dispenser, is_dropper, is_hopper, is_jukebox, is_note_block, is_observer, is_piston,
+    is_sticky_piston, note_block_instrument_from_below, piston_should_extend,
+    solve_piston_structure,
+};
 use server_world::end::{
     END_GATEWAY_POS, EndGenerator, OUTER_END_ARRIVAL_POS, build_end_gateway_ops,
     build_exit_portal_ops, build_obsidian_spawn_platform_ops, end_crystal_spawn_positions,
@@ -316,6 +322,44 @@ pub struct RedstoneWorldTickOutcome {
     pub door_toggles: Vec<((i32, i32, i32), &'static str, u32)>,
 }
 
+#[derive(Debug, Default)]
+pub struct AutomationTickOutcome {
+    pub block_changes: Vec<((i32, i32, i32), u32)>,
+    pub dropped_blocks: Vec<((i32, i32, i32), u32)>,
+    pub spawned_items: Vec<([f64; 3], ItemStack)>,
+    pub spawned_arrows: Vec<WorldArrow>,
+    pub piston_sounds: Vec<((i32, i32, i32), bool)>,
+    pub note_sounds: Vec<((i32, i32, i32), &'static str, u8)>,
+    pub dispenser_sounds: Vec<((i32, i32, i32), bool, bool)>,
+    pub crafter_sounds: Vec<((i32, i32, i32), bool)>,
+    pub despawned_items: Vec<i32>,
+}
+
+#[derive(Debug, Clone)]
+pub struct HopperBlockEntity {
+    pub slots: [ItemStack; 5],
+    pub transfer_cooldown: u8,
+}
+
+impl Default for HopperBlockEntity {
+    fn default() -> Self {
+        Self {
+            slots: [ItemStack::EMPTY; 5],
+            transfer_cooldown: 0,
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+struct AutomationTracker {
+    pistons: HashSet<(i32, i32, i32)>,
+    observers: HashMap<(i32, i32, i32), (u32, u64)>, // (last_watched_state, pulse_off_tick)
+    hoppers: HashSet<(i32, i32, i32)>,
+    dispensers: HashSet<(i32, i32, i32)>,
+    crafters: HashSet<(i32, i32, i32)>,
+    note_blocks: HashSet<(i32, i32, i32)>,
+}
+
 #[derive(Debug, Clone)]
 pub struct BrewingSyncUpdate {
     pub player_id: i32,
@@ -406,6 +450,11 @@ pub struct LiveWorld {
     brewing_stands: RwLock<HashMap<(i32, i32, i32), BrewingStandBlockEntity>>,
     beacons: RwLock<HashMap<(i32, i32, i32), BeaconBlockEntity>>,
     shulker_boxes: RwLock<HashMap<(i32, i32, i32), [ItemStack; 27]>>,
+    hoppers: RwLock<HashMap<(i32, i32, i32), HopperBlockEntity>>,
+    dispensers: RwLock<HashMap<(i32, i32, i32), [ItemStack; 9]>>,
+    crafters: RwLock<HashMap<(i32, i32, i32), [ItemStack; 9]>>,
+    jukeboxes: RwLock<HashMap<(i32, i32, i32), u32>>,
+    automation: std::sync::Mutex<AutomationTracker>,
     fireballs: RwLock<Vec<WorldFireball>>,
     eyes_of_ender: RwLock<Vec<WorldEyeOfEnder>>,
     ender_pearls: RwLock<Vec<WorldEnderPearl>>,
@@ -588,6 +637,11 @@ impl LiveWorld {
             brewing_stands: RwLock::new(HashMap::new()),
             beacons: RwLock::new(HashMap::new()),
             shulker_boxes: RwLock::new(HashMap::new()),
+            hoppers: RwLock::new(HashMap::new()),
+            dispensers: RwLock::new(HashMap::new()),
+            crafters: RwLock::new(HashMap::new()),
+            jukeboxes: RwLock::new(HashMap::new()),
+            automation: std::sync::Mutex::new(AutomationTracker::default()),
             fireballs: RwLock::new(Vec::new()),
             eyes_of_ender: RwLock::new(Vec::new()),
             ender_pearls: RwLock::new(Vec::new()),
@@ -1049,6 +1103,23 @@ impl LiveWorld {
                 sb.iter().map(|s| (u32::from(s.count), 64)),
             ));
         }
+        if let Some(h) = self.hoppers.read().expect("hoppers lock").get(&pos) {
+            return Some(comparator_level_from_slots(
+                h.slots.iter().map(|s| (u32::from(s.count), 64)),
+            ));
+        }
+        if let Some(d) = self.dispensers.read().expect("dispensers lock").get(&pos) {
+            return Some(comparator_level_from_slots(
+                d.iter().map(|s| (u32::from(s.count), 64)),
+            ));
+        }
+        if let Some(c) = self.crafters.read().expect("crafters lock").get(&pos) {
+            let filled = c.iter().filter(|s| !s.is_empty()).count() as u8;
+            return Some(filled);
+        }
+        if let Some(&disc_id) = self.jukeboxes.read().expect("jukeboxes lock").get(&pos) {
+            return Some(((disc_id % 15) as u8).max(1));
+        }
         None
     }
 
@@ -1072,6 +1143,53 @@ impl LiveWorld {
             }
         }
         let cmp_snapshot = {
+            let mut auto = self.automation.lock().expect("automation lock");
+            for dx in -1i32..=1 {
+                for dy in -1i32..=1 {
+                    for dz in -1i32..=1 {
+                        let p = (pos.0 + dx, pos.1 + dy, pos.2 + dz);
+                        let st = self.get_block(p.0, p.1, p.2);
+                        if is_piston(st) {
+                            auto.pistons.insert(p);
+                        } else {
+                            auto.pistons.remove(&p);
+                        }
+                        if is_observer(st) {
+                            auto.observers.entry(p).or_insert_with(|| {
+                                let watched = generated_blocks::state_property(st, "facing")
+                                    .and_then(Dir6::parse)
+                                    .map(|d| d.offset_pos(p))
+                                    .map(|wp| self.get_block(wp.0, wp.1, wp.2))
+                                    .unwrap_or(0);
+                                (watched, 0)
+                            });
+                        } else {
+                            auto.observers.remove(&p);
+                        }
+                        if is_hopper(st) {
+                            auto.hoppers.insert(p);
+                        } else {
+                            auto.hoppers.remove(&p);
+                        }
+                        if is_dispenser(st) || is_dropper(st) {
+                            auto.dispensers.insert(p);
+                        } else {
+                            auto.dispensers.remove(&p);
+                        }
+                        if is_crafter(st) {
+                            auto.crafters.insert(p);
+                        } else {
+                            auto.crafters.remove(&p);
+                        }
+                        if is_note_block(st) {
+                            auto.note_blocks.insert(p);
+                        } else {
+                            auto.note_blocks.remove(&p);
+                        }
+                    }
+                }
+            }
+            drop(auto);
             let mut rs = self.redstone.lock().expect("redstone lock");
             rs.register_if_tracked(pos, cur_st);
             rs.schedule_around(pos, now, &|x, y, z| self.get_block(x, y, z));
@@ -1285,6 +1403,639 @@ impl LiveWorld {
         out
     }
 
+    /// Attempts to insert a single item into any container block entity at `pos`.
+    /// Returns `true` if inserted successfully.
+    fn try_insert_one_into_container(&self, pos: (i32, i32, i32), item: ItemStack) -> bool {
+        if item.is_empty() {
+            return false;
+        }
+        let one = item.with_count(1);
+        let max_s = one.max_stack_size();
+        let insert_slice = |slots: &mut [ItemStack]| -> bool {
+            for s in slots.iter_mut() {
+                if s.item_id == one.item_id
+                    && s.damage == one.damage
+                    && s.potion_id == one.potion_id
+                    && s.count < max_s
+                {
+                    s.count += 1;
+                    return true;
+                }
+            }
+            for s in slots.iter_mut() {
+                if s.is_empty() {
+                    *s = one;
+                    return true;
+                }
+            }
+            false
+        };
+        if let Some(c) = self.chests.write().expect("chests lock").get_mut(&pos) {
+            return insert_slice(&mut c.slots);
+        }
+        if let Some(h) = self.hoppers.write().expect("hoppers lock").get_mut(&pos) {
+            return insert_slice(&mut h.slots);
+        }
+        if let Some(d) = self
+            .dispensers
+            .write()
+            .expect("dispensers lock")
+            .get_mut(&pos)
+        {
+            return insert_slice(d);
+        }
+        if let Some(cr) = self.crafters.write().expect("crafters lock").get_mut(&pos) {
+            return insert_slice(cr);
+        }
+        if let Some(sb) = self
+            .shulker_boxes
+            .write()
+            .expect("shulker_boxes lock")
+            .get_mut(&pos)
+        {
+            return insert_slice(sb);
+        }
+        if let Some(f) = self.furnaces.write().expect("furnaces lock").get_mut(&pos) {
+            if f.input.is_empty() {
+                f.input = one;
+                return true;
+            }
+            if f.input.item_id == one.item_id && f.input.count < max_s {
+                f.input.count += 1;
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Attempts to extract a single item from any container block entity at `pos`.
+    fn try_extract_one_from_container(&self, pos: (i32, i32, i32)) -> Option<ItemStack> {
+        let take_slice = |slots: &mut [ItemStack]| -> Option<ItemStack> {
+            for s in slots.iter_mut() {
+                if !s.is_empty() {
+                    let one = s.with_count(1);
+                    s.count -= 1;
+                    if s.count == 0 {
+                        *s = ItemStack::EMPTY;
+                    }
+                    return Some(one);
+                }
+            }
+            None
+        };
+        if let Some(c) = self.chests.write().expect("chests lock").get_mut(&pos) {
+            return take_slice(&mut c.slots);
+        }
+        if let Some(h) = self.hoppers.write().expect("hoppers lock").get_mut(&pos) {
+            return take_slice(&mut h.slots);
+        }
+        if let Some(d) = self
+            .dispensers
+            .write()
+            .expect("dispensers lock")
+            .get_mut(&pos)
+        {
+            return take_slice(d);
+        }
+        if let Some(cr) = self.crafters.write().expect("crafters lock").get_mut(&pos) {
+            return take_slice(cr);
+        }
+        if let Some(sb) = self
+            .shulker_boxes
+            .write()
+            .expect("shulker_boxes lock")
+            .get_mut(&pos)
+        {
+            return take_slice(sb);
+        }
+        if let Some(f) = self.furnaces.write().expect("furnaces lock").get_mut(&pos)
+            && !f.output.is_empty()
+        {
+            let one = f.output.with_count(1);
+            f.output.count -= 1;
+            if f.output.count == 0 {
+                f.output = ItemStack::EMPTY;
+            }
+            return Some(one);
+        }
+        None
+    }
+
+    /// Tunes a `note_block` (`0..=24 -> 0`), updates its instrument from the block beneath, and returns `(new_state, instrument, note)`.
+    pub fn tune_and_play_note_block(
+        &self,
+        pos: (i32, i32, i32),
+        state_id: u32,
+    ) -> Option<(u32, &'static str, u8)> {
+        if !is_note_block(state_id) {
+            return None;
+        }
+        let cur_note = generated_blocks::state_property(state_id, "note")
+            .and_then(|v| v.parse::<u8>().ok())
+            .unwrap_or(0);
+        let next_note = (cur_note + 1) % 25;
+        let below = self.get_block(pos.0, pos.1 - 1, pos.2);
+        let inst = note_block_instrument_from_below(below);
+        let note_str = [
+            "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15",
+            "16", "17", "18", "19", "20", "21", "22", "23", "24",
+        ][usize::from(next_note)];
+        let ns = generated_blocks::with_state_property(state_id, "instrument", inst)
+            .and_then(|s| generated_blocks::with_state_property(s, "note", note_str))?;
+        self.set_block(pos.0, pos.1, pos.2, ns);
+        self.automation
+            .lock()
+            .expect("automation lock")
+            .note_blocks
+            .insert(pos);
+        Some((ns, inst, next_note))
+    }
+
+    /// Inserts or ejects a music disc from a `jukebox`. Returns `(new_state, Option<inserted_disc_id>, Option<ejected_disc_item>)`.
+    pub fn interact_jukebox(
+        &self,
+        pos: (i32, i32, i32),
+        state_id: u32,
+        held_item_id: u32,
+    ) -> Option<(u32, Option<u32>, Option<ItemStack>)> {
+        if !is_jukebox(state_id) {
+            return None;
+        }
+        let mut jguard = self.jukeboxes.write().expect("jukeboxes lock");
+        if let Some(prev_disc) = jguard.remove(&pos) {
+            let ns = generated_blocks::with_state_property(state_id, "has_record", "false")?;
+            self.set_block(pos.0, pos.1, pos.2, ns);
+            return Some((ns, None, Some(ItemStack::new(prev_disc, 1))));
+        }
+        let key = solara_data::generated_items::by_id(held_item_id)?.key;
+        if !key.starts_with("minecraft:music_disc_") {
+            return None;
+        }
+        jguard.insert(pos, held_item_id);
+        let ns = generated_blocks::with_state_property(state_id, "has_record", "true")?;
+        self.set_block(pos.0, pos.1, pos.2, ns);
+        Some((ns, Some(held_item_id), None))
+    }
+
+    /// Steps active pistons, observers, hoppers, dispensers, droppers, crafters, and redstone-powered note blocks.
+    pub fn step_automation(
+        &self,
+        next_eid: &std::sync::atomic::AtomicI32,
+    ) -> AutomationTickOutcome {
+        let mut out = AutomationTickOutcome::default();
+        let now = self.game_time.load(Ordering::Relaxed).max(0) as u64;
+        let cmp_snapshot = self
+            .redstone
+            .lock()
+            .expect("redstone lock")
+            .comparator_power
+            .clone();
+        let air = generated_blocks::default_state::AIR;
+        let mut dirty_notify = Vec::new();
+
+        let (obs_list, piston_list, hopper_list, disp_list, craft_list, note_list) = {
+            let auto = self.automation.lock().expect("automation lock");
+            (
+                auto.observers.keys().copied().collect::<Vec<_>>(),
+                auto.pistons.iter().copied().collect::<Vec<_>>(),
+                auto.hoppers.iter().copied().collect::<Vec<_>>(),
+                auto.dispensers.iter().copied().collect::<Vec<_>>(),
+                auto.crafters.iter().copied().collect::<Vec<_>>(),
+                auto.note_blocks.iter().copied().collect::<Vec<_>>(),
+            )
+        };
+
+        // 1. Observers (`1`-redstone-tick pulse on watched block state change)
+        for opos in obs_list {
+            let ost = self.get_block(opos.0, opos.1, opos.2);
+            if !is_observer(ost) {
+                self.automation
+                    .lock()
+                    .expect("automation lock")
+                    .observers
+                    .remove(&opos);
+                continue;
+            }
+            let Some(facing) =
+                generated_blocks::state_property(ost, "facing").and_then(Dir6::parse)
+            else {
+                continue;
+            };
+            let wpos = facing.offset_pos(opos);
+            let wst = self.get_block(wpos.0, wpos.1, wpos.2);
+            let powered = generated_blocks::state_property(ost, "powered") == Some("true");
+            let mut turn_on = false;
+            let mut turn_off = false;
+            {
+                let mut auto = self.automation.lock().expect("automation lock");
+                if let Some((last_w, off_tick)) = auto.observers.get_mut(&opos) {
+                    if *last_w != wst && !powered {
+                        *last_w = wst;
+                        *off_tick = now + OBSERVER_PULSE_TICKS;
+                        turn_on = true;
+                    } else if powered && now >= *off_tick {
+                        *last_w = wst;
+                        turn_off = true;
+                    } else {
+                        *last_w = wst;
+                    }
+                }
+            }
+            if turn_on || turn_off {
+                let p_str = if turn_on { "true" } else { "false" };
+                if let Some(ns) = generated_blocks::with_state_property(ost, "powered", p_str)
+                    && self.set_block(opos.0, opos.1, opos.2, ns)
+                {
+                    out.block_changes.push((opos, ns));
+                    dirty_notify.push(opos);
+                }
+            }
+        }
+
+        // 2. Pistons & Sticky Pistons (12-block solver + slime/honey stickiness)
+        for ppos in piston_list {
+            let pst = self.get_block(ppos.0, ppos.1, ppos.2);
+            if !is_piston(pst) {
+                self.automation
+                    .lock()
+                    .expect("automation lock")
+                    .pistons
+                    .remove(&ppos);
+                continue;
+            }
+            let Some(facing) =
+                generated_blocks::state_property(pst, "facing").and_then(Dir6::parse)
+            else {
+                continue;
+            };
+            let extended = generated_blocks::state_property(pst, "extended") == Some("true");
+            let want_ext = piston_should_extend(
+                ppos,
+                facing,
+                &|x, y, z| self.get_block(x, y, z),
+                &cmp_snapshot,
+            );
+            if want_ext == extended {
+                continue;
+            }
+            let sticky = is_sticky_piston(pst);
+            if let Some(plan) =
+                solve_piston_structure(ppos, facing, want_ext, sticky, &|x, y, z| {
+                    self.get_block(x, y, z)
+                })
+            {
+                for (dpos, dst) in plan.destroyed {
+                    if self.set_block(dpos.0, dpos.1, dpos.2, air) {
+                        out.block_changes.push((dpos, air));
+                        out.dropped_blocks.push((dpos, dst));
+                        dirty_notify.push(dpos);
+                    }
+                }
+                for (from, to, mst) in plan.moved {
+                    let _ = self.set_block(from.0, from.1, from.2, air);
+                    let _ = self.set_block(to.0, to.1, to.2, mst);
+                    out.block_changes.push((from, air));
+                    out.block_changes.push((to, mst));
+                    dirty_notify.push(from);
+                    dirty_notify.push(to);
+                }
+                for (epos, est) in plan.piston_edits {
+                    if self.set_block(epos.0, epos.1, epos.2, est) {
+                        out.block_changes.push((epos, est));
+                        dirty_notify.push(epos);
+                    }
+                }
+                out.piston_sounds.push((ppos, want_ext));
+            }
+        }
+
+        // 3. Hoppers (8-tick transfer cooldown, redstone lock, pull/pickup & push)
+        for hpos in hopper_list {
+            let hst = self.get_block(hpos.0, hpos.1, hpos.2);
+            if !is_hopper(hst) {
+                self.automation
+                    .lock()
+                    .expect("automation lock")
+                    .hoppers
+                    .remove(&hpos);
+                continue;
+            }
+            let powered = server_world::redstone::received_power(
+                hpos,
+                false,
+                &|x, y, z| self.get_block(x, y, z),
+                &cmp_snapshot,
+            ) > 0;
+            let enabled = !powered;
+            let cur_en = generated_blocks::state_property(hst, "enabled") != Some("false");
+            if cur_en != enabled
+                && let Some(ns) = generated_blocks::with_state_property(
+                    hst,
+                    "enabled",
+                    if enabled { "true" } else { "false" },
+                )
+                && self.set_block(hpos.0, hpos.1, hpos.2, ns)
+            {
+                out.block_changes.push((hpos, ns));
+            }
+            if !enabled {
+                continue;
+            }
+            let ready = {
+                let mut hguard = self.hoppers.write().expect("hoppers lock");
+                let h = hguard.entry(hpos).or_default();
+                if h.transfer_cooldown > 0 {
+                    h.transfer_cooldown -= 1;
+                    false
+                } else {
+                    true
+                }
+            };
+            if !ready {
+                continue;
+            }
+            let mut moved_any = false;
+            // Push 1 item toward facing container
+            if let Some(facing) =
+                generated_blocks::state_property(hst, "facing").and_then(Dir6::parse)
+            {
+                let target = facing.offset_pos(hpos);
+                let cand = {
+                    let hguard = self.hoppers.read().expect("hoppers lock");
+                    hguard.get(&hpos).and_then(|h| {
+                        h.slots
+                            .iter()
+                            .enumerate()
+                            .find(|(_, s)| !s.is_empty())
+                            .map(|(i, s)| (i, *s))
+                    })
+                };
+                if let Some((slot_idx, st)) = cand
+                    && self.try_insert_one_into_container(target, st)
+                {
+                    let mut hguard = self.hoppers.write().expect("hoppers lock");
+                    if let Some(h) = hguard.get_mut(&hpos) {
+                        h.slots[slot_idx].count = h.slots[slot_idx].count.saturating_sub(1);
+                        if h.slots[slot_idx].count == 0 {
+                            h.slots[slot_idx] = ItemStack::EMPTY;
+                        }
+                    }
+                    moved_any = true;
+                    dirty_notify.push(target);
+                }
+            }
+            // Pull 1 item from container directly above
+            let above = (hpos.0, hpos.1 + 1, hpos.2);
+            if let Some(pulled) = self.try_extract_one_from_container(above) {
+                if !self.try_insert_one_into_container(hpos, pulled) {
+                    let _ = self.try_insert_one_into_container(above, pulled);
+                } else {
+                    moved_any = true;
+                    dirty_notify.push(above);
+                }
+            } else {
+                // Otherwise pick up 1 floating item drop sitting on top of the hopper
+                let picked = {
+                    let mut ig = self.item_drops.write().expect("item_drops lock");
+                    let found = ig.iter().find_map(|(&eid, d)| {
+                        let dx = d.position[0] - (hpos.0 as f64 + 0.5);
+                        let dy = d.position[1] - (hpos.1 as f64 + 1.0);
+                        let dz = d.position[2] - (hpos.2 as f64 + 0.5);
+                        (dx.abs() < 0.65 && dz.abs() < 0.65 && (-0.5..=0.75).contains(&dy))
+                            .then_some((eid, ItemStack::new(d.item_id, d.count)))
+                    });
+                    if let Some((eid, stack)) = found {
+                        if self.try_insert_one_into_container(hpos, stack) {
+                            if let Some(d) = ig.get_mut(&eid) {
+                                d.count = d.count.saturating_sub(1);
+                                if d.count == 0 {
+                                    ig.remove(&eid);
+                                    out.despawned_items.push(eid);
+                                }
+                            }
+                            true
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
+                    }
+                };
+                if picked {
+                    moved_any = true;
+                }
+            }
+            if moved_any {
+                let mut hguard = self.hoppers.write().expect("hoppers lock");
+                hguard.entry(hpos).or_default().transfer_cooldown = HOPPER_TRANSFER_COOLDOWN;
+                dirty_notify.push(hpos);
+            }
+        }
+
+        // 4. Dispensers & Droppers (rising-edge redstone trigger)
+        for dpos in disp_list {
+            let dst = self.get_block(dpos.0, dpos.1, dpos.2);
+            let is_disp = is_dispenser(dst);
+            if !is_disp && !is_dropper(dst) {
+                self.automation
+                    .lock()
+                    .expect("automation lock")
+                    .dispensers
+                    .remove(&dpos);
+                continue;
+            }
+            let powered = server_world::redstone::received_power(
+                dpos,
+                false,
+                &|x, y, z| self.get_block(x, y, z),
+                &cmp_snapshot,
+            ) > 0;
+            let triggered = generated_blocks::state_property(dst, "triggered") == Some("true");
+            if powered == triggered {
+                continue;
+            }
+            if let Some(ns) = generated_blocks::with_state_property(
+                dst,
+                "triggered",
+                if powered { "true" } else { "false" },
+            ) && self.set_block(dpos.0, dpos.1, dpos.2, ns)
+            {
+                out.block_changes.push((dpos, ns));
+            }
+            if !powered {
+                continue;
+            }
+            let Some(facing) =
+                generated_blocks::state_property(dst, "facing").and_then(Dir6::parse)
+            else {
+                continue;
+            };
+            let picked = {
+                let mut dguard = self.dispensers.write().expect("dispensers lock");
+                let slots = dguard.entry(dpos).or_insert([ItemStack::EMPTY; 9]);
+                slots.iter_mut().find(|s| !s.is_empty()).map(|s| {
+                    let one = s.with_count(1);
+                    s.count -= 1;
+                    if s.count == 0 {
+                        *s = ItemStack::EMPTY;
+                    }
+                    one
+                })
+            };
+            let Some(item) = picked else {
+                out.dispenser_sounds.push((dpos, true, false));
+                continue;
+            };
+            let front = facing.offset_pos(dpos);
+            let (fdx, fdy, fdz) = facing.offset();
+            let spawn_pos = [
+                dpos.0 as f64 + 0.5 + fdx as f64 * 0.7,
+                dpos.1 as f64 + 0.5 + fdy as f64 * 0.7,
+                dpos.2 as f64 + 0.5 + fdz as f64 * 0.7,
+            ];
+            if !is_disp && self.try_insert_one_into_container(front, item) {
+                out.dispenser_sounds.push((dpos, false, false));
+                dirty_notify.push(front);
+            } else if is_disp
+                && (item.item_id == solara_data::generated_items::id::ARROW
+                    || item.item_id == solara_data::generated_items::id::TIPPED_ARROW)
+            {
+                let aid = next_eid.fetch_add(1, Ordering::Relaxed);
+                let mut arrow = WorldArrow::from_aim(aid, 0, spawn_pos, 0.0, 0.0);
+                arrow.velocity = [fdx as f64 * 1.1, fdy as f64 * 1.1 + 0.1, fdz as f64 * 1.1];
+                self.arrows
+                    .write()
+                    .expect("arrows lock")
+                    .insert(aid, arrow.clone());
+                out.spawned_arrows.push(arrow);
+                out.dispenser_sounds.push((dpos, false, true));
+            } else {
+                out.spawned_items.push((spawn_pos, item));
+                out.dispenser_sounds.push((dpos, false, false));
+            }
+            dirty_notify.push(dpos);
+        }
+
+        // 5. Crafters (rising-edge redstone auto-crafting!)
+        for cpos in craft_list {
+            let cst = self.get_block(cpos.0, cpos.1, cpos.2);
+            if !is_crafter(cst) {
+                self.automation
+                    .lock()
+                    .expect("automation lock")
+                    .crafters
+                    .remove(&cpos);
+                continue;
+            }
+            let powered = server_world::redstone::received_power(
+                cpos,
+                false,
+                &|x, y, z| self.get_block(x, y, z),
+                &cmp_snapshot,
+            ) > 0;
+            let triggered = generated_blocks::state_property(cst, "triggered") == Some("true");
+            if powered == triggered {
+                continue;
+            }
+            if let Some(ns) = generated_blocks::with_state_property(
+                cst,
+                "triggered",
+                if powered { "true" } else { "false" },
+            ) && self.set_block(cpos.0, cpos.1, cpos.2, ns)
+            {
+                out.block_changes.push((cpos, ns));
+            }
+            if !powered {
+                continue;
+            }
+            let grid = {
+                let cguard = self.crafters.read().expect("crafters lock");
+                cguard.get(&cpos).copied().unwrap_or([ItemStack::EMPTY; 9])
+            };
+            if let Some(crafted) = server_inventory::match_crafting_grid(3, &grid) {
+                {
+                    let mut cguard = self.crafters.write().expect("crafters lock");
+                    let slots = cguard.entry(cpos).or_insert([ItemStack::EMPTY; 9]);
+                    for s in slots.iter_mut() {
+                        if !s.is_empty() {
+                            s.count -= 1;
+                            if s.count == 0 {
+                                *s = ItemStack::EMPTY;
+                            }
+                        }
+                    }
+                }
+                let facing = crafter_front_dir(cst);
+                let front = facing.offset_pos(cpos);
+                let mut rem = crafted;
+                while rem.count > 0 && self.try_insert_one_into_container(front, rem) {
+                    rem.count -= 1;
+                }
+                if rem.count > 0 {
+                    let (fdx, fdy, fdz) = facing.offset();
+                    let spawn_pos = [
+                        cpos.0 as f64 + 0.5 + fdx as f64 * 0.7,
+                        cpos.1 as f64 + 0.5 + fdy as f64 * 0.7,
+                        cpos.2 as f64 + 0.5 + fdz as f64 * 0.7,
+                    ];
+                    out.spawned_items.push((spawn_pos, rem));
+                }
+                out.crafter_sounds.push((cpos, true));
+                dirty_notify.push(cpos);
+                dirty_notify.push(front);
+            } else {
+                out.crafter_sounds.push((cpos, false));
+            }
+        }
+
+        // 6. Note Blocks (rising-edge redstone playback!)
+        for npos in note_list {
+            let nst = self.get_block(npos.0, npos.1, npos.2);
+            if !is_note_block(nst) {
+                self.automation
+                    .lock()
+                    .expect("automation lock")
+                    .note_blocks
+                    .remove(&npos);
+                continue;
+            }
+            let powered = server_world::redstone::received_power(
+                npos,
+                false,
+                &|x, y, z| self.get_block(x, y, z),
+                &cmp_snapshot,
+            ) > 0;
+            let was_pow = generated_blocks::state_property(nst, "powered") == Some("true");
+            if powered == was_pow {
+                continue;
+            }
+            let below = self.get_block(npos.0, npos.1 - 1, npos.2);
+            let inst = note_block_instrument_from_below(below);
+            let note = generated_blocks::state_property(nst, "note")
+                .and_then(|v| v.parse::<u8>().ok())
+                .unwrap_or(0);
+            if let Some(ns) = generated_blocks::with_state_property(
+                nst,
+                "powered",
+                if powered { "true" } else { "false" },
+            ) && let Some(ns2) = generated_blocks::with_state_property(ns, "instrument", inst)
+                && self.set_block(npos.0, npos.1, npos.2, ns2)
+            {
+                out.block_changes.push((npos, ns2));
+            }
+            if powered {
+                out.note_sounds.push((npos, inst, note));
+            }
+        }
+
+        for dp in dirty_notify {
+            for wchg in self.notify_redstone_update(dp) {
+                out.block_changes.push(wchg);
+            }
+        }
+        out
+    }
+
     /// Deposits or withdraws items from a `minecraft:chest` at `pos`, returning `(summary, inventory_changed)`.
     pub fn interact_chest(
         &self,
@@ -1362,6 +2113,23 @@ impl LiveWorld {
             && !beacon.payment.is_empty()
         {
             out.push(beacon.payment);
+        }
+        if let Some(h) = self.hoppers.write().expect("hoppers lock").remove(&pos) {
+            out.extend(h.slots.into_iter().filter(|s| !s.is_empty()));
+        }
+        if let Some(d) = self
+            .dispensers
+            .write()
+            .expect("dispensers lock")
+            .remove(&pos)
+        {
+            out.extend(d.into_iter().filter(|s| !s.is_empty()));
+        }
+        if let Some(c) = self.crafters.write().expect("crafters lock").remove(&pos) {
+            out.extend(c.into_iter().filter(|s| !s.is_empty()));
+        }
+        if let Some(disc_id) = self.jukeboxes.write().expect("jukeboxes lock").remove(&pos) {
+            out.push(ItemStack::new(disc_id, 1));
         }
         out
     }
@@ -2687,6 +3455,69 @@ impl LiveWorld {
                     extra_data: Vec::new(),
                 })
             }
+            MenuKind::Generic3x3 => {
+                let mut dguard = self.dispensers.write().expect("dispensers lock");
+                let dslots = dguard.entry(primary_pos).or_insert([ItemStack::EMPTY; 9]);
+                let view = WindowSlotView {
+                    menu: effective_menu,
+                    player_inv: &mut p.inventory,
+                    container_slots: dslots,
+                    craft_grid: &mut p.container.craft_grid,
+                    carried: &mut p.container.carried,
+                    drag_slots: &mut p.container.drag_slots,
+                    drag_button: &mut p.container.drag_button,
+                };
+                Some(OpenedContainerSnapshot {
+                    container_id: cid,
+                    state_id,
+                    menu: effective_menu,
+                    slots: view.snapshot_all_slots(),
+                    furnace_data: None,
+                    extra_data: Vec::new(),
+                })
+            }
+            MenuKind::Crafter => {
+                let mut cguard = self.crafters.write().expect("crafters lock");
+                let cslots = cguard.entry(primary_pos).or_insert([ItemStack::EMPTY; 9]);
+                let view = WindowSlotView {
+                    menu: effective_menu,
+                    player_inv: &mut p.inventory,
+                    container_slots: cslots,
+                    craft_grid: &mut p.container.craft_grid,
+                    carried: &mut p.container.carried,
+                    drag_slots: &mut p.container.drag_slots,
+                    drag_button: &mut p.container.drag_button,
+                };
+                Some(OpenedContainerSnapshot {
+                    container_id: cid,
+                    state_id,
+                    menu: effective_menu,
+                    slots: view.snapshot_all_slots(),
+                    furnace_data: None,
+                    extra_data: Vec::new(),
+                })
+            }
+            MenuKind::Hopper => {
+                let mut hguard = self.hoppers.write().expect("hoppers lock");
+                let hopper = hguard.entry(primary_pos).or_default();
+                let view = WindowSlotView {
+                    menu: effective_menu,
+                    player_inv: &mut p.inventory,
+                    container_slots: &mut hopper.slots,
+                    craft_grid: &mut p.container.craft_grid,
+                    carried: &mut p.container.carried,
+                    drag_slots: &mut p.container.drag_slots,
+                    drag_button: &mut p.container.drag_button,
+                };
+                Some(OpenedContainerSnapshot {
+                    container_id: cid,
+                    state_id,
+                    menu: effective_menu,
+                    slots: view.snapshot_all_slots(),
+                    furnace_data: None,
+                    extra_data: Vec::new(),
+                })
+            }
             MenuKind::Furnace | MenuKind::Smoker | MenuKind::BlastFurnace => {
                 let mut fguard = self.furnaces.write().expect("furnaces lock");
                 let furnace = fguard.entry(block_pos).or_default();
@@ -3144,6 +3975,51 @@ impl LiveWorld {
                     };
                     view.apply_click(slot_num, button_num, mode)
                 }
+                MenuKind::Generic3x3 => {
+                    let pos = bpos?;
+                    let mut dguard = self.dispensers.write().expect("dispensers lock");
+                    let dslots = dguard.entry(pos).or_insert([ItemStack::EMPTY; 9]);
+                    let mut view = WindowSlotView {
+                        menu,
+                        player_inv: &mut p.inventory,
+                        container_slots: dslots,
+                        craft_grid: &mut p.container.craft_grid,
+                        carried: &mut p.container.carried,
+                        drag_slots: &mut p.container.drag_slots,
+                        drag_button: &mut p.container.drag_button,
+                    };
+                    view.apply_click(slot_num, button_num, mode)
+                }
+                MenuKind::Crafter => {
+                    let pos = bpos?;
+                    let mut cguard = self.crafters.write().expect("crafters lock");
+                    let cslots = cguard.entry(pos).or_insert([ItemStack::EMPTY; 9]);
+                    let mut view = WindowSlotView {
+                        menu,
+                        player_inv: &mut p.inventory,
+                        container_slots: cslots,
+                        craft_grid: &mut p.container.craft_grid,
+                        carried: &mut p.container.carried,
+                        drag_slots: &mut p.container.drag_slots,
+                        drag_button: &mut p.container.drag_button,
+                    };
+                    view.apply_click(slot_num, button_num, mode)
+                }
+                MenuKind::Hopper => {
+                    let pos = bpos?;
+                    let mut hguard = self.hoppers.write().expect("hoppers lock");
+                    let hopper = hguard.entry(pos).or_default();
+                    let mut view = WindowSlotView {
+                        menu,
+                        player_inv: &mut p.inventory,
+                        container_slots: &mut hopper.slots,
+                        craft_grid: &mut p.container.craft_grid,
+                        carried: &mut p.container.carried,
+                        drag_slots: &mut p.container.drag_slots,
+                        drag_button: &mut p.container.drag_button,
+                    };
+                    view.apply_click(slot_num, button_num, mode)
+                }
                 MenuKind::Furnace | MenuKind::Smoker | MenuKind::BlastFurnace => {
                     let pos = bpos?;
                     let mut fguard = self.furnaces.write().expect("furnaces lock");
@@ -3370,6 +4246,51 @@ impl LiveWorld {
                     menu,
                     player_inv: &mut p.inventory,
                     container_slots: box_slots,
+                    craft_grid: &mut p.container.craft_grid,
+                    carried: &mut p.container.carried,
+                    drag_slots: &mut p.container.drag_slots,
+                    drag_button: &mut p.container.drag_button,
+                }
+                .snapshot_all_slots()
+            }
+            MenuKind::Generic3x3 => {
+                let pos = bpos?;
+                let mut dguard = self.dispensers.write().expect("dispensers lock");
+                let dslots = dguard.entry(pos).or_insert([ItemStack::EMPTY; 9]);
+                WindowSlotView {
+                    menu,
+                    player_inv: &mut p.inventory,
+                    container_slots: dslots,
+                    craft_grid: &mut p.container.craft_grid,
+                    carried: &mut p.container.carried,
+                    drag_slots: &mut p.container.drag_slots,
+                    drag_button: &mut p.container.drag_button,
+                }
+                .snapshot_all_slots()
+            }
+            MenuKind::Crafter => {
+                let pos = bpos?;
+                let mut cguard = self.crafters.write().expect("crafters lock");
+                let cslots = cguard.entry(pos).or_insert([ItemStack::EMPTY; 9]);
+                WindowSlotView {
+                    menu,
+                    player_inv: &mut p.inventory,
+                    container_slots: cslots,
+                    craft_grid: &mut p.container.craft_grid,
+                    carried: &mut p.container.carried,
+                    drag_slots: &mut p.container.drag_slots,
+                    drag_button: &mut p.container.drag_button,
+                }
+                .snapshot_all_slots()
+            }
+            MenuKind::Hopper => {
+                let pos = bpos?;
+                let mut hguard = self.hoppers.write().expect("hoppers lock");
+                let hopper = hguard.entry(pos).or_default();
+                WindowSlotView {
+                    menu,
+                    player_inv: &mut p.inventory,
+                    container_slots: &mut hopper.slots,
                     craft_grid: &mut p.container.craft_grid,
                     carried: &mut p.container.carried,
                     drag_slots: &mut p.container.drag_slots,

@@ -1298,6 +1298,10 @@ pub fn procedural_block_color(state_id: u32, is_top_face: bool) -> [u8; 4] {
         }
         "target" => [236, 224, 208, 255],
         "daylight_detector" => [186, 166, 114, 255],
+        "slime_block" => [118, 198, 92, 205],
+        "honey_block" => [242, 178, 52, 210],
+        "note_block" => [124, 78, 52, 255],
+        "jukebox" => [96, 56, 40, 255],
         "gilded_blackstone" => [128, 96, 48, 255],
         "gold_block" => [246, 208, 64, 255],
         "magma_block" => [168, 68, 24, 255],

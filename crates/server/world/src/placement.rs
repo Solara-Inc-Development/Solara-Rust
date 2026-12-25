@@ -895,6 +895,18 @@ pub fn resolve_block_placement(
         return Some(redstone_edits);
     }
 
+    // 2c. Phase 27 Automation Blocks (`piston`, `sticky_piston`, `observer`, `dropper`, `dispenser`, `hopper`, `crafter`, `note_block`, `jukebox`)
+    if let Some(auto_edits) = crate::automation::resolve_automation_placement(
+        bare_item,
+        target_pos,
+        req.face_direction,
+        player_facing,
+        req.player_pitch_deg,
+        get_block,
+    ) {
+        return Some(auto_edits);
+    }
+
     let block_range = block_by_name(bare_item)?;
     let mut state = block_range.default_state_id;
     state = set_if_present(state, "waterlogged", waterlogged_val);

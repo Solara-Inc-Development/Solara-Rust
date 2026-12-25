@@ -144,6 +144,15 @@ pub fn is_redstone_component(state_id: u32) -> bool {
             | "lever"
             | "daylight_detector"
             | "target"
+            | "piston"
+            | "sticky_piston"
+            | "observer"
+            | "hopper"
+            | "dropper"
+            | "dispenser"
+            | "crafter"
+            | "note_block"
+            | "jukebox"
     ) || is_button(state_id)
         || is_pressure_plate(state_id)
         || is_redstone_openable(state_id)
@@ -382,6 +391,11 @@ fn connects_to_wire(state_id: u32, dir_from_wire: HorizDir) -> bool {
     {
         return true;
     }
+    if bare == "observer"
+        && let Some(facing) = state_property(state_id, "facing").and_then(HorizDir::parse)
+    {
+        return facing.opposite() == dir_from_wire;
+    }
     if bare == "repeater"
         && let Some(facing) = state_property(state_id, "facing").and_then(HorizDir::parse)
     {
@@ -410,6 +424,17 @@ pub fn strong_power_emitted(
         }
         "lever" => {
             if is_powered_prop(st) && attached_support_offset(st) == Some(out_dir) {
+                15
+            } else {
+                0
+            }
+        }
+        "observer" => {
+            if is_powered_prop(st)
+                && let Some(facing) =
+                    state_property(st, "facing").and_then(crate::automation::Dir6::parse)
+                && facing.opposite().offset() == out_dir
+            {
                 15
             } else {
                 0
@@ -483,6 +508,17 @@ pub fn weak_power_emitted(
         }
         "lever" => {
             if is_powered_prop(st) {
+                15
+            } else {
+                0
+            }
+        }
+        "observer" => {
+            if is_powered_prop(st)
+                && let Some(facing) =
+                    state_property(st, "facing").and_then(crate::automation::Dir6::parse)
+                && facing.opposite().offset() == out_dir
+            {
                 15
             } else {
                 0
