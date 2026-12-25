@@ -24,6 +24,8 @@ pub enum StructureKind {
     OceanMonument,
     OceanRuin,
     BuriedTreasure,
+    WoodlandMansion,
+    AncientCity,
     DesertWell,
     WatchtowerRuin,
 }
@@ -46,6 +48,8 @@ impl StructureKind {
             Self::OceanMonument => "minecraft:monument",
             Self::OceanRuin => "minecraft:ocean_ruin",
             Self::BuriedTreasure => "minecraft:buried_treasure",
+            Self::WoodlandMansion => "minecraft:mansion",
+            Self::AncientCity => "minecraft:ancient_city",
             Self::DesertWell => "minecraft:desert_well",
             Self::WatchtowerRuin => "minecraft:watchtower_ruin",
         }
@@ -83,6 +87,8 @@ pub fn underground_structure_in_chunk(seed: u64, pos: ChunkPos) -> Option<Struct
         Some(StructureKind::Mineshaft)
     } else if roll < 11 {
         Some(StructureKind::AmethystGeode)
+    } else if roll == 12 {
+        Some(StructureKind::AncientCity)
     } else {
         None
     }
@@ -162,6 +168,9 @@ pub fn surface_structure_in_chunk(
             } else if (18..28).contains(&roll) {
                 return Some(StructureKind::PillagerOutpost);
             }
+        }
+        OverworldBiome::DarkForest | OverworldBiome::PaleGarden if roll < 16 => {
+            return Some(StructureKind::WoodlandMansion);
         }
         _ => {}
     }
@@ -1167,4 +1176,116 @@ pub fn place_buried_treasure(chunk: &mut WorldChunk, floor_y: i32) {
     let y = floor_y - 2;
     chunk.set_world_block(7, y, 7, chest);
     chunk.set_world_block(7, y + 1, 7, sand);
+}
+
+/// Stamps a multi-story Dark Oak Woodland Mansion with red carpet hall, cobblestone foundation,
+/// windows, bookshelves & loot chests.
+pub fn place_woodland_mansion(chunk: &mut WorldChunk, base_y: i32) {
+    let dark_oak = block_or(
+        "minecraft:dark_oak_planks",
+        generated_blocks::default_state::OAK_PLANKS,
+    );
+    let dark_log = block_or(
+        "minecraft:dark_oak_log",
+        generated_blocks::default_state::OAK_LOG,
+    );
+    let cobble = generated_blocks::default_state::COBBLESTONE;
+    let glass = block_or("minecraft:glass_pane", generated_blocks::default_state::AIR);
+    let carpet = block_or("minecraft:red_carpet", dark_oak);
+    let bookshelf = block_or("minecraft:bookshelf", dark_oak);
+    let chest = block_or("minecraft:chest", dark_oak);
+    let air = generated_blocks::default_state::AIR;
+
+    for lz in 1..=14usize {
+        for lx in 1..=14usize {
+            chunk.set_world_block(lx, base_y, lz, cobble);
+            let wall = lx == 1 || lx == 14 || lz == 1 || lz == 14;
+            let corner = (lx == 1 || lx == 14) && (lz == 1 || lz == 14);
+            for dy in 1..=9 {
+                let floor2 = dy == 5;
+                let roof = dy == 9;
+                let door = (lx == 7 || lx == 8) && lz == 1 && dy <= 2;
+                let win = wall && !corner && (dy == 3 || dy == 7) && (lx + lz).is_multiple_of(3);
+                let blk = if floor2 || roof {
+                    dark_oak
+                } else if door {
+                    air
+                } else if corner {
+                    dark_log
+                } else if win {
+                    glass
+                } else if wall {
+                    dark_oak
+                } else {
+                    air
+                };
+                chunk.set_world_block(lx, base_y + dy, lz, blk);
+            }
+        }
+    }
+    // Red carpet grand entry aisle
+    for lz in 2..=13usize {
+        chunk.set_world_block(7, base_y + 1, lz, carpet);
+        chunk.set_world_block(8, base_y + 1, lz, carpet);
+    }
+    // Library corner + upstairs loot
+    for lz in 3..=6usize {
+        chunk.set_world_block(2, base_y + 2, lz, bookshelf);
+        chunk.set_world_block(2, base_y + 3, lz, bookshelf);
+    }
+    chunk.set_world_block(12, base_y + 1, 12, chest);
+    chunk.set_world_block(7, base_y + 6, 12, chest);
+}
+
+/// Stamps an Ancient City center portal plaza (`reinforced_deepslate` frame, `deepslate_bricks`,
+/// wool sneaking walkway, sculk blocks, catalyst, shrieker, sensor & soul lanterns).
+pub fn place_ancient_city(chunk: &mut WorldChunk, base_y: i32) {
+    let ds_bricks = block_or(
+        "minecraft:deepslate_bricks",
+        generated_blocks::default_state::DEEPSLATE,
+    );
+    let reinforced = block_or("minecraft:reinforced_deepslate", ds_bricks);
+    let sculk = block_or("minecraft:sculk", ds_bricks);
+    let catalyst = block_or("minecraft:sculk_catalyst", sculk);
+    let shrieker = block_or("minecraft:sculk_shrieker", sculk);
+    let sensor = block_or("minecraft:sculk_sensor", sculk);
+    let wool = block_or("minecraft:gray_wool", ds_bricks);
+    let soul_lantern = block_or(
+        "minecraft:soul_lantern",
+        generated_blocks::default_state::GLOWSTONE,
+    );
+    let chest = block_or("minecraft:chest", ds_bricks);
+    let air = generated_blocks::default_state::AIR;
+
+    for lz in 1..=14usize {
+        for lx in 1..=14usize {
+            let floor_blk = if lx == 7 || lx == 8 {
+                wool
+            } else if (lx + lz).is_multiple_of(3) {
+                sculk
+            } else {
+                ds_bricks
+            };
+            chunk.set_world_block(lx, base_y, lz, floor_blk);
+            for dy in 1..=7 {
+                chunk.set_world_block(lx, base_y + dy, lz, air);
+            }
+        }
+    }
+    // Iconic Reinforced Deepslate center portal frame
+    for lx in 4..=11usize {
+        chunk.set_world_block(lx, base_y + 1, 10, reinforced);
+        chunk.set_world_block(lx, base_y + 6, 10, reinforced);
+    }
+    for dy in 1..=6 {
+        chunk.set_world_block(4, base_y + dy, 10, reinforced);
+        chunk.set_world_block(11, base_y + dy, 10, reinforced);
+    }
+    // Sculk sensors, catalyst, shrieker, soul lanterns & loot chest
+    chunk.set_world_block(3, base_y + 1, 5, shrieker);
+    chunk.set_world_block(12, base_y + 1, 5, sensor);
+    chunk.set_world_block(7, base_y + 1, 4, catalyst);
+    chunk.set_world_block(5, base_y + 1, 2, soul_lantern);
+    chunk.set_world_block(10, base_y + 1, 2, soul_lantern);
+    chunk.set_world_block(12, base_y + 1, 12, chest);
 }

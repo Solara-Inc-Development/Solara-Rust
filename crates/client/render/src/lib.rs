@@ -2558,6 +2558,168 @@ pub fn build_scene_entities_particles_and_outline_mesh_with_cracks(
                     [198, 224, 224, 255],
                 );
             }
+            generated_entities::id::WARDEN => {
+                let sculk = [22, 62, 74, 255];
+                let dark = [14, 34, 42, 255];
+                let rib = [166, 224, 232, 255];
+                let horn = [78, 178, 194, 255];
+                // Wide legs
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.46, 0.0, -0.22),
+                    Vec3::new(-0.10, 0.90, 0.22),
+                    dark,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(0.10, 0.0, -0.22),
+                    Vec3::new(0.46, 0.90, 0.22),
+                    dark,
+                );
+                // Massive torso with glowing soul ribcage core
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.56, 0.90, -0.36),
+                    Vec3::new(0.56, 2.24, 0.36),
+                    sculk,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.32, 1.18, 0.35),
+                    Vec3::new(0.32, 1.88, 0.41),
+                    rib,
+                );
+                // Long heavy arms
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.84, 0.38, -0.20),
+                    Vec3::new(-0.56, 2.20, 0.20),
+                    sculk,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(0.56, 0.38, -0.20),
+                    Vec3::new(0.84, 2.20, 0.20),
+                    sculk,
+                );
+                // Head + iconic acoustic sensor antler horns
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.42, 2.24, -0.28),
+                    Vec3::new(0.42, 2.86, 0.28),
+                    dark,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.74, 2.54, -0.10),
+                    Vec3::new(-0.42, 3.06, 0.10),
+                    horn,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(0.42, 2.54, -0.10),
+                    Vec3::new(0.74, 3.06, 0.10),
+                    horn,
+                );
+            }
+            generated_entities::id::ALLAY => {
+                let body = [96, 224, 255, 255];
+                let wing = [166, 242, 255, 255];
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.14, 0.10, -0.10),
+                    Vec3::new(0.14, 0.42, 0.10),
+                    body,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.18, 0.42, -0.18),
+                    Vec3::new(0.18, 0.72, 0.18),
+                    body,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.46, 0.28, -0.06),
+                    Vec3::new(-0.14, 0.48, 0.04),
+                    wing,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(0.14, 0.28, -0.06),
+                    Vec3::new(0.46, 0.48, 0.04),
+                    wing,
+                );
+            }
+            generated_entities::id::VEX => {
+                let pale = [142, 162, 178, 255];
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.14, 0.08, -0.10),
+                    Vec3::new(0.14, 0.46, 0.10),
+                    pale,
+                );
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(-0.18, 0.46, -0.18),
+                    Vec3::new(0.18, 0.78, 0.18),
+                    [172, 188, 202, 255],
+                );
+                // Sword glint
+                push_oriented_box(
+                    &mut verts,
+                    &mut indices,
+                    e.feet_pos,
+                    yaw_rad,
+                    Vec3::new(0.18, 0.16, 0.0),
+                    Vec3::new(0.24, 0.62, 0.08),
+                    [224, 224, 232, 255],
+                );
+            }
             generated_entities::id::ARMOR_STAND => {
                 let wood = [166, 134, 86, 255];
                 let base = [128, 128, 134, 255];

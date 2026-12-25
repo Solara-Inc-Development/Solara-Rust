@@ -113,6 +113,9 @@ pub const fn entity_hitbox(entity_type: u32) -> (f32, f32) {
         generated_entities::id::PUFFERFISH => (0.7, 0.7),
         generated_entities::id::TROPICAL_FISH => (0.5, 0.4),
         generated_entities::id::TRIDENT => (0.5, 0.5),
+        generated_entities::id::WARDEN => (0.9, 2.9),
+        generated_entities::id::ALLAY => (0.35, 0.6),
+        generated_entities::id::VEX => (0.4, 0.8),
         _ => (0.8, 1.5),
     }
 }

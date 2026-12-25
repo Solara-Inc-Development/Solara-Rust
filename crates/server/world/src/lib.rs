@@ -4,6 +4,7 @@
 pub mod anvil;
 pub mod automation;
 pub mod biomes;
+pub mod deep_dark;
 pub mod end;
 pub mod farming;
 pub mod fluids;

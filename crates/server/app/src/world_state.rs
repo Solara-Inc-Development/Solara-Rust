@@ -8,9 +8,9 @@ use server_block_entity::{
 use server_effects::{PlayerEffects, is_instantaneous, potion_color, potion_effects};
 use server_entity::{
     ActiveRaid, DRAGON_XP_REWARD, EndCrystal, EnderDragonFight, MobKind, PlayerAdvancements,
-    PlayerStats, PlayerVitals, RaidStatus, RaiderType, VehicleKind, VillagerState, WorldItemDrop,
-    WorldMob, WorldVehicle, WorldXpOrb, check_totem_save, check_wither_summon_pattern,
-    compute_melee_knockback, raid_wave_roster,
+    PlayerStats, PlayerVitals, RaidStatus, RaiderType, VehicleKind, VillagerState, WardenBrain,
+    WorldItemDrop, WorldMob, WorldVehicle, WorldXpOrb, check_totem_save,
+    check_wither_summon_pattern, compute_melee_knockback, raid_wave_roster,
 };
 use server_inventory::{
     ClickMode, EnchantingOffers, ItemStack, MenuKind, PlayerInventory, WindowSlotView,
@@ -521,6 +521,8 @@ pub struct LiveWorld {
     brewing_stands: RwLock<HashMap<(i32, i32, i32), BrewingStandBlockEntity>>,
     beacons: RwLock<HashMap<(i32, i32, i32), BeaconBlockEntity>>,
     conduits: RwLock<HashSet<(i32, i32, i32)>>,
+    sculk: RwLock<server_world::deep_dark::SculkSystem>,
+    warden_brains: RwLock<HashMap<i32, WardenBrain>>,
     shulker_boxes: RwLock<HashMap<(i32, i32, i32), [ItemStack; 27]>>,
     hoppers: RwLock<HashMap<(i32, i32, i32), HopperBlockEntity>>,
     dispensers: RwLock<HashMap<(i32, i32, i32), [ItemStack; 9]>>,
@@ -739,6 +741,8 @@ impl LiveWorld {
             brewing_stands: RwLock::new(HashMap::new()),
             beacons: RwLock::new(HashMap::new()),
             conduits: RwLock::new(HashSet::new()),
+            sculk: RwLock::new(server_world::deep_dark::SculkSystem::default()),
+            warden_brains: RwLock::new(HashMap::new()),
             shulker_boxes: RwLock::new(HashMap::new()),
             hoppers: RwLock::new(HashMap::new()),
             dispensers: RwLock::new(HashMap::new()),
@@ -3774,8 +3778,60 @@ impl LiveWorld {
                 entity_id,
                 VillagerState::new_wandering_trader(self.seed ^ entity_id as u64),
             );
+        } else if kind == MobKind::Warden {
+            self.warden_brains
+                .write()
+                .expect("warden_brains lock")
+                .insert(entity_id, WardenBrain::default());
         }
         mob
+    }
+
+    /// Triggers a Sculk Shrieker escalation for `player_eid` (applying `DARKNESS` and optionally spawning a Warden at level 4).
+    pub fn trigger_sculk_shrieker(
+        &self,
+        player_eid: i32,
+        shrieker_pos: (i32, i32, i32),
+    ) -> Option<server_world::deep_dark::ShriekOutcome> {
+        let now_tick = self.game_time.load(Ordering::Relaxed).max(0) as u64;
+        let outcome = self
+            .sculk
+            .write()
+            .expect("sculk lock")
+            .trigger_shriek(player_eid, now_tick)?;
+        if let Some(p) = self
+            .players
+            .write()
+            .expect("players lock")
+            .get_mut(&player_eid)
+        {
+            p.effects.apply(
+                solara_data::generated_effects::id::DARKNESS,
+                0,
+                outcome.apply_darkness_ticks,
+            );
+        }
+        if outcome.spawn_warden {
+            let wid = 890_000 + (now_tick as i32).abs() % 9_000;
+            self.spawn_mob(
+                wid,
+                MobKind::Warden,
+                [
+                    shrieker_pos.0 as f64 + 0.5,
+                    shrieker_pos.1 as f64 + 1.0,
+                    shrieker_pos.2 as f64 + 0.5,
+                ],
+            );
+            if let Some(brain) = self
+                .warden_brains
+                .write()
+                .expect("warden_brains lock")
+                .get_mut(&wid)
+            {
+                brain.add_anger(player_eid, 80);
+            }
+        }
+        Some(outcome)
     }
 
     /// Returns `(position, uuid)` of an online player if connected.
@@ -6560,6 +6616,39 @@ impl LiveWorld {
             for (&bpos, beacon) in bguard.iter_mut() {
                 if let Some((primary, secondary, range, duration, p_amp)) = beacon.tick_pulse() {
                     beacon_pulses.push((bpos, primary, secondary, range, duration, p_amp));
+                }
+            }
+        }
+
+        // Tick Warden brains (anger decay + unblockable Sonic Boom attacks)
+        {
+            let wardens: Vec<(i32, [f64; 3])> = self
+                .mobs
+                .read()
+                .expect("mobs lock")
+                .values()
+                .filter(|m| m.kind == MobKind::Warden)
+                .map(|m| (m.entity_id, m.position))
+                .collect();
+            let mut sonic_hits = Vec::new();
+            let mut wguard = self.warden_brains.write().expect("warden_brains lock");
+            for (wid, wpos) in wardens {
+                let brain = wguard.entry(wid).or_default();
+                let wout = brain.tick(tick_number, wpos, &survival_targets);
+                if let Some((tid, dmg)) = wout.fire_sonic_boom {
+                    sonic_hits.push((tid, dmg));
+                }
+            }
+            drop(wguard);
+            if !sonic_hits.is_empty() {
+                let mut pguard = self.players.write().expect("players lock");
+                for (tid, dmg) in sonic_hits {
+                    if let Some(p) = pguard.get_mut(&tid)
+                        && matches!(p.game_mode, GameMode::Survival | GameMode::Adventure)
+                        && p.vitals.apply_damage(dmg) > 0.0
+                    {
+                        out.fluid_hurt_players.push((tid, p.vitals));
+                    }
                 }
             }
         }

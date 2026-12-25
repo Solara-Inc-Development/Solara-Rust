@@ -31,6 +31,11 @@ pub const CORE_ADVANCEMENTS: &[(&str, &str)] = &[
         "Very Very Frightening",
     ),
     ("minecraft:husbandry/tactical_fishing", "Tactical Fishing"),
+    ("minecraft:adventure/avoid_vibration", "Sneak 100"),
+    (
+        "minecraft:adventure/kill_mob_near_sculk_catalyst",
+        "It Spreads",
+    ),
 ];
 
 pub fn advancement_title(key: &str) -> &'static str {

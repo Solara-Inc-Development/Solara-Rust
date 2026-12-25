@@ -40,6 +40,9 @@ pub enum MobKind {
     Turtle,
     Squid,
     GlowSquid,
+    Warden,
+    Allay,
+    Vex,
 }
 
 impl MobKind {
@@ -87,6 +90,9 @@ impl MobKind {
             "turtle" => Some(Self::Turtle),
             "squid" => Some(Self::Squid),
             "glow_squid" => Some(Self::GlowSquid),
+            "warden" => Some(Self::Warden),
+            "allay" => Some(Self::Allay),
+            "vex" => Some(Self::Vex),
             _ => None,
         }
     }
@@ -129,6 +135,9 @@ impl MobKind {
             Self::Turtle => entity_id::TURTLE as i32,
             Self::Squid => entity_id::SQUID as i32,
             Self::GlowSquid => entity_id::GLOW_SQUID as i32,
+            Self::Warden => entity_id::WARDEN as i32,
+            Self::Allay => entity_id::ALLAY as i32,
+            Self::Vex => entity_id::VEX as i32,
         }
     }
 
@@ -161,6 +170,9 @@ impl MobKind {
             Self::ElderGuardian => 80.0,
             Self::Drowned => 20.0,
             Self::Dolphin | Self::Squid | Self::GlowSquid => 10.0,
+            Self::Warden => 500.0,
+            Self::Allay => 20.0,
+            Self::Vex => 14.0,
         }
     }
 
@@ -197,6 +209,8 @@ impl MobKind {
                 | Self::Guardian
                 | Self::ElderGuardian
                 | Self::Drowned
+                | Self::Warden
+                | Self::Vex
         )
     }
 
@@ -227,7 +241,7 @@ impl MobKind {
     pub const fn is_flying(self) -> bool {
         matches!(
             self,
-            Self::Blaze | Self::Ghast | Self::Wither | Self::EnderDragon
+            Self::Blaze | Self::Ghast | Self::Wither | Self::EnderDragon | Self::Allay | Self::Vex
         )
     }
 
@@ -255,6 +269,8 @@ impl MobKind {
             Self::Guardian | Self::ElderGuardian => 0.11,
             Self::Drowned => 0.105,
             Self::Dolphin => 0.16,
+            Self::Warden => 0.13,
+            Self::Vex => 0.145,
             _ => 0.065,
         }
     }
@@ -278,6 +294,8 @@ impl MobKind {
             Self::ElderGuardian => 8.0,
             Self::Guardian => 6.0,
             Self::Drowned => 3.0,
+            Self::Warden => 30.0,
+            Self::Vex => 5.0,
             _ => 0.0,
         }
     }
@@ -318,6 +336,9 @@ impl MobKind {
             Self::Turtle => (item_id::TURTLE_SCUTE, 1),
             Self::Squid => (item_id::INK_SAC, 2),
             Self::GlowSquid => (item_id::GLOW_INK_SAC, 2),
+            Self::Warden => (item_id::SCULK_CATALYST, 1),
+            Self::Allay => (item_id::AMETHYST_SHARD, 0),
+            Self::Vex => (item_id::IRON_SWORD, 0),
         }
     }
 
@@ -343,6 +364,8 @@ impl MobKind {
             | Self::Drowned => 5,
             Self::Evoker | Self::Guardian | Self::ElderGuardian => 10,
             Self::Ravager => 20,
+            Self::Warden | Self::Vex => 5,
+            Self::Allay => 0,
             Self::Dolphin | Self::Turtle | Self::Squid | Self::GlowSquid => 2,
             Self::Villager | Self::WanderingTrader | Self::IronGolem => 0,
             Self::Endermite => 3,

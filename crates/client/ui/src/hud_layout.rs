@@ -1101,6 +1101,14 @@ pub fn build_full_ui_vertices(m: &HudModel) -> Vec<UiVertex> {
             );
         }
     }
+    if m.effect_badges
+        .iter()
+        .any(|(lbl, _)| lbl.starts_with("DARKNESS"))
+    {
+        let pulse = (m.anim_phase * 1.4).sin() * 0.5 + 0.5;
+        let alpha = (90.0 + pulse * 135.0) as u8;
+        push_rect_px(&mut out, sw, sh, [0.0, 0.0, sw, sh], [4, 4, 10, alpha]);
+    }
     if m.on_fire {
         let col_w = (sw / 12.0).max(40.0);
         for i in 0..12 {

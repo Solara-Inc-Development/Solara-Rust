@@ -2,7 +2,7 @@
 
 Unified **7-stage, 41-phase** playable-first roadmap covering both **`solara-client`** and **`solara-server`** in every phase.
 
-> **Current Status:** `Stage 0 (0–10)`, `Stage 1 (11–18)`, `Stage 2 (19–25)`, `Stage 3 (26–28)` & `Phases 29–31` (Stage 4) **Complete** (`23` workspace members, `152/152` tests passing).
+> **Current Status:** `Stage 0 (0–10)`, `Stage 1 (11–18)`, `Stage 2 (19–25)`, `Stage 3 (26–28)` & `Phases 29–32` (Stage 4) **Complete** (`23` workspace members, `154/154` tests passing).
 
 ---
 
@@ -57,7 +57,7 @@ Unified **7-stage, 41-phase** playable-first roadmap covering both **`solara-cli
 | `29` | Multi-noise router (`50+` surface/cave biomes, colormaps, ambient particles) & core structures (dungeons, mineshafts, geodes, temples, igloos, witch huts, ruined portals) | Done |
 | `30` | Jigsaw villages, `15` villager professions, trading/restock/gossip, wandering trader, iron golems, outposts, illagers, raids & totem | Done |
 | `31` | Oceans, shipwrecks, treasure maps, monuments, guardians/lasers, conduits & tridents/riptide | Done |
-| `32` | Woodland mansions, ancient cities, sculk system, darkness shader & Warden | Planned |
+| `32` | Woodland mansions, ancient cities, sculk system, darkness shader & Warden | Done |
 | `33` | Trial chambers, vaults, Breeze, Bogged, wind charges, Mace & latest release parity tracking | Planned |
 
 ## Stage 5 — Complete Content, UI & Extensibility (`Phases 34–37`)

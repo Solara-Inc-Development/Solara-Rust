@@ -9,6 +9,7 @@ pub mod mob;
 pub mod vehicle;
 pub mod village;
 pub mod vitals;
+pub mod warden;
 pub mod xp_orb;
 
 pub use advancements::{CORE_ADVANCEMENTS, PlayerAdvancements, PlayerStats, advancement_title};
@@ -25,6 +26,7 @@ pub use village::{
     check_totem_save, raid_wave_roster, trades_for_profession_tier, wandering_trader_trades,
 };
 pub use vitals::{MAX_FOOD, MAX_HEALTH, PlayerVitals};
+pub use warden::{WardenBrain, WardenTickOutcome};
 pub use xp_orb::WorldXpOrb;
 
 #[cfg(test)]
@@ -318,5 +320,30 @@ mod tests {
         );
         assert_eq!(MobKind::Turtle.death_loot(), (item_id::TURTLE_SCUTE, 1));
         assert_eq!(MobKind::Drowned.death_loot(), (item_id::NAUTILUS_SHELL, 1));
+    }
+
+    #[test]
+    fn phase32_warden_anger_sonic_boom_and_mobs_work() {
+        assert_eq!(MobKind::from_name("warden"), Some(MobKind::Warden));
+        assert_eq!(MobKind::from_name("allay"), Some(MobKind::Allay));
+        assert_eq!(MobKind::from_name("vex"), Some(MobKind::Vex));
+        assert_eq!(MobKind::Warden.max_health(), 500.0);
+        assert_eq!(MobKind::Warden.melee_damage(), 30.0);
+        assert_eq!(MobKind::Warden.death_loot(), (item_id::SCULK_CATALYST, 1));
+
+        let mut brain = WardenBrain::default();
+        brain.add_anger(1, 50);
+        let o1 = brain.tick(1, [0.0, 0.0, 0.0], &[(1, [8.0, 0.0, 0.0])]);
+        assert_eq!(o1.enraged_target, None);
+        brain.add_anger(1, 45);
+        let o2 = brain.tick(2, [0.0, 0.0, 0.0], &[(1, [8.0, 0.0, 0.0])]);
+        assert_eq!(o2.enraged_target, Some(1));
+        assert_eq!(
+            o2.fire_sonic_boom,
+            Some((1, WardenBrain::SONIC_BOOM_DAMAGE))
+        );
+        assert_eq!(o2.heartbeat_interval_ticks, 12);
+        let o3 = brain.tick(3, [0.0, 0.0, 0.0], &[(1, [8.0, 0.0, 0.0])]);
+        assert_eq!(o3.fire_sonic_boom, None);
     }
 }
