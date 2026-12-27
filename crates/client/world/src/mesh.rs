@@ -179,6 +179,9 @@ pub struct SectionMesh {
     pub indices: Vec<u32>,
     pub translucent_vertices: Vec<PackedVoxelVertex>,
     pub translucent_indices: Vec<u32>,
+    /// Conservative guaranteed-solid horizontal slab `(y_lo, y_hi)` in `0..=15` where every
+    /// `(x, y, z)` voxel is an opaque full cube (used for artifact-free Hi-Z occlusion culling).
+    pub solid_y_range: Option<(u8, u8)>,
 }
 
 impl SectionMesh {
@@ -260,24 +263,7 @@ fn sample_cell_light(
 
 #[inline]
 fn block_emissive_light(state_id: u32) -> u8 {
-    let Some(b) = generated_blocks::block_by_state_id(state_id) else {
-        return 0;
-    };
-    match b.name.strip_prefix("minecraft:").unwrap_or(b.name) {
-        "glowstone" | "lantern" | "sea_lantern" | "jack_o_lantern" | "shroomlight" | "lava"
-        | "fire" => 15,
-        "torch" | "wall_torch" | "end_rod" => 14,
-        "soul_torch" | "soul_wall_torch" | "soul_lantern" | "soul_fire" => 10,
-        "redstone_torch" | "redstone_wall_torch" => {
-            if generated_blocks::state_property(state_id, "lit") == Some("false") {
-                0
-            } else {
-                7
-            }
-        }
-        "redstone_lamp" if generated_blocks::state_property(state_id, "lit") == Some("true") => 15,
-        _ => 0,
-    }
+    crate::lod::fast_emissive_light(state_id)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -437,24 +423,110 @@ pub fn mesh_section_with_neighbors_and_models(
         indices: Vec::with_capacity(384),
         translucent_vertices: Vec::new(),
         translucent_indices: Vec::new(),
+        solid_y_range: None,
     };
 
+    // Precompute `512`-byte 16-wide binary opaque occupancy mask (L1-resident) for fast row culling.
+    let occ =
+        crate::lod::SectionOccupancy::from_section(section, |st| models.is_opaque_full_cube(st));
+    // Compute the longest contiguous guaranteed-solid vertical slab for sound Hi-Z occlusion.
+    let mut best_slab: Option<(u8, u8)> = None;
+    let mut cur_start: Option<u8> = None;
+    for y in 0..SECTION_SIDE {
+        let full_layer = (0..SECTION_SIDE).all(|z| occ.row(y, z) == u16::MAX);
+        match (full_layer, cur_start) {
+            (true, None) => cur_start = Some(y as u8),
+            (false, Some(st)) => {
+                let end = (y - 1) as u8;
+                if best_slab.is_none_or(|(b0, b1)| (end - st) > (b1 - b0)) {
+                    best_slab = Some((st, end));
+                }
+                cur_start = None;
+            }
+            _ => {}
+        }
+    }
+    if let Some(st) = cur_start {
+        let end = 15u8;
+        if best_slab.is_none_or(|(b0, b1)| (end - st) > (b1 - b0)) {
+            best_slab = Some((st, end));
+        }
+    }
+    mesh.solid_y_range = best_slab;
+    let below_top_opaque: [u16; 16] = below.map_or([0u16; 16], |b| {
+        let mut rows = [0u16; 16];
+        for (z, slot) in rows.iter_mut().enumerate() {
+            let mut m = 0u16;
+            for x in 0..SECTION_SIDE {
+                if models.is_opaque_full_cube(b.get(x, 15, z)) {
+                    m |= 1u16 << x;
+                }
+            }
+            *slot = m;
+        }
+        rows
+    });
+    let above_bot_opaque: [u16; 16] = above.map_or([0u16; 16], |a| {
+        let mut rows = [0u16; 16];
+        for (z, slot) in rows.iter_mut().enumerate() {
+            let mut m = 0u16;
+            for x in 0..SECTION_SIDE {
+                if models.is_opaque_full_cube(a.get(x, 0, z)) {
+                    m |= 1u16 << x;
+                }
+            }
+            *slot = m;
+        }
+        rows
+    });
+
     // Pass 1: Fast 2D Greedy Mesher for `StateVisual::FullCube`
+    let mut mask = [None::<GreedyFaceKey>; SECTION_SIDE * SECTION_SIDE];
     for face in FaceDir::ALL {
         let (dx, dy, dz) = face.offset();
         let shade = face.shade_code();
 
         for s in 0..SECTION_SIDE {
-            let mut mask = [None::<GreedyFaceKey>; SECTION_SIDE * SECTION_SIDE];
+            mask.fill(None);
             let mut any_visible = false;
 
             for v in 0..SECTION_SIDE {
+                // SIMD-friendly 16-voxel row skip when an entire X-row is empty or occluded.
+                if matches!(face, FaceDir::NegY | FaceDir::PosY) {
+                    let row_mask = if matches!(face, FaceDir::NegY) {
+                        occ.exposed_neg_y(s, v, below_top_opaque[v])
+                    } else {
+                        occ.exposed_pos_y(s, v, above_bot_opaque[v])
+                    };
+                    let has_non_opaque = occ.row(s, v) != u16::MAX;
+                    if row_mask == 0 && !has_non_opaque {
+                        continue;
+                    }
+                }
                 for u in 0..SECTION_SIDE {
                     let (x, y, z) = face.coords_from_slice_uv(s, u, v);
                     let state = section.get(x, y, z);
                     let StateVisual::FullCube { faces, .. } = models.state_visual(state) else {
                         continue;
                     };
+
+                    // Fast binary mask skip for interior opaque full cubes along X/Y/Z.
+                    if models.is_opaque_full_cube(state) {
+                        let occluded = match face {
+                            FaceDir::NegX if x > 0 => (occ.row(y, z) & (1u16 << (x - 1))) != 0,
+                            FaceDir::PosX if x < 15 => (occ.row(y, z) & (1u16 << (x + 1))) != 0,
+                            FaceDir::NegY if y > 0 => (occ.row(y - 1, z) & (1u16 << x)) != 0,
+                            FaceDir::NegY => (below_top_opaque[z] & (1u16 << x)) != 0,
+                            FaceDir::PosY if y < 15 => (occ.row(y + 1, z) & (1u16 << x)) != 0,
+                            FaceDir::PosY => (above_bot_opaque[z] & (1u16 << x)) != 0,
+                            FaceDir::NegZ if z > 0 => (occ.row(y, z - 1) & (1u16 << x)) != 0,
+                            FaceDir::PosZ if z < 15 => (occ.row(y, z + 1) & (1u16 << x)) != 0,
+                            _ => false,
+                        };
+                        if occluded {
+                            continue;
+                        }
+                    }
 
                     let (nx, ny, nz) = (x as isize + dx, y as isize + dy, z as isize + dz);
                     let neighbor = sample_column_block(section, below, above, nx, ny, nz);

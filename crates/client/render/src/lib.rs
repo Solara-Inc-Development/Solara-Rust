@@ -2,6 +2,7 @@
 //! 3D players & mobs, target block selection outline, FPS mouse-look, and 2D Survival UI renderer
 //! for Solara-Client (Windows & Linux).
 
+pub mod perf_opt;
 pub mod player_skin;
 
 use anyhow::{Context, Result};
@@ -362,6 +363,7 @@ const _: () = assert!(std::mem::size_of::<DrawIndexedIndirectCmd>() == 20);
 #[derive(Debug, Clone, Copy)]
 pub struct MegaSectionSlot {
     pub origin: Vec3,
+    pub solid_y_range: Option<(u8, u8)>,
     pub cmd: DrawIndexedIndirectCmd,
 }
 
@@ -417,6 +419,11 @@ fn pack_mega_mesh_stream(world_sections: &[WorldSectionMesh], translucent: bool)
         origins.push([ws.origin.x, ws.origin.y, ws.origin.z, 0.0]);
         slots.push(MegaSectionSlot {
             origin: ws.origin,
+            solid_y_range: if translucent {
+                None
+            } else {
+                ws.mesh.solid_y_range
+            },
             cmd: DrawIndexedIndirectCmd {
                 index_count,
                 instance_count: 1,
@@ -4076,7 +4083,12 @@ pub struct VoxelRenderer {
     translucent_indirect_capacity: usize,
     translucent_slots: Vec<MegaSectionSlot>,
     visible_translucent_cmds: Vec<DrawIndexedIndirectCmd>,
+    opaque_sort_scratch: Vec<(f32, usize)>,
+    trans_sort_scratch: Vec<(f32, DrawIndexedIndirectCmd)>,
+    hiz_pyramid: perf_opt::HiZPyramid,
+    staging_ring: perf_opt::StagingRingBuffer,
     last_visible_sections: usize,
+    last_occluded_sections: usize,
     entities_cache: Vec<RemoteEntityVisual>,
     local_player_model: Option<RemoteEntityVisual>,
     particle_world: ParticleWorld,
@@ -4809,7 +4821,12 @@ impl VoxelRenderer {
             translucent_indirect_capacity: indirect_capacity,
             translucent_slots: Vec::new(),
             visible_translucent_cmds: Vec::with_capacity(indirect_capacity),
+            opaque_sort_scratch: Vec::with_capacity(indirect_capacity),
+            trans_sort_scratch: Vec::with_capacity(indirect_capacity),
+            hiz_pyramid: perf_opt::HiZPyramid::new(64, 36),
+            staging_ring: perf_opt::StagingRingBuffer::new(256 * 1024, 16),
             last_visible_sections: 0,
+            last_occluded_sections: 0,
             entities_cache: initial_entities.to_vec(),
             local_player_model: None,
             particle_world: ParticleWorld::new(),
@@ -5503,37 +5520,88 @@ impl VoxelRenderer {
             }),
         );
 
-        build_frustum_culled_indirect_cmds(&self.section_slots, &frustum, &mut self.visible_cmds);
-        self.last_visible_sections = self.visible_cmds.len();
-
-        // Sort visible translucent fluid sections back-to-front for clean alpha blending!
-        let mut sorted_trans: Vec<(f32, DrawIndexedIndirectCmd)> = self
-            .translucent_slots
-            .iter()
-            .filter(|s| frustum.intersects_aabb(s.origin, s.origin + Vec3::splat(16.0)))
-            .map(|s| {
+        // Phase 39: Zero-alloc front-to-back frustum + conservative Hi-Z occlusion culling!
+        self.opaque_sort_scratch.clear();
+        for (idx, s) in self.section_slots.iter().enumerate() {
+            if frustum.intersects_aabb(s.origin, s.origin + Vec3::splat(16.0)) {
                 let d2 = (s.origin + Vec3::splat(8.0)).distance_squared(camera.position);
-                (d2, s.cmd)
-            })
-            .collect();
-        sorted_trans.sort_by(|a, b| b.0.total_cmp(&a.0));
+                self.opaque_sort_scratch.push((d2, idx));
+            }
+        }
+        self.opaque_sort_scratch
+            .sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+
+        self.hiz_pyramid.clear();
+        self.visible_cmds.clear();
+        let mut hiz_dirty = false;
+        let mut occluded_count = 0usize;
+        for &(_d2, idx) in &self.opaque_sort_scratch {
+            let s = self.section_slots[idx];
+            let min = s.origin;
+            let max = s.origin + Vec3::splat(16.0);
+            if hiz_dirty {
+                self.hiz_pyramid.build_mips();
+                hiz_dirty = false;
+            }
+            if self.visible_cmds.len() >= 4
+                && self.hiz_pyramid.is_occluded(vp, camera.position, min, max)
+            {
+                occluded_count += 1;
+                continue;
+            }
+            self.visible_cmds.push(s.cmd);
+            // Seed Hi-Z strictly with mathematically guaranteed-solid horizontal slabs (zero false culling).
+            if let Some((y_lo, y_hi)) = s.solid_y_range
+                && y_hi > y_lo
+            {
+                let occ_min = Vec3::new(min.x, min.y + f32::from(y_lo), min.z);
+                let occ_max = Vec3::new(max.x, min.y + f32::from(y_hi) + 1.0, max.z);
+                self.hiz_pyramid.insert_occluder_aabb(vp, occ_min, occ_max);
+                hiz_dirty = true;
+            }
+        }
+        self.last_visible_sections = self.visible_cmds.len();
+        self.last_occluded_sections = occluded_count;
+
+        // Zero-alloc back-to-front translucent sort reusing `self.trans_sort_scratch`!
+        self.trans_sort_scratch.clear();
+        for s in &self.translucent_slots {
+            if frustum.intersects_aabb(s.origin, s.origin + Vec3::splat(16.0)) {
+                let d2 = (s.origin + Vec3::splat(8.0)).distance_squared(camera.position);
+                self.trans_sort_scratch.push((d2, s.cmd));
+            }
+        }
+        self.trans_sort_scratch
+            .sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
         self.visible_translucent_cmds.clear();
-        self.visible_translucent_cmds
-            .extend(sorted_trans.into_iter().map(|(_, cmd)| cmd));
+        for &(_, cmd) in &self.trans_sort_scratch {
+            self.visible_translucent_cmds.push(cmd);
+        }
 
         if self.supports_mdi && !self.visible_cmds.is_empty() {
-            self.queue.write_buffer(
-                &self.indirect_buf,
-                0,
-                bytemuck::cast_slice(&self.visible_cmds),
-            );
+            let cmd_bytes: &[u8] = bytemuck::cast_slice(&self.visible_cmds);
+            if let Some(off) = self.staging_ring.write(cmd_bytes) {
+                self.queue.write_buffer(
+                    &self.indirect_buf,
+                    0,
+                    self.staging_ring.slice(off, cmd_bytes.len()),
+                );
+            } else {
+                self.queue.write_buffer(&self.indirect_buf, 0, cmd_bytes);
+            }
         }
         if self.supports_mdi && !self.visible_translucent_cmds.is_empty() {
-            self.queue.write_buffer(
-                &self.translucent_indirect_buf,
-                0,
-                bytemuck::cast_slice(&self.visible_translucent_cmds),
-            );
+            let cmd_bytes: &[u8] = bytemuck::cast_slice(&self.visible_translucent_cmds);
+            if let Some(off) = self.staging_ring.write(cmd_bytes) {
+                self.queue.write_buffer(
+                    &self.translucent_indirect_buf,
+                    0,
+                    self.staging_ring.slice(off, cmd_bytes.len()),
+                );
+            } else {
+                self.queue
+                    .write_buffer(&self.translucent_indirect_buf, 0, cmd_bytes);
+            }
         }
 
         let frame = self.surface.get_current_texture()?;

@@ -4,6 +4,7 @@
 pub mod assets;
 pub mod block_models;
 pub use solara_data::generated_blocks;
+pub mod lod;
 pub mod mesh;
 pub mod mining;
 pub mod physics;
