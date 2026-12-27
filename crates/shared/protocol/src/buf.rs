@@ -177,6 +177,15 @@ impl PacketWriter {
         }
     }
 
+    /// Reuses an existing backing buffer without allocating.
+    pub fn from_vec(buf: Vec<u8>) -> Self {
+        Self { buf }
+    }
+
+    pub fn clear(&mut self) {
+        self.buf.clear();
+    }
+
     pub fn into_inner(self) -> Vec<u8> {
         self.buf
     }

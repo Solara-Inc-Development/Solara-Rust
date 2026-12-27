@@ -9,7 +9,7 @@
 [![CI](https://github.com/Solara-Inc-Development/Solara-Rust/actions/workflows/ci.yml/badge.svg)](https://github.com/Solara-Inc-Development/Solara-Rust/actions/workflows/ci.yml)
 [![Rust](https://img.shields.io/badge/Rust-1.88%2B%20(2024%20Edition)-orange?logo=rust)](https://www.rust-lang.org/)
 [![Minecraft](https://img.shields.io/badge/MC%20Java-26.3%20(Protocol%20777)-2ea44f)](./PHASES.md)
-[![Progress](https://img.shields.io/badge/Roadmap-Phases%200--37%20Done-3b82f6)](./ROADMAP.md)
+[![Progress](https://img.shields.io/badge/Roadmap-Phases%200--38%20Done-3b82f6)](./ROADMAP.md)
 [![Platforms](https://img.shields.io/badge/Platforms-Linux%20%7C%20Windows-6366f1)](./.github/workflows/release.yml)
 [![License](https://img.shields.io/badge/License-GPL--3.0--only-blue)](./LICENSE)
 
@@ -42,7 +42,7 @@ Run **`solara-server`** standalone to host multiplayer worlds, or launch **`sola
 
 ## Implemented Highlights
 
-Currently at **Stage 5 Complete (`Phases 0–37` done)** with **`171/171` tests passing** and zero Clippy warnings:
+Currently at **Phase 38 done (`Stage 6` in progress)** with **`177/177` tests passing** and zero Clippy warnings:
 
 - **Protocol, Auth & Proxies** — MC `26.3` (`777`) Status/Config/Play state machines, RSA + Mojang session auth + `AES-128-CFB8` encryption, Velocity modern (HMAC-SHA256) & BungeeCord IP forwarding, `32` synced registries, `773` network tags, bounded frames, rate limits, and ACLs (`ops.json`, `whitelist.json`, bans).
 - **World, Biomes & Structures** — Multi-dimension engine (`Overworld` `Y=-64..320`, `the_nether` `Y=0..256`, `the_end` `Y=0..256`), shared `67`-biome registry & 6D multi-noise router (`56` Overworld biomes incl. `cherry_grove`, `pale_garden`, `dappled_forest` & cave biomes in `4x4x4` palettes), Villages, Pillager Outposts, Woodland Mansions, Ancient Cities, Ocean Monuments, Shipwrecks, Ruined Portals, Strongholds, Trial Chambers, Nether Fortresses/Bastions, End Cities/Ships, BFS sky/block lighting, async Anvil `.mca`, cellular water/lava fluids, and crop farming.
@@ -183,7 +183,7 @@ Every phase ships **both** `solara-server` and `solara-client` together in a sin
 | **Stage 3** | `26–28` | Redstone signal graph, pistons (`12`-block solver), hoppers/crafter, explosions & physics entities | **Done** |
 | **Stage 4** | `29–33` | Multi-noise `50+` biomes, core structures, villages/raids, ocean monuments, Deep Dark/Warden & Trial Chambers | **Done** |
 | **Stage 5** | `34–37` | All `161` entities & `128` particles, utility blocks, creative/Brigadier/HUD, resource packs/i18n & sandboxed WASM Plugin SDK v2 | **Done** |
-| **Stage 6** | `38–40` | SIMD server/client optimization, differential parity/fuzzing, tagged `v0.1.0` releases & `solara-launcher` wiring | **Next** |
+| **Stage 6** | `38–40` | SIMD server/client optimization (`Phase 38` done), differential parity/fuzzing, tagged `v0.1.0` releases & `solara-launcher` wiring | **In Progress** |
 
 ---
 

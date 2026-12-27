@@ -24,6 +24,7 @@ use server_protocol::survival::{
     encode_update_mob_effect,
 };
 use server_world::farming::{inspect_crop_state, is_farmland_state, step_farming_random_tick};
+use server_world::perf::LockFreeU64Queue;
 use server_world::terrain::worker_threads;
 use server_world::{ChunkPos, generated_blocks};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -60,11 +61,14 @@ pub struct TickReport {
     pub active_regions: usize,
     pub loaded_chunks: usize,
     pub worker_threads: usize,
+    pub effective_view_distance: u8,
 }
 
-/// Rolling 60-second (`1,200`-tick) MSPT & TPS ring-buffer profiler.
+/// Rolling 60-second (`1,200`-tick) MSPT & TPS ring-buffer profiler with hysteresis-guarded
+/// dynamic view distance control.
 pub struct TickProfiler {
     target_tps: u32,
+    view_distance: crate::perf_opt::DynamicViewDistance,
     inner: RwLock<ProfilerInner>,
 }
 
@@ -77,8 +81,13 @@ struct ProfilerInner {
 
 impl TickProfiler {
     pub fn new(target_tps: u32) -> Self {
+        Self::with_view_distance_bounds(target_tps, 4, 10)
+    }
+
+    pub fn with_view_distance_bounds(target_tps: u32, min_vd: u8, max_vd: u8) -> Self {
         Self {
             target_tps: target_tps.max(1),
+            view_distance: crate::perf_opt::DynamicViewDistance::new(min_vd, max_vd),
             inner: RwLock::new(ProfilerInner {
                 tick_number: 0,
                 samples_ms: VecDeque::with_capacity(1200),
@@ -86,6 +95,11 @@ impl TickProfiler {
                 loaded_chunks: 0,
             }),
         }
+    }
+
+    #[inline]
+    pub fn effective_view_distance(&self) -> u8 {
+        self.view_distance.current()
     }
 
     pub fn record_tick(&self, elapsed_ms: f64, active_regions: usize, loaded_chunks: usize) -> u64 {
@@ -97,7 +111,19 @@ impl TickProfiler {
         g.samples_ms.push_back(elapsed_ms);
         g.active_regions = active_regions;
         g.loaded_chunks = loaded_chunks;
-        g.tick_number
+        let tick = g.tick_number;
+        let window_5s = (self.target_tps as usize * 5).min(g.samples_ms.len());
+        let p95_5s = if window_5s == 0 {
+            elapsed_ms
+        } else {
+            let mut recent: Vec<f64> = g.samples_ms.iter().rev().take(window_5s).copied().collect();
+            recent.sort_by(f64::total_cmp);
+            let p95_idx = ((recent.len() * 95) / 100).min(recent.len() - 1);
+            recent[p95_idx]
+        };
+        drop(g);
+        self.view_distance.update(tick, p95_5s);
+        tick
     }
 
     pub fn snapshot(&self) -> TickReport {
@@ -145,6 +171,7 @@ impl TickProfiler {
             active_regions: g.active_regions,
             loaded_chunks: g.loaded_chunks,
             worker_threads: worker_threads(),
+            effective_view_distance: self.view_distance.current(),
         }
     }
 }
@@ -165,10 +192,12 @@ pub fn run_parallel_region_tick(
     perf: &PerformanceConfig,
 ) -> (usize, usize) {
     let shift = perf.region_shift_chunks.min(6);
-    let sim_radius = i32::from(state.props.simulation_distance.clamp(2, 12));
+    let dyn_vd = state.profiler.effective_view_distance();
+    let sim_radius = i32::from(state.props.simulation_distance.min(dyn_vd).clamp(2, 12));
     let players = state.world.snapshot_players();
 
-    let mut active_chunks = HashSet::new();
+    let mut active_chunks =
+        HashSet::with_capacity(players.len().max(1) * ((sim_radius * 2 + 1) as usize).pow(2));
     if players.is_empty() {
         // Keep spawn chunk (0, 0) region warm even while idle
         active_chunks.insert(ChunkPos { x: 0, z: 0 });
@@ -187,7 +216,7 @@ pub fn run_parallel_region_tick(
         }
     }
 
-    // Group active chunks into disjoint Folia spatial regions
+    // Group active chunks into disjoint Folia spatial regions and dispatch indices via lock-free queue
     let mut regions: HashMap<RegionCoord, Vec<ChunkPos>> = HashMap::new();
     for cpos in active_chunks {
         regions
@@ -197,6 +226,10 @@ pub fn run_parallel_region_tick(
     }
     let region_count = regions.len();
     let region_vec: Vec<(RegionCoord, Vec<ChunkPos>)> = regions.into_iter().collect();
+    let region_queue = LockFreeU64Queue::with_capacity(region_count.max(16));
+    for idx in 0..region_count {
+        let _ = region_queue.push(idx as u64);
+    }
 
     let rts = perf.random_tick_speed;
     if rts == 0 {
@@ -207,73 +240,80 @@ pub fn run_parallel_region_tick(
     let grass = generated_blocks::default_state::GRASS_BLOCK;
     let air = generated_blocks::default_state::AIR;
 
-    // Parallel Folia region execution across all CPU cores!
+    // Parallel Folia region execution: workers lock-free pop region indices and tick disjoint regions.
+    let worker_count = worker_threads().min(region_count.max(1));
     let updates: Vec<(i32, i32, i32, u32)> = state.world.with_chunks_read(|chunk_map| {
-        region_vec
-            .par_iter()
-            .flat_map_iter(|(rcoord, chunk_coords)| {
+        (0..worker_count)
+            .into_par_iter()
+            .flat_map_iter(|_| {
                 let mut local_updates = Vec::new();
-                let mut rng = splitmix64(
-                    tick_number ^ ((rcoord.rx as i64 as u64) << 32) ^ (rcoord.rz as i64 as u64),
-                );
+                while let Some(ridx) = region_queue.pop() {
+                    let (rcoord, chunk_coords) = &region_vec[ridx as usize];
+                    let mut rng = splitmix64(
+                        tick_number ^ ((rcoord.rx as i64 as u64) << 32) ^ (rcoord.rz as i64 as u64),
+                    );
 
-                for &cpos in chunk_coords {
-                    let Some(chunk) = chunk_map.get(&cpos) else {
-                        continue;
-                    };
-                    for (sec_idx, sec) in chunk.sections.iter().enumerate() {
-                        if sec.is_empty() {
+                    for &cpos in chunk_coords {
+                        let Some(chunk) = chunk_map.get(&cpos) else {
                             continue;
-                        }
-                        let base_y = chunk.min_y + (sec_idx as i32) * 16;
-                        for _ in 0..rts {
-                            rng = splitmix64(rng);
-                            let lx = (rng & 0xF) as usize;
-                            let ly = ((rng >> 4) & 0xF) as usize;
-                            let lz = ((rng >> 8) & 0xF) as usize;
-                            let cur_st = sec.get(lx, ly, lz);
-                            let wy = base_y + ly as i32;
-                            let wx = cpos.x * 16 + lx as i32;
-                            let wz = cpos.z * 16 + lz as i32;
-                            if cur_st == dirt {
-                                if chunk.get_world_block(lx, wy + 1, lz) != air {
-                                    continue;
-                                }
-                                // Check if an in-chunk neighbor has grass to spread from
-                                let has_grass_neighbor = (lx > 0
-                                    && chunk.get_world_block(lx - 1, wy, lz) == grass)
-                                    || (lx < 15 && chunk.get_world_block(lx + 1, wy, lz) == grass)
-                                    || (lz > 0 && chunk.get_world_block(lx, wy, lz - 1) == grass)
-                                    || (lz < 15 && chunk.get_world_block(lx, wy, lz + 1) == grass);
-                                if has_grass_neighbor {
-                                    local_updates.push((wx, wy, wz, grass));
-                                }
-                            } else if is_farmland_state(cur_st)
-                                || inspect_crop_state(cur_st).is_some()
-                            {
-                                let get_block = |gx: i32, gy: i32, gz: i32| {
-                                    let gc = ChunkPos {
-                                        x: gx.div_euclid(16),
-                                        z: gz.div_euclid(16),
+                        };
+                        for (sec_idx, sec) in chunk.sections.iter().enumerate() {
+                            if sec.is_empty() {
+                                continue;
+                            }
+                            let base_y = chunk.min_y + (sec_idx as i32) * 16;
+                            for _ in 0..rts {
+                                rng = splitmix64(rng);
+                                let lx = (rng & 0xF) as usize;
+                                let ly = ((rng >> 4) & 0xF) as usize;
+                                let lz = ((rng >> 8) & 0xF) as usize;
+                                let cur_st = sec.get(lx, ly, lz);
+                                let wy = base_y + ly as i32;
+                                let wx = cpos.x * 16 + lx as i32;
+                                let wz = cpos.z * 16 + lz as i32;
+                                if cur_st == dirt {
+                                    if chunk.get_world_block(lx, wy + 1, lz) != air {
+                                        continue;
+                                    }
+                                    // Check if an in-chunk neighbor has grass to spread from
+                                    let has_grass_neighbor = (lx > 0
+                                        && chunk.get_world_block(lx - 1, wy, lz) == grass)
+                                        || (lx < 15
+                                            && chunk.get_world_block(lx + 1, wy, lz) == grass)
+                                        || (lz > 0
+                                            && chunk.get_world_block(lx, wy, lz - 1) == grass)
+                                        || (lz < 15
+                                            && chunk.get_world_block(lx, wy, lz + 1) == grass);
+                                    if has_grass_neighbor {
+                                        local_updates.push((wx, wy, wz, grass));
+                                    }
+                                } else if is_farmland_state(cur_st)
+                                    || inspect_crop_state(cur_st).is_some()
+                                {
+                                    let get_block = |gx: i32, gy: i32, gz: i32| {
+                                        let gc = ChunkPos {
+                                            x: gx.div_euclid(16),
+                                            z: gz.div_euclid(16),
+                                        };
+                                        chunk_map
+                                            .get(&gc)
+                                            .map(|c| {
+                                                c.get_world_block(
+                                                    gx.rem_euclid(16) as usize,
+                                                    gy,
+                                                    gz.rem_euclid(16) as usize,
+                                                )
+                                            })
+                                            .unwrap_or(air)
                                     };
-                                    chunk_map
-                                        .get(&gc)
-                                        .map(|c| {
-                                            c.get_world_block(
-                                                gx.rem_euclid(16) as usize,
-                                                gy,
-                                                gz.rem_euclid(16) as usize,
-                                            )
-                                        })
-                                        .unwrap_or(air)
-                                };
-                                if let Some(next_st) = step_farming_random_tick(
-                                    (wx, wy, wz),
-                                    cur_st,
-                                    rng >> 16,
-                                    get_block,
-                                ) {
-                                    local_updates.push((wx, wy, wz, next_st));
+                                    if let Some(next_st) = step_farming_random_tick(
+                                        (wx, wy, wz),
+                                        cur_st,
+                                        rng >> 16,
+                                        get_block,
+                                    ) {
+                                        local_updates.push((wx, wy, wz, next_st));
+                                    }
                                 }
                             }
                         }

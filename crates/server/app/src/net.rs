@@ -156,7 +156,9 @@ impl SharedServerState {
             .context("build HTTP client")?;
 
         let acl = AccessControl::load_or_create(config_dir)?;
-        let profiler = TickProfiler::new(server_cfg.performance.target_tps);
+        let max_vd = props.view_distance.clamp(4, 16);
+        let profiler =
+            TickProfiler::with_view_distance_bounds(server_cfg.performance.target_tps, 4, max_vd);
         let radius = i32::from(props.view_distance.clamp(2, 16));
         let region_dir = world_dir.join("region");
         let seed = parse_world_seed(&props.level_seed);

@@ -13,6 +13,7 @@ pub mod lighting;
 pub mod mining;
 pub mod nether;
 pub mod ocean;
+pub mod perf;
 pub mod physics_sim;
 pub mod placement;
 pub mod portal;
@@ -536,22 +537,29 @@ impl WorldChunk {
     }
 
     /// Encodes `ClientboundLevelChunkWithLightPacket` (`minecraft:level_chunk_with_light`) for MC 26.3
-    /// using the real per-voxel Sky & Block lighting engine.
-    pub fn encode_level_chunk_with_light(&self, write_long_len_prefix: bool) -> Vec<u8> {
+    /// using reusable zero-alloc scratch buffers.
+    pub fn encode_level_chunk_with_light_into(
+        &self,
+        write_long_len_prefix: bool,
+        section_buf: &mut Vec<u8>,
+        out: &mut Vec<u8>,
+    ) {
         let light = crate::lighting::compute_chunk_lighting(self);
         let sec_count = self.sections.len();
-        let mut section_buf = PacketWriter::with_capacity(4096);
+        section_buf.clear();
+        let mut sw = PacketWriter::from_vec(std::mem::take(section_buf));
         for sec in &self.sections {
-            sec.write_network(&mut section_buf, write_long_len_prefix);
+            sec.write_network(&mut sw, write_long_len_prefix);
         }
+        *section_buf = sw.into_inner();
 
         let mut sky_mask = 0u64;
         let mut empty_sky_mask = 0u64;
-        let mut sky_arrays: Vec<&[u8; 2048]> = Vec::new();
+        let mut sky_arrays: Vec<&[u8; 2048]> = Vec::with_capacity(sec_count);
 
         let mut block_mask = 0u64;
         let mut empty_block_mask = 0u64;
-        let mut block_arrays: Vec<&[u8; 2048]> = Vec::new();
+        let mut block_arrays: Vec<&[u8; 2048]> = Vec::with_capacity(sec_count);
 
         // Light sections 1..=sec_count correspond to world sections 0..sec_count
         for i in 0..sec_count {
@@ -571,9 +579,8 @@ impl WorldChunk {
             }
         }
 
-        let mut w = PacketWriter::with_capacity(
-            section_buf.as_slice().len() + (sky_arrays.len() + block_arrays.len()) * 2052 + 128,
-        );
+        out.clear();
+        let mut w = PacketWriter::from_vec(std::mem::take(out));
         w.write_i32(self.pos.x);
         w.write_i32(self.pos.z);
 
@@ -602,7 +609,20 @@ impl WorldChunk {
             w.write_byte_array(arr);
         }
 
-        w.into_inner()
+        *out = w.into_inner();
+    }
+
+    /// Encodes `ClientboundLevelChunkWithLightPacket` (`minecraft:level_chunk_with_light`) for MC 26.3
+    /// using the real per-voxel Sky & Block lighting engine.
+    pub fn encode_level_chunk_with_light(&self, write_long_len_prefix: bool) -> Vec<u8> {
+        crate::perf::with_chunk_encode_buffers(|bufs| {
+            self.encode_level_chunk_with_light_into(
+                write_long_len_prefix,
+                &mut bufs.section_buf,
+                &mut bufs.packet_buf,
+            );
+            bufs.packet_buf.clone()
+        })
     }
 }
 

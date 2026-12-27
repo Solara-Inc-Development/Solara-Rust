@@ -3,6 +3,7 @@
 //! biome-specific vegetation, and all core Phase 29 structures with `rayon` parallel generation.
 
 use crate::biomes::{OverworldBiome, OverworldNoiseParams, SurfaceBiome};
+use crate::perf::{fbm_2d_x4, value_noise_3d_x4, with_chunk_encode_buffers};
 use crate::structures::{
     StructureKind, place_abandoned_mineshaft, place_amethyst_geode, place_ancient_city,
     place_buried_treasure, place_desert_pyramid, place_desert_well, place_igloo,
@@ -56,31 +57,6 @@ fn value_noise_2d(seed: u64, x: f64, z: f64) -> f64 {
     let v11 = hash3(seed, xi + 1, 0, zi + 1);
 
     lerp(lerp(v00, v10, xf), lerp(v01, v11, xf), zf)
-}
-
-fn value_noise_3d(seed: u64, x: f64, y: f64, z: f64) -> f64 {
-    let xi = x.floor() as i32;
-    let yi = y.floor() as i32;
-    let zi = z.floor() as i32;
-    let xf = fade(x - xi as f64);
-    let yf = fade(y - yi as f64);
-    let zf = fade(z - zi as f64);
-
-    let c000 = hash3(seed, xi, yi, zi);
-    let c100 = hash3(seed, xi + 1, yi, zi);
-    let c010 = hash3(seed, xi, yi + 1, zi);
-    let c110 = hash3(seed, xi + 1, yi + 1, zi);
-    let c001 = hash3(seed, xi, yi, zi + 1);
-    let c101 = hash3(seed, xi + 1, yi, zi + 1);
-    let c011 = hash3(seed, xi, yi + 1, zi + 1);
-    let c111 = hash3(seed, xi + 1, yi + 1, zi + 1);
-
-    let x00 = lerp(c000, c100, xf);
-    let x10 = lerp(c010, c110, xf);
-    let x01 = lerp(c001, c101, xf);
-    let x11 = lerp(c011, c111, xf);
-
-    lerp(lerp(x00, x10, yf), lerp(x01, x11, yf), zf)
 }
 
 fn fbm_2d(seed: u64, mut x: f64, mut z: f64, octaves: usize) -> f64 {
@@ -179,6 +155,43 @@ impl TerrainGenerator {
         let raw_y = -52.0 + continental * 18.0 + detail * 6.0 + ridge * ridge * 22.0;
         let blended = lerp(-60.0, raw_y, blend);
         (blended.round() as i32).clamp(-62, -20)
+    }
+
+    /// Evaluates surface heights for 4 adjacent X columns in lockstep using SIMD-friendly `[f64; 4]`
+    /// batch noise kernels (auto-vectorizes to SSE2/AVX2/NEON).
+    pub fn surface_heights_x4(&self, wx0: i32, wz: i32) -> [i32; 4] {
+        let xs = [
+            wx0 as f64,
+            (wx0 + 1) as f64,
+            (wx0 + 2) as f64,
+            (wx0 + 3) as f64,
+        ];
+        let zs = [wz as f64; 4];
+
+        let xs_c = [xs[0] * 0.008, xs[1] * 0.008, xs[2] * 0.008, xs[3] * 0.008];
+        let zs_c = [zs[0] * 0.008; 4];
+        let continental = fbm_2d_x4(self.seed, xs_c, zs_c, 4);
+
+        let xs_d = [xs[0] * 0.032, xs[1] * 0.032, xs[2] * 0.032, xs[3] * 0.032];
+        let zs_d = [zs[0] * 0.032; 4];
+        let detail = fbm_2d_x4(self.seed ^ 0xA5A5_5A5A, xs_d, zs_d, 3);
+
+        let xs_r = [xs[0] * 0.014, xs[1] * 0.014, xs[2] * 0.014, xs[3] * 0.014];
+        let zs_r = [zs[0] * 0.014; 4];
+        let ridge = fbm_2d_x4(self.seed ^ 0x9988_7766, xs_r, zs_r, 3);
+
+        let mut out = [-60i32; 4];
+        for i in 0..4 {
+            let dx = xs[i] - 8.0;
+            let dz = zs[i] - 8.0;
+            let blend = (((dx * dx + dz * dz).sqrt() - 12.0) / 16.0).clamp(0.0, 1.0);
+            if blend > 0.0 {
+                let r = ridge[i].max(0.0);
+                let raw_y = -52.0 + continental[i] * 18.0 + detail[i] * 6.0 + r * r * 22.0;
+                out[i] = (lerp(-60.0, raw_y, blend).round() as i32).clamp(-62, -20);
+            }
+        }
+        out
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -307,11 +320,15 @@ impl TerrainGenerator {
 
         for lz in 0..16 {
             let wz = pos.z * 16 + lz as i32;
+            // Precompute all 16 column heights in 4-wide SIMD-friendly batches.
+            for bx in (0..16).step_by(4) {
+                let hs = self.surface_heights_x4(pos.x * 16 + bx as i32, wz);
+                heights[lz * 16 + bx..lz * 16 + bx + 4].copy_from_slice(&hs);
+            }
             for lx in 0..16 {
                 let wx = pos.x * 16 + lx as i32;
-                let top_y = self.surface_height(wx, wz);
+                let top_y = heights[lz * 16 + lx];
                 let biome = self.overworld_biome_at(wx, wz, top_y, 0.0);
-                heights[lz * 16 + lx] = top_y;
                 biomes[lz * 16 + lx] = biome;
 
                 chunk.set_world_block(lx, -64, lz, bedrock);
@@ -319,20 +336,63 @@ impl TerrainGenerator {
                 let is_beach = top_y <= SEA_LEVEL + 1 && !biome.is_snowy();
                 let cave_biome = self.overworld_biome_at(wx, wz, top_y, 0.48);
 
-                for y in -63..=top_y {
-                    if y <= top_y - 5 && y > -63 {
-                        let cave_n = value_noise_3d(
-                            self.seed ^ 0xCAFE_BABE,
-                            wx as f64 * 0.07,
+                let cave_top = top_y - 5;
+                let wx_s = wx as f64 * 0.07;
+                let wz_s = wz as f64 * 0.07;
+                let mut y = -63;
+                while y <= top_y {
+                    if y > -63 && y <= cave_top {
+                        // Evaluate 4 vertical cave-noise samples at once when inside the band.
+                        let ys = [
                             y as f64 * 0.09,
-                            wz as f64 * 0.07,
-                        );
-                        if cave_n > 0.56 {
-                            if y == top_y - 5 && hash3(self.seed ^ 0x777, wx, y, wz) > 0.92 {
-                                chunk.set_world_block(lx, y, lz, glowstone);
+                            (y + 1) as f64 * 0.09,
+                            (y + 2) as f64 * 0.09,
+                            (y + 3) as f64 * 0.09,
+                        ];
+                        let cave_ns =
+                            value_noise_3d_x4(self.seed ^ 0xCAFE_BABE, [wx_s; 4], ys, [wz_s; 4]);
+                        let step = ((cave_top - y + 1).min(4)) as usize;
+                        for (off, &cave_n) in cave_ns[..step].iter().enumerate() {
+                            let cy = y + off as i32;
+                            if cave_n > 0.56 {
+                                if cy == cave_top && hash3(self.seed ^ 0x777, wx, cy, wz) > 0.92 {
+                                    chunk.set_world_block(lx, cy, lz, glowstone);
+                                }
+                                continue;
                             }
-                            continue;
+                            let block = if cy < -52 {
+                                let ore_roll = hash3(self.seed ^ 0x0E2E_D1A0, wx, cy, wz);
+                                if cy <= -57 && ore_roll > 0.985 {
+                                    diamond_ore
+                                } else if ore_roll > 0.965 {
+                                    gold_ore
+                                } else if cave_biome == OverworldBiome::DeepDark && ore_roll > 0.72
+                                {
+                                    sculk
+                                } else {
+                                    deepslate
+                                }
+                            } else {
+                                let ore_roll = hash3(self.seed ^ 0x0E2E_C0A1, wx, cy, wz);
+                                if ore_roll > 0.968 {
+                                    iron_ore
+                                } else if ore_roll > 0.935 {
+                                    coal_ore
+                                } else if cave_biome == OverworldBiome::LushCaves && ore_roll > 0.85
+                                {
+                                    moss_block
+                                } else if cave_biome == OverworldBiome::DripstoneCaves
+                                    && ore_roll > 0.85
+                                {
+                                    dripstone
+                                } else {
+                                    stone
+                                }
+                            };
+                            chunk.set_world_block(lx, cy, lz, block);
                         }
+                        y += step as i32;
+                        continue;
                     }
 
                     let block = if y == top_y {
@@ -410,6 +470,7 @@ impl TerrainGenerator {
                         }
                     };
                     chunk.set_world_block(lx, y, lz, block);
+                    y += 1;
                 }
 
                 if top_y < SEA_LEVEL && !(pos.x == 0 && pos.z == 0) {
@@ -783,7 +844,8 @@ impl TerrainGenerator {
     }
 
     /// Generates procedural terrain, computes 24-section BFS Sky & Block lighting, and serializes
-    /// MC `26.3` `LevelChunkWithLight` packets concurrently across all CPU cores via `rayon`.
+    /// MC `26.3` `LevelChunkWithLight` packets concurrently across all CPU cores via `rayon` using
+    /// thread-local zero-alloc encoding scratch buffers.
     pub fn generate_and_encode_batch_parallel(
         &self,
         coords: &[ChunkPos],
@@ -792,7 +854,14 @@ impl TerrainGenerator {
             .par_iter()
             .map(|&pos| {
                 let chunk = self.generate_chunk(pos);
-                let encoded = chunk.encode_level_chunk_with_light(false);
+                let encoded = with_chunk_encode_buffers(|bufs| {
+                    chunk.encode_level_chunk_with_light_into(
+                        false,
+                        &mut bufs.section_buf,
+                        &mut bufs.packet_buf,
+                    );
+                    bufs.packet_buf.clone()
+                });
                 (pos, chunk, encoded)
             })
             .collect()
@@ -937,5 +1006,18 @@ mod tests {
                 generated_blocks::default_state::GLOWSTONE
             )
         );
+    }
+
+    #[test]
+    fn simd_surface_heights_x4_matches_scalar() {
+        let terrain_gen = TerrainGenerator::new(0x501A_2A26_3000_0777);
+        for wz in [-64, -12, 0, 8, 25, 130] {
+            for wx0 in [-48, -4, 0, 12, 64] {
+                let batch = terrain_gen.surface_heights_x4(wx0, wz);
+                for (i, &h) in batch.iter().enumerate() {
+                    assert_eq!(h, terrain_gen.surface_height(wx0 + i as i32, wz));
+                }
+            }
+        }
     }
 }
