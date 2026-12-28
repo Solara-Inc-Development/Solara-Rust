@@ -2,7 +2,7 @@
 
 Unified **7-stage, 41-phase** playable-first roadmap covering both **`solara-client`** and **`solara-server`** in every phase.
 
-> **Current Status:** `Stage 0 (0–10)`, `Stage 1 (11–18)`, `Stage 2 (19–25)`, `Stage 3 (26–28)`, `Stage 4 (29–33)`, `Stage 5 (34–37)` & `Phases 38–39` **Complete** (`23` workspace members, `182/182` tests passing).
+> **Current Status:** `All Stages 0–6 (Phases 0–40)` **Complete** — released **`v0.1.0`** (`23` workspace members, `191/191` tests passing).
 
 ---
 
@@ -75,4 +75,4 @@ Unified **7-stage, 41-phase** playable-first roadmap covering both **`solara-cli
 | :---: | :--- | :---: |
 | `38` | Server extreme optimization — SIMD worldgen/lighting, lock-free region queues, zero-alloc buffers, dynamic view distance, `1,000+` bot stress (`< 5 ms` p95 MSPT) | Done |
 | `39` | Client extreme optimization — Hi-Z occlusion, SIMD meshing, staging ring-buffer, compact distant chunks & zero-alloc frame loop | Done |
-| `40` | Differential parity & fuzzing suite (Vanilla/Paper/Velocity), tagged `v0.1.0` releases & `solara-launcher` integration | Planned |
+| `40` | Differential parity & fuzzing suite (Vanilla/Paper/Velocity), tagged `v0.1.0` releases & `solara-launcher` integration | Done |

@@ -42,7 +42,7 @@ Run **`solara-server`** standalone to host multiplayer worlds, or launch **`sola
 
 ## Implemented Highlights
 
-Currently at **Phase 39 done (`Phase 40` remaining)** with **`182/182` tests passing** and zero Clippy warnings:
+Currently at **Phase 40 complete (`v0.1.0` — all Stages 0–6 complete)** with **`191/191` tests passing** and zero Clippy warnings:
 
 - **Protocol, Auth & Proxies** — MC `26.3` (`777`) Status/Config/Play state machines, RSA + Mojang session auth + `AES-128-CFB8` encryption, Velocity modern (HMAC-SHA256) & BungeeCord IP forwarding, `32` synced registries, `773` network tags, bounded frames, rate limits, and ACLs (`ops.json`, `whitelist.json`, bans).
 - **World, Biomes & Structures** — Multi-dimension engine (`Overworld` `Y=-64..320`, `the_nether` `Y=0..256`, `the_end` `Y=0..256`), shared `67`-biome registry & 6D multi-noise router (`56` Overworld biomes incl. `cherry_grove`, `pale_garden`, `dappled_forest` & cave biomes in `4x4x4` palettes), Villages, Pillager Outposts, Woodland Mansions, Ancient Cities, Ocean Monuments, Shipwrecks, Ruined Portals, Strongholds, Trial Chambers, Nether Fortresses/Bastions, End Cities/Ships, BFS sky/block lighting, async Anvil `.mca`, cellular water/lava fluids, and crop farming.
@@ -154,7 +154,7 @@ cargo build --release --bin solara-server --bin solara-client
 ./target/release/solara-client --connect 127.0.0.1:25565 --assets-dir <path-to-local-assets>
 ```
 
-> **Note:** Production `solara-client` builds are **online-mode only** (`--username`, `--uuid`, `--access-token` provided by launcher integration in Phase 40) and load textures, JSON block models, and `.ogg` sounds from your local official game directory via `--assets-dir`.
+> **Note:** Production `solara-client` builds are **online-mode only** (`--username`, `--uuid`, `--access-token` provided via `solara-launcher`'s `solara-core::solara_client` module) and load textures, JSON block models, and `.ogg` sounds from your local official game directory via `--assets-dir`.
 
 <details>
 <summary><strong>Client CLI Flags</strong></summary>
@@ -183,7 +183,7 @@ Every phase ships **both** `solara-server` and `solara-client` together in a sin
 | **Stage 3** | `26–28` | Redstone signal graph, pistons (`12`-block solver), hoppers/crafter, explosions & physics entities | **Done** |
 | **Stage 4** | `29–33` | Multi-noise `50+` biomes, core structures, villages/raids, ocean monuments, Deep Dark/Warden & Trial Chambers | **Done** |
 | **Stage 5** | `34–37` | All `161` entities & `128` particles, utility blocks, creative/Brigadier/HUD, resource packs/i18n & sandboxed WASM Plugin SDK v2 | **Done** |
-| **Stage 6** | `38–40` | SIMD server/client optimization (`Phases 38–39` done), differential parity/fuzzing, tagged `v0.1.0` releases & `solara-launcher` wiring | **In Progress** |
+| **Stage 6** | `38–40` | SIMD server/client optimization, differential parity/fuzzing, tagged `v0.1.0` releases & `solara-launcher` wiring | **Done** |
 
 ---
 
