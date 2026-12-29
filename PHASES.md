@@ -76,3 +76,7 @@ Unified **7-stage, 41-phase** playable-first roadmap covering both **`solara-cli
 | `38` | Server extreme optimization — SIMD worldgen/lighting, lock-free region queues, zero-alloc buffers, dynamic view distance, `1,000+` bot stress (`< 5 ms` p95 MSPT) | Done |
 | `39` | Client extreme optimization — Hi-Z occlusion, SIMD meshing, staging ring-buffer, compact distant chunks & zero-alloc frame loop | Done |
 | `40` | Differential parity & fuzzing suite (Vanilla/Paper/Velocity), tagged `v0.1.0` releases & `solara-launcher` integration | Done |
+
+## Desktop playtest · v0.1.4
+
+Post-release maintenance covers the menu redesign, native audio, explicit local world terms and launcher session input. The original development phases are unchanged.

@@ -314,7 +314,7 @@ impl ClientOptions {
             match key {
                 "renderDistance" => {
                     if let Ok(v) = val.parse::<u8>() {
-                        opts.render_distance = v.clamp(2, 32);
+                        opts.render_distance = v.clamp(2, 16);
                     }
                 }
                 "fov" => {
@@ -592,7 +592,7 @@ mod tests {
         // Malformed / out-of-range values never panic and clamp cleanly
         let broken = "renderDistance:255\nfov:NaN\nmaxFps:9999\nguiScale:9\nnot_a_pair\n";
         let clamped = ClientOptions::parse_options_txt(broken);
-        assert_eq!(clamped.render_distance, 32);
+        assert_eq!(clamped.render_distance, 16);
         assert_eq!(clamped.fov_deg, 75.0);
         assert_eq!(clamped.max_fps, 260);
         assert_eq!(clamped.gui_scale, 4);

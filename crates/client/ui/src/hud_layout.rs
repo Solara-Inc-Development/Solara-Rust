@@ -1382,7 +1382,7 @@ pub fn build_full_ui_vertices(m: &HudModel) -> Vec<UiVertex> {
                 m.frame_ms,
                 day_phase_label(m.day_time_ticks)
             ),
-            [110, 235, 165, 255],
+            [255, 222, 148, 255],
         );
         push_text_px(
             &mut out,
@@ -2058,7 +2058,7 @@ pub fn build_full_ui_vertices(m: &HudModel) -> Vec<UiVertex> {
             sw,
             sh,
             [bar_x, bar_y - 4.0, total_w, slot_px + 8.0],
-            [72, 72, 76, 175],
+            [20, 41, 55, 210],
         );
     }
 
@@ -2080,51 +2080,51 @@ pub fn build_full_ui_vertices(m: &HudModel) -> Vec<UiVertex> {
                 sw,
                 sh,
                 [sx, sy, slot_px, slot_px],
-                [42, 42, 46, 198],
+                [31, 52, 68, 198],
             );
             push_rect_px(
                 &mut out,
                 sw,
                 sh,
                 [sx, sy + slot_px - 2.0, slot_px, 2.0],
-                [118, 118, 124, 150],
+                [100, 144, 162, 150],
             );
             push_rect_px(
                 &mut out,
                 sw,
                 sh,
                 [sx + slot_px - 2.0, sy, 2.0, slot_px],
-                [118, 118, 124, 150],
+                [100, 144, 162, 150],
             );
             if i == sel {
-                // Iconic crisp white/light-gray raised Minecraft hotbar selection ring
+                // Amber hotbar selection ring
                 push_rect_px(
                     &mut out,
                     sw,
                     sh,
                     [sx - 4.0, sy - 4.0, slot_px + 8.0, 2.0],
-                    [255, 255, 255, 255],
+                    [255, 229, 158, 255],
                 );
                 push_rect_px(
                     &mut out,
                     sw,
                     sh,
                     [sx - 4.0, sy + slot_px + 2.0, slot_px + 8.0, 2.0],
-                    [210, 210, 214, 255],
+                    [244, 184, 98, 255],
                 );
                 push_rect_px(
                     &mut out,
                     sw,
                     sh,
                     [sx - 4.0, sy - 2.0, 2.0, slot_px + 4.0],
-                    [255, 255, 255, 255],
+                    [255, 229, 158, 255],
                 );
                 push_rect_px(
                     &mut out,
                     sw,
                     sh,
                     [sx + slot_px + 2.0, sy - 2.0, 2.0, slot_px + 4.0],
-                    [210, 210, 214, 255],
+                    [244, 184, 98, 255],
                 );
                 push_rect_px(
                     &mut out,
@@ -2273,17 +2273,17 @@ pub fn build_full_ui_vertices(m: &HudModel) -> Vec<UiVertex> {
             sw,
             sh,
             [px - 3.0, py - 3.0, pw + 6.0, ph + 6.0],
-            [110, 215, 158, 240],
+            [104, 148, 166, 240],
         );
-        push_rect_px(&mut out, sw, sh, [px, py, pw, ph], [22, 26, 34, 246]);
+        push_rect_px(&mut out, sw, sh, [px, py, pw, ph], [12, 27, 41, 246]);
 
         push_text_px(
             &mut out,
             (sw, sh),
             (px + 20.0, py + 14.0),
             2.1,
-            "INVENTORY & SURVIVAL CRAFTING",
-            [110, 235, 165, 255],
+            "Inventory",
+            [255, 222, 148, 255],
         );
         push_text_px(
             &mut out,
@@ -2304,7 +2304,7 @@ pub fn build_full_ui_vertices(m: &HudModel) -> Vec<UiVertex> {
                 let idx = 9 + row * 9 + col;
                 let sx = gx + (col as f32) * (cell + cgap);
                 let sy = gy + (row as f32) * (cell + cgap);
-                push_rect_px(&mut out, sw, sh, [sx, sy, cell, cell], [38, 44, 56, 240]);
+                push_rect_px(&mut out, sw, sh, [sx, sy, cell, cell], [35, 56, 72, 240]);
                 let s = m.inventory_slots[idx];
                 if s.count > 0 {
                     push_rect_px(
@@ -2357,7 +2357,7 @@ pub fn build_full_ui_vertices(m: &HudModel) -> Vec<UiVertex> {
                     [248, 250, 255, 245],
                 );
             }
-            push_rect_px(&mut out, sw, sh, [sx, hy, cell, cell], [38, 44, 56, 240]);
+            push_rect_px(&mut out, sw, sh, [sx, hy, cell, cell], [35, 56, 72, 240]);
             if s.count > 0 {
                 push_rect_px(
                     &mut out,
@@ -2422,9 +2422,9 @@ pub fn build_full_ui_vertices(m: &HudModel) -> Vec<UiVertex> {
             sw,
             sh,
             [px - 3.0, py - 3.0, pw + 6.0, ph + 6.0],
-            [110, 215, 158, 240],
+            [104, 148, 166, 240],
         );
-        push_rect_px(&mut out, sw, sh, [px, py, pw, ph], [24, 28, 36, 248]);
+        push_rect_px(&mut out, sw, sh, [px, py, pw, ph], [12, 27, 41, 248]);
         let title_str = if m.container.title.is_empty() {
             "CONTAINER"
         } else {
@@ -2436,7 +2436,7 @@ pub fn build_full_ui_vertices(m: &HudModel) -> Vec<UiVertex> {
             (px + 24.0, py + 12.0),
             1.9,
             title_str,
-            [110, 235, 165, 255],
+            [255, 222, 148, 255],
         );
 
         // Enchanting Table interactive 3-offer cards (`CONTAINER_SET_DATA 0..=9`)
@@ -3409,7 +3409,7 @@ pub fn build_full_ui_vertices(m: &HudModel) -> Vec<UiVertex> {
         );
     } else if m.paused {
         // 8. Authentic Minecraft-style "Game menu" Pause Overlay
-        push_rect_px(&mut out, sw, sh, [0.0, 0.0, sw, sh], [16, 16, 16, 152]);
+        push_rect_px(&mut out, sw, sh, [0.0, 0.0, sw, sh], [8, 21, 33, 180]);
         let u = menu_gui_scale(sw, sh, 0);
         let bw = 204.0 * u;
         let bh = 20.0 * u;
@@ -3430,7 +3430,7 @@ pub fn build_full_ui_vertices(m: &HudModel) -> Vec<UiVertex> {
 
         let items = [
             "Back to Game",
-            "Options...",
+            "Settings",
             if m.survival_physics {
                 "Mode: Survival"
             } else {
@@ -3447,7 +3447,7 @@ pub fn build_full_ui_vertices(m: &HudModel) -> Vec<UiVertex> {
                 && cursor[1] >= rect[1]
                 && cursor[1] <= rect[1] + rect[3];
             if !m.has_real_buttons {
-                push_mc_button_px(&mut out, (sw, sh), rect, u, true, hovered, false);
+                push_mc_button_px(&mut out, (sw, sh), rect, u, true, hovered, idx == 0);
             }
             if !(m.has_real_buttons && m.has_real_font) {
                 push_text_centered_px(

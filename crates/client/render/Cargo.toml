@@ -22,3 +22,4 @@ tracing.workspace = true
 uuid.workspace = true
 wgpu.workspace = true
 winit.workspace = true
+client-audio.workspace = true

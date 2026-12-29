@@ -4154,11 +4154,19 @@ fn build_menu_bg_resources(
         ..Default::default()
     });
 
+    static LANDSCAPE: std::sync::OnceLock<Option<(u32, u32, Vec<u8>)>> = std::sync::OnceLock::new();
+    let (width, height, pixels) = LANDSCAPE
+        .get_or_init(|| {
+            client_world::assets::decode_png_rgba_bounded(include_bytes!("valley.png"), 2048)
+        })
+        .as_ref()
+        .map(|(w, h, data)| (*w, *h, data.as_slice()))
+        .unwrap_or((TILE_SIZE, TILE_SIZE, dirt_tile));
     let dirt_tex = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("menu-dirt-tile"),
+        label: Some("solara-valley"),
         size: wgpu::Extent3d {
-            width: TILE_SIZE,
-            height: TILE_SIZE,
+            width,
+            height,
             depth_or_array_layers: 1,
         },
         mip_level_count: 1,
@@ -4175,26 +4183,26 @@ fn build_menu_bg_resources(
             origin: wgpu::Origin3d::ZERO,
             aspect: wgpu::TextureAspect::All,
         },
-        dirt_tile,
+        pixels,
         wgpu::TexelCopyBufferLayout {
             offset: 0,
-            bytes_per_row: Some(4 * TILE_SIZE),
-            rows_per_image: Some(TILE_SIZE),
+            bytes_per_row: Some(4 * width),
+            rows_per_image: Some(height),
         },
         wgpu::Extent3d {
-            width: TILE_SIZE,
-            height: TILE_SIZE,
+            width,
+            height,
             depth_or_array_layers: 1,
         },
     );
     let dirt_view = dirt_tex.create_view(&wgpu::TextureViewDescriptor::default());
     let dirt_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-        label: Some("menu-dirt-nearest-repeat"),
-        address_mode_u: wgpu::AddressMode::Repeat,
-        address_mode_v: wgpu::AddressMode::Repeat,
+        label: Some("valley-linear"),
+        address_mode_u: wgpu::AddressMode::ClampToEdge,
+        address_mode_v: wgpu::AddressMode::ClampToEdge,
         address_mode_w: wgpu::AddressMode::ClampToEdge,
-        mag_filter: wgpu::FilterMode::Nearest,
-        min_filter: wgpu::FilterMode::Nearest,
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
         ..Default::default()
     });
 
@@ -6501,9 +6509,15 @@ impl VoxelApp {
     }
 
     fn handle_menu_action(&mut self, event_loop: &ActiveEventLoop, action: MenuHitAction) {
+        let audio = &self.menu.options.audio;
+        client_audio::menu_click(audio.master, audio.ui);
         self.menu.error_message.clear();
         match action {
-            MenuHitAction::OpenSingleplayer => {
+            MenuHitAction::OpenSingleplayer if !self.menu.local_terms_accepted => {
+                self.menu.screen = AppScreen::LocalTerms;
+            }
+            MenuHitAction::OpenSingleplayer | MenuHitAction::AcceptLocalTerms => {
+                self.menu.local_terms_accepted = true;
                 self.menu.screen = AppScreen::Singleplayer;
                 if self.menu.selected_world.is_none() && !self.menu.worlds.is_empty() {
                     self.menu.selected_world = Some(0);
@@ -6726,7 +6740,7 @@ impl VoxelApp {
             }
             MenuHitAction::AdjustRenderDistance(delta) => {
                 let cur = i16::from(self.menu.options.render_distance) + i16::from(delta);
-                self.menu.options.render_distance = cur.clamp(2, 32) as u8;
+                self.menu.options.render_distance = cur.clamp(2, 16) as u8;
                 self.apply_options_live();
             }
             MenuHitAction::AdjustFov(delta) => {
@@ -6982,6 +6996,12 @@ impl ApplicationHandler for VoxelApp {
                     if let Some(r) = &mut self.renderer {
                         r.rebuild_menu_ui(&self.menu);
                     }
+                    return;
+                }
+                if self.paused
+                    && let Some(r) = &mut self.renderer
+                {
+                    r.hud_mut().container.cursor_px = [cx, cy];
                     return;
                 }
                 if let Some(r) = &mut self.renderer
@@ -7511,7 +7531,9 @@ impl ApplicationHandler for VoxelApp {
                                 AppScreen::Options { .. } => {
                                     self.handle_menu_action(event_loop, MenuHitAction::OptionsDone);
                                 }
-                                AppScreen::Singleplayer | AppScreen::Multiplayer => {
+                                AppScreen::LocalTerms
+                                | AppScreen::Singleplayer
+                                | AppScreen::Multiplayer => {
                                     self.handle_menu_action(event_loop, MenuHitAction::BackToTitle);
                                 }
                                 AppScreen::Connecting => {

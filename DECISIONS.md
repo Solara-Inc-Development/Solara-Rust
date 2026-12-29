@@ -33,3 +33,7 @@
 ## ADR-008: Unified `Phase 22` Shared Core Extraction *(Completed)*
 - **Decision:** Immediately after monorepo unification, extract duplicated framing, crypto, NBT, and registry code into shared workspace crates (`solara-protocol`, `solara-data`) and merge `client-codegen`/`server-codegen`.
 - **Rationale:** Reduces compile times, removes duplicate maintenance, and makes future protocol parity phases faster and less error-prone.
+
+## Desktop playtest · v0.1.4
+
+The Solara title retains its own wordmark with local resource packs loaded. A native audio callback replaces launching a process per sound so concurrent voices advance on the same clock.

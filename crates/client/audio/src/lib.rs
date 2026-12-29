@@ -137,45 +137,69 @@ pub fn encode_wav_16bit_mono(pcm: &[i16], sample_rate: u32) -> Vec<u8> {
     out
 }
 
-fn try_play_wav_os(wav_bytes: &[u8]) {
-    #[cfg(target_os = "linux")]
-    {
-        use std::io::Write;
-        use std::process::{Command, Stdio};
+// A single endpoint serves both menus and gameplay. Only the device advances time.
+type Voice = (Arc<Vec<f32>>, f32, f32, f32);
+fn output() -> SyncSender<Voice> {
+    static OUTPUT: std::sync::OnceLock<SyncSender<Voice>> = std::sync::OnceLock::new();
+    OUTPUT
+        .get_or_init(|| {
+            let (tx, rx) = mpsc::sync_channel::<Voice>(32);
+            let _ = std::thread::Builder::new()
+                .name("solara-audio".into())
+                .spawn(move || {
+                    use miniaudio::{Device, DeviceConfig, DeviceType, Format};
+                    let mut config = DeviceConfig::new(DeviceType::Playback);
+                    config.playback_mut().set_format(Format::S16);
+                    config.playback_mut().set_channels(2);
+                    config.set_sample_rate(SAMPLE_RATE_HZ);
+                    let Ok(mut device) = Device::new(None, &config) else {
+                        eprintln!("Audio device unavailable");
+                        return;
+                    };
+                    let mut mixer = AudioMixer::default();
+                    device.set_data_callback(move |_, out, _| {
+                        for _ in 0..AudioMixer::MAX_VOICES {
+                            let Ok((clip, pitch, left, right)) = rx.try_recv() else {
+                                break;
+                            };
+                            mixer.push_voice(clip, pitch, left, right);
+                        }
+                        mixer.mix_into(out.as_samples_mut::<i16>());
+                    });
+                    if device.start().is_ok() {
+                        // Keep the endpoint on its owning thread for the process lifetime.
+                        loop {
+                            std::thread::park();
+                        }
+                    }
+                });
+            tx
+        })
+        .clone()
+}
 
-        for &(bin, args) in &[
-            ("pw-play", &["-"][..]),
-            ("paplay", &["--raw=false"][..]),
-            ("aplay", &["-q", "-"][..]),
-        ] {
-            if let Ok(mut child) = Command::new(bin)
-                .args(args)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-            {
-                if let Some(mut stdin) = child.stdin.take() {
-                    let _ = stdin.write_all(wav_bytes);
-                }
-                let _ = child.wait();
-                return;
-            }
-        }
+pub fn menu_click(master: f32, ui: f32) {
+    let gain = master * ui * 0.55;
+    if gain > 0.001 {
+        let _ = output().try_send((effect_clip(SfxEvent::UiClick), 1., gain, gain));
     }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = wav_bytes;
-    }
+}
+fn effect_clip(event: SfxEvent) -> Arc<Vec<f32>> {
+    Arc::new(
+        synthesize_clean_room_pcm(event, 1.)
+            .into_iter()
+            .map(|s| f32::from(s) / 32768.)
+            .collect(),
+    )
 }
 
 pub struct SoundTriggerQueue {
     assets_root: PathBuf,
     queued_events: usize,
-    audio_tx: Option<SyncSender<Vec<u8>>>,
+    audio_tx: SyncSender<Voice>,
     volumes: CategoryVolumes,
     catalog: SoundCatalog,
-    mixer: AudioMixer,
+
     decoded_ogg_cache: HashMap<String, Arc<Vec<f32>>>,
     raw_asset_cache: HashMap<String, Vec<u8>>,
 }
@@ -199,23 +223,13 @@ impl std::fmt::Debug for SoundTriggerQueue {
 
 impl SoundTriggerQueue {
     pub fn new(assets_root: impl Into<PathBuf>) -> Self {
-        let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(16);
-        let spawned = std::thread::Builder::new()
-            .name("solara-audio-sfx".into())
-            .spawn(move || {
-                while let Ok(wav) = rx.recv() {
-                    try_play_wav_os(&wav);
-                }
-            })
-            .is_ok();
-
         Self {
             assets_root: assets_root.into(),
             queued_events: 0,
-            audio_tx: spawned.then_some(tx),
+            audio_tx: output(),
             volumes: CategoryVolumes::default(),
             catalog: SoundCatalog::default(),
-            mixer: AudioMixer::default(),
+
             decoded_ogg_cache: HashMap::new(),
             raw_asset_cache: HashMap::new(),
         }
@@ -326,14 +340,11 @@ impl SoundTriggerQueue {
             req.source_pos,
             total_gain,
         );
-        let frame_len = samples.len().clamp(256, SAMPLE_RATE_HZ as usize);
-        self.mixer
-            .push_voice(samples, req.pitch * asset_pitch, gl, gr);
-        let mixed = self.mixer.render_stereo_i16(frame_len);
+        let frame_len = samples.len();
         self.queued_events += 1;
-        if let Some(tx) = &self.audio_tx {
-            let _ = tx.try_send(encode_wav_16bit_stereo(&mixed, SAMPLE_RATE_HZ));
-        }
+        let _ = self
+            .audio_tx
+            .try_send((samples, req.pitch * asset_pitch, gl, gr));
         frame_len
     }
 
@@ -375,17 +386,20 @@ impl SoundTriggerQueue {
         listener: [f32; 3],
         source: [f32; 3],
     ) -> usize {
-        let vol = spatial_attenuation(listener, source, 16.0)
-            * self.volumes.effective_gain(AudioCategory::Blocks);
+        let category = match event {
+            SfxEvent::UiClick => AudioCategory::Ui,
+            SfxEvent::BlockBreak | SfxEvent::BlockPlace => AudioCategory::Blocks,
+            _ => AudioCategory::Players,
+        };
+        let vol =
+            spatial_attenuation(listener, source, 16.) * self.volumes.effective_gain(category);
         if vol <= 0.01 {
             return 0;
         }
-        let pcm = synthesize_clean_room_pcm(event, vol);
+        let pcm = effect_clip(event);
         let len = pcm.len();
         self.queued_events += 1;
-        if let Some(tx) = &self.audio_tx {
-            let _ = tx.try_send(encode_wav_16bit_mono(&pcm, SAMPLE_RATE_HZ));
-        }
+        let _ = self.audio_tx.try_send((pcm, 1., vol, vol));
         len
     }
 

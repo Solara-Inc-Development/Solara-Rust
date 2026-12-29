@@ -59,3 +59,7 @@ Solara-Rust/
 Even though client and server share one repository, **no private or mandatory custom protocol extensions are allowed**. Both speak strictly standard Minecraft: Java Edition `26.3` (`777`) packets so:
 - `solara-client` joins Vanilla, Paper, Purpur, Velocity, BungeeCord, and `solara-server`.
 - `solara-server` accepts Vanilla, Fabric, NeoForge, and `solara-client`.
+
+## Desktop playtest · v0.1.4
+
+Menu drawing and hit testing share physical rectangles. The renderer uploads a bundled original landscape as an sRGB texture. A process-wide miniaudio endpoint pulls stereo PCM from the mixer. Producers submit voices through a bounded queue.

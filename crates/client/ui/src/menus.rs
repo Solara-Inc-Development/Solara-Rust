@@ -1,14 +1,8 @@
-//! Authentic Minecraft: Java Edition-style full-screen menus (Title Screen over live rotating
-//! 3D panorama, Singleplayer, Create World, Multiplayer, Add/Edit Server, Direct Connect,
-//! Options Video/Audio/Controls with classic beveled stone buttons & sliders, and Connecting).
-//!
-//! Uses logical Minecraft integer GUI scaling (`gui_scale_factor`) so buttons, text, icons, and
-//! hit-testing remain crisp and proportional across 720p, 1080p, 1440p, and 4K displays.
-
+//! Solara desktop menus. Layout and hit testing share physical pixel rectangles.
 use crate::UiVertex;
 use crate::font::{
     measure_text_px, push_mc_button_px, push_mc_grass_icon_px, push_mc_ping_bars_px, push_rect_px,
-    push_text_centered_px, push_text_px, push_text_right_px, push_text_rotated_centered_px,
+    push_text_centered_px, push_text_px, push_text_right_px,
 };
 use crate::options::{
     AudioOptions, ClientOptions, KeyAction, KeyBindings, ServerListEntry, ServerPingState,
@@ -27,6 +21,7 @@ pub enum OptionsTab {
 pub enum AppScreen {
     #[default]
     Title,
+    LocalTerms,
     Singleplayer,
     CreateWorld,
     Multiplayer,
@@ -60,6 +55,7 @@ pub struct MenuState {
     pub status_message: String,
     pub error_message: String,
     pub cursor_px: [f32; 2],
+    pub local_terms_accepted: bool,
     pub singleplayer_server_found: bool,
     pub anim_time: f32,
     pub has_real_logo: bool,
@@ -90,6 +86,7 @@ impl Default for MenuState {
             status_message: String::new(),
             error_message: String::new(),
             cursor_px: [0.0, 0.0],
+            local_terms_accepted: false,
             singleplayer_server_found: false,
             anim_time: 0.0,
             has_real_logo: false,
@@ -142,6 +139,7 @@ impl MenuState {
 pub enum MenuHitAction {
     // Title
     OpenSingleplayer,
+    AcceptLocalTerms,
     OpenMultiplayer,
     OpenOptionsFromTitle,
     QuitGame,
@@ -309,7 +307,7 @@ fn draw_mc_text_field(
         sw,
         sh,
         [x + u, y + u, w - 2.0 * u, h - 2.0 * u],
-        [0, 0, 0, 255],
+        [14, 31, 44, 255],
     );
     let blink_on = (anim * 2.0).rem_euclid(1.0) < 0.55;
     let mut disp = value.to_string();
@@ -340,7 +338,7 @@ fn draw_mc_slider(
     u: f32,
 ) {
     let [x, y, w, h] = rect;
-    push_rect_px(out, sw, sh, [x, y, w, h], [0, 0, 0, 255]);
+    push_rect_px(out, sw, sh, [x, y, w, h], [14, 31, 44, 255]);
     push_rect_px(
         out,
         sw,
@@ -348,10 +346,23 @@ fn draw_mc_slider(
         [x + u, y + u, w - 2.0 * u, h - 2.0 * u],
         [32, 32, 32, 235],
     );
-    let thumb_w = 8.0 * u;
+    let thumb_w = 4.0 * u;
     let clamped = ratio.clamp(0.0, 1.0);
     let tx = x + ((w - thumb_w) * clamped).floor();
-    push_mc_button_px(out, (sw, sh), [tx, y, thumb_w, h], u, true, false, false);
+    push_rect_px(
+        out,
+        sw,
+        sh,
+        [x, y + h - 3. * u, tx - x, 2. * u],
+        [71, 211, 165, 255],
+    );
+    push_rect_px(
+        out,
+        sw,
+        sh,
+        [tx, y + h - 4. * u, thumb_w, 4. * u],
+        [255, 215, 143, 255],
+    );
     push_text_centered_px(
         out,
         (sw, sh),
@@ -398,141 +409,121 @@ fn draw_solara_block_title(out: &mut Vec<UiVertex>, sw: f32, sh: f32, cx: f32, t
         ),
     ];
 
-    let word = "SOLARA";
-    let p = (4.8 * u).max(5.0);
-    let letter_w = 5.0 * p;
-    let gap = 1.2 * p;
-    let total_w = (word.len() as f32) * letter_w + ((word.len() - 1) as f32) * gap;
-    let start_x = (cx - total_w * 0.5).floor();
-    let depth = (3.6 * u).max(4.0);
-
-    // 1. Dark black outer silhouette / 3D downward extrusion (classic Minecraft stone logo weight)
-    for (li, ch) in word.chars().enumerate() {
-        let Some((_, rows)) = GLYPHS.iter().find(|(c, _)| *c == ch) else {
-            continue;
-        };
-        let gx = start_x + (li as f32) * (letter_w + gap);
-        for (ry, row) in rows.iter().enumerate() {
-            for (rx, byte) in row.bytes().enumerate() {
-                if byte != b'#' {
-                    continue;
-                }
-                let bx = gx + (rx as f32) * p;
-                let by = top_y + (ry as f32) * p;
-                // Extrusion shadow layers going downward-back
-                push_rect_px(
-                    out,
-                    sw,
-                    sh,
-                    [bx - 0.5 * u, by + depth + 0.5 * u, p + u, p + u],
-                    [20, 20, 20, 255],
-                );
-                push_rect_px(
-                    out,
-                    sw,
-                    sh,
-                    [bx, by + depth * 0.65, p, p + depth * 0.35],
-                    [62, 62, 66, 255],
-                );
-                push_rect_px(
-                    out,
-                    sw,
-                    sh,
-                    [bx - 0.5 * u, by - 0.5 * u, p + u, p + u],
-                    [22, 22, 24, 255],
-                );
-            }
-        }
-    }
-
-    // 2. Front stone-ivory face with classic top highlight & bottom shade
-    for (li, ch) in word.chars().enumerate() {
-        let Some((_, rows)) = GLYPHS.iter().find(|(c, _)| *c == ch) else {
-            continue;
-        };
-        let gx = start_x + (li as f32) * (letter_w + gap);
-        for (ry, row) in rows.iter().enumerate() {
-            for (rx, byte) in row.bytes().enumerate() {
-                if byte != b'#' {
-                    continue;
-                }
-                let bx = gx + (rx as f32) * p;
-                let by = top_y + (ry as f32) * p;
-                let shade_t = (ry as f32) / 6.0;
-                let base = (242.0 - shade_t * 56.0) as u8;
-                let grain = (((li * 17 + rx * 31 + ry * 13) % 7) as u8) * 3;
-                let v = base.saturating_sub(grain);
-                let face_col = [v, v, v.saturating_add(2), 255];
-                push_rect_px(out, sw, sh, [bx, by, p, p], face_col);
-                if ry == 0
-                    || row.as_bytes().get(rx).is_some()
-                        && rows
-                            .get(ry.wrapping_sub(1))
-                            .and_then(|r| r.as_bytes().get(rx))
-                            .copied()
-                            != Some(b'#')
-                {
-                    push_rect_px(
-                        out,
-                        sw,
-                        sh,
-                        [bx, by, p, (p * 0.25).max(1.0)],
-                        [255, 255, 255, 190],
-                    );
-                }
-                // Subtle Minecraft-style pixel crack detail on select cells
-                if (li + ry) % 4 == 0 && rx == 1 && ry == 2 {
-                    push_rect_px(
-                        out,
-                        sw,
-                        sh,
-                        [bx + p * 0.2, by + p * 0.35, p * 0.55, (p * 0.18).max(1.0)],
-                        [92, 92, 96, 175],
-                    );
+    // Render the outline as one silhouette, then the enamel face.
+    let p = 5. * u;
+    let left = cx - 17.5 * p;
+    for layer in 0..3 {
+        for (i, ch) in "SOLARA".chars().enumerate() {
+            let Some((_, rows)) = GLYPHS.iter().find(|(key, _)| *key == ch) else {
+                continue;
+            };
+            for (row, pattern) in rows.iter().enumerate() {
+                for (j, bit) in pattern.bytes().enumerate() {
+                    if bit != b'#' {
+                        continue;
+                    }
+                    let x = left + (i * 6 + j) as f32 * p;
+                    let y = top_y + row as f32 * p;
+                    let (rect, col) = match layer {
+                        0 => ([x - u, y - u, p + 2. * u, p + 6. * u], [10, 23, 33, 255]),
+                        1 => ([x, y, p, p + 3. * u], [158, 81, 39, 255]),
+                        _ => (
+                            [x, y, p, p],
+                            [255, 248 - row as u8 * 10, 207 - row as u8 * 22, 255],
+                        ),
+                    };
+                    push_rect_px(out, sw, sh, rect, col);
                 }
             }
         }
     }
-
-    // 3. Clean tucked Minecraft-style subtitle banner underneath
-    let sub = "RUST EDITION";
-    let sub_scale = (u * 0.9).max(1.0);
-    let sub_y = top_y + 7.0 * p + depth + 2.0 * u;
-    let sub_w = measure_text_px(sub_scale, sub) + 8.0 * u;
-    push_rect_px(
-        out,
-        sw,
-        sh,
-        [
-            cx - sub_w * 0.5,
-            sub_y - u,
-            sub_w,
-            9.0 * sub_scale + 2.0 * u,
-        ],
-        [0, 0, 0, 140],
-    );
-    push_text_centered_px(
-        out,
-        (sw, sh),
-        cx,
-        sub_y,
-        sub_scale,
-        sub,
-        [222, 222, 226, 255],
-    );
 }
 
-fn splash_text_for(anim: f32) -> &'static str {
-    const SPLASHES: &[&str] = &[
-        "Written in Rust!",
-        "Zero JVM!",
-        "Java 26.3 ready!",
-        "20 TPS multi-core!",
-        "Native speed!",
-        "Protocol 777!",
-    ];
-    let idx = ((anim / 18.0) as usize) % SPLASHES.len();
-    SPLASHES[idx]
+fn title_bounds(sw: f32, sh: f32, u: f32) -> [f32; 4] {
+    let w = 176. * u;
+    let x = ((sw - w) * 0.5).min(sw * 0.084).floor();
+    let y = (sh * 0.5 - 13. * u).floor();
+    [x, y, w, 27. * u]
+}
+
+fn fit(text: &str, width: f32, u: f32) -> String {
+    let mut line = String::new();
+    let mut used = 0.;
+    for c in text.chars().filter(|c| !c.is_control()) {
+        used += (f32::from(crate::font::glyph_mc_8px(c).1) + 1.) * u;
+        if used > width {
+            while !line.is_empty() && measure_text_px(u, &line) + measure_text_px(u, "...") > width
+            {
+                line.pop();
+            }
+            line.push_str("...");
+            break;
+        }
+        line.push(c);
+    }
+    line
+}
+
+fn draw_title_control(
+    out: &mut Vec<UiVertex>,
+    screen: (f32, f32),
+    b: &UiButton,
+    cursor: [f32; 2],
+    u: f32,
+) {
+    let [x, y, w, h] = b.rect;
+    let hover = point_in_rect(cursor, b.rect);
+    push_mc_button_px(out, screen, b.rect, u, true, hover, b.accent);
+    let icon = match b.action {
+        MenuHitAction::OpenSingleplayer => [64, 96, 112, 120, 112, 96, 64],
+        MenuHitAction::OpenMultiplayer => [54, 54, 0, 54, 127, 107, 107],
+        MenuHitAction::OpenOptionsFromTitle => [8, 42, 119, 99, 119, 42, 8],
+        _ => [124, 68, 69, 79, 69, 68, 124],
+    };
+    let color = if hover {
+        [255, 228, 156, 255]
+    } else {
+        [248, 249, 237, 255]
+    };
+    let k = u * 1.5;
+    for (i, bits) in icon.iter().enumerate() {
+        for j in 0..7 {
+            if bits & (64 >> j) != 0 {
+                push_rect_px(
+                    out,
+                    screen.0,
+                    screen.1,
+                    [
+                        x + 9. * u + j as f32 * k,
+                        y + (h - 7. * k) * 0.5 + (i as f32) * k,
+                        k,
+                        k,
+                    ],
+                    color,
+                );
+            }
+        }
+    }
+    let scale = if w > 100. * u { 1.5 * u } else { u };
+    push_text_px(
+        out,
+        screen,
+        (x + 28. * u, y + (h - 8. * scale) * 0.5),
+        scale,
+        &b.label,
+        color,
+    );
+    if w > 100. * u {
+        push_text_right_px(
+            out,
+            screen,
+            x - 10. * u + w,
+            y + (h - 8. * u) * 0.5,
+            u,
+            ">",
+            color,
+        );
+    }
 }
 
 pub fn collect_menu_buttons(sw: f32, sh: f32, m: &MenuState) -> Vec<UiButton> {
@@ -543,18 +534,14 @@ pub fn collect_menu_buttons(sw: f32, sh: f32, m: &MenuState) -> Vec<UiButton> {
 
     match m.screen {
         AppScreen::Title => {
-            // Classic Minecraft Java button proportions (200x20 logical, 98x20 split row)
-            let bw = 200.0 * u;
-            let bh = 20.0 * u;
-            let gap = 4.0 * u;
-            let bx = (cx - bw * 0.5).floor();
-            let by = (sh * 0.42).floor().max(96.0 * u);
+            let [bx, by, bw, bh] = title_bounds(sw, sh, u);
+            let gap = 6. * u;
             btns.push(UiButton {
                 rect: [bx, by, bw, bh],
                 label: "Singleplayer".into(),
                 action: MenuHitAction::OpenSingleplayer,
                 enabled: true,
-                accent: false,
+                accent: true,
             });
             btns.push(UiButton {
                 rect: [bx, by + bh + gap, bw, bh],
@@ -563,22 +550,36 @@ pub fn collect_menu_buttons(sw: f32, sh: f32, m: &MenuState) -> Vec<UiButton> {
                 enabled: true,
                 accent: false,
             });
-            let half_w = 98.0 * u;
-            let row3_y = by + 2.0 * (bh + gap) + 12.0 * u;
+            let half_w = (bw - gap) * 0.5;
+            let row3_y = by + 2.0 * (bh + gap);
             btns.push(UiButton {
                 rect: [bx, row3_y, half_w, bh],
-                label: "Options...".into(),
+                label: "Settings".into(),
                 action: MenuHitAction::OpenOptionsFromTitle,
                 enabled: true,
                 accent: false,
             });
             btns.push(UiButton {
                 rect: [bx + bw - half_w, row3_y, half_w, bh],
-                label: "Quit Game".into(),
+                label: "Quit".into(),
                 action: MenuHitAction::QuitGame,
                 enabled: true,
                 accent: false,
             });
+        }
+        AppScreen::LocalTerms => {
+            for (i, label, action) in [
+                (0., "I agree", MenuHitAction::AcceptLocalTerms),
+                (1., "Back", MenuHitAction::BackToTitle),
+            ] {
+                btns.push(UiButton {
+                    rect: [cx + (-106. + i * 110.) * u, cy + 22. * u, 102. * u, 21. * u],
+                    label: label.into(),
+                    action,
+                    enabled: true,
+                    accent: i == 0.,
+                });
+            }
         }
         AppScreen::Singleplayer => {
             let (header_h, footer_y) = menu_band_bounds_px(sw, sh, m);
@@ -607,7 +608,7 @@ pub fn collect_menu_buttons(sw: f32, sh: f32, m: &MenuState) -> Vec<UiButton> {
             let bw = ((b_total - 3.0 * b_gap) / 4.0).floor();
             btns.push(UiButton {
                 rect: [bx, by, bw, bh],
-                label: "Play Selected".into(),
+                label: "Play".into(),
                 action: MenuHitAction::PlaySelectedWorld,
                 enabled: m.selected_world.is_some(),
                 accent: false,
@@ -656,14 +657,14 @@ pub fn collect_menu_buttons(sw: f32, sh: f32, m: &MenuState) -> Vec<UiButton> {
             let hw = (bw - 6.0 * u) * 0.5;
             btns.push(UiButton {
                 rect: [bx, py + 84.0 * u, hw, bh],
-                label: format!("Game Mode: {}", m.gamemode_display()),
+                label: format!("Mode: {}", m.gamemode_display()),
                 action: MenuHitAction::ToggleCreateGamemode,
                 enabled: true,
                 accent: false,
             });
             btns.push(UiButton {
                 rect: [bx + hw + 6.0 * u, py + 84.0 * u, hw, bh],
-                label: format!("Difficulty: {}", m.difficulty_display()),
+                label: format!("Level: {}", m.difficulty_display()),
                 action: MenuHitAction::CycleCreateDifficulty,
                 enabled: true,
                 accent: false,
@@ -671,7 +672,7 @@ pub fn collect_menu_buttons(sw: f32, sh: f32, m: &MenuState) -> Vec<UiButton> {
             let row3_y = py + 122.0 * u;
             btns.push(UiButton {
                 rect: [bx, row3_y, hw, bh],
-                label: "Create New World".into(),
+                label: "Create World".into(),
                 action: MenuHitAction::ConfirmCreateWorld,
                 enabled: true,
                 accent: false,
@@ -867,7 +868,7 @@ pub fn collect_menu_buttons(sw: f32, sh: f32, m: &MenuState) -> Vec<UiButton> {
                         rect: [rx + col_w - 20.0 * u, y0, 20.0 * u, bh],
                         label: "+".into(),
                         action: MenuHitAction::AdjustRenderDistance(1),
-                        enabled: m.options.render_distance < 32,
+                        enabled: m.options.render_distance < 16,
                         accent: false,
                     });
                     // FOV [-][+]
@@ -1016,6 +1017,15 @@ pub fn collect_menu_buttons(sw: f32, sh: f32, m: &MenuState) -> Vec<UiButton> {
         AppScreen::InGame => {}
     }
 
+    for b in &mut btns {
+        b.accent |= matches!(
+            b.action,
+            MenuHitAction::ConfirmCreateWorld
+                | MenuHitAction::JoinSelectedServer
+                | MenuHitAction::OptionsDone
+                | MenuHitAction::PlaySelectedWorld
+        ) || (m.worlds.is_empty() && b.action == MenuHitAction::OpenCreateWorld);
+    }
     btns
 }
 
@@ -1078,33 +1088,92 @@ pub fn build_menu_ui_vertices(sw: f32, sh: f32, m: &MenuState) -> Vec<UiVertex> 
     let cy = (sh * 0.5).floor();
     let buttons = collect_menu_buttons(sw, sh, m);
 
+    if m.screen != AppScreen::Title {
+        let (width, height) = match m.screen {
+            AppScreen::Options { .. } | AppScreen::Singleplayer | AppScreen::Multiplayer => {
+                (344. * u, sh)
+            }
+            AppScreen::LocalTerms => (282. * u, 134. * u),
+            AppScreen::Connecting => (304. * u, 132. * u),
+            _ => (252. * u, 212. * u),
+        };
+        let width = width.min(sw);
+        let panel = [cx - width * 0.5, cy - height * 0.5, width, height];
+        push_rect_px(&mut out, sw, sh, panel, [10, 24, 36, 222]);
+        push_rect_px(
+            &mut out,
+            sw,
+            sh,
+            [panel[0], panel[1], width, 2. * u],
+            [245, 191, 108, 255],
+        );
+    }
     match m.screen {
         AppScreen::Title => {
-            // Live rotating Minecraft panorama_0..5.png cubemap OR 3D voxel panorama behind this pass
-            if !m.has_real_logo {
-                let title_y = (sh * 0.12).floor().max(18.0 * u);
-                draw_solara_block_title(&mut out, sw, sh, cx, title_y, u);
-            }
-
-            if !m.has_real_font {
-                // Fallback tilted bouncing yellow splash text when no runtime ascii.png is available
-                let title_y = (sh * 0.12).floor().max(18.0 * u);
-                let pulse = 1.0 + (m.anim_time * 4.2).sin().abs() * 0.08;
-                let splash = splash_text_for(m.anim_time);
-                let splash_scale = (u * 1.05 * pulse).max(1.0);
-                let splash_x = (cx + 95.0 * u).min(sw - 78.0 * u);
-                let splash_y = title_y + 39.0 * u;
-                push_text_rotated_centered_px(
+            let [x, y, w, _] = title_bounds(sw, sh, u);
+            let center = x + w * 0.5;
+            draw_solara_block_title(&mut out, sw, sh, center, y - 73. * u, u);
+            for dx in [0., w - 27. * u] {
+                push_rect_px(
                     &mut out,
-                    (sw, sh),
-                    (splash_x, splash_y),
-                    splash_scale,
-                    -0.34,
-                    splash,
-                    [255, 255, 0, 255],
+                    sw,
+                    sh,
+                    [x + dx, y - 20. * u, 27. * u, u],
+                    [255, 210, 137, 230],
                 );
             }
-
+            push_text_centered_px(
+                &mut out,
+                (sw, sh),
+                center,
+                y - 24. * u,
+                u,
+                "R U S T   E D I T I O N",
+                [255, 238, 193, 255],
+            );
+            for b in &buttons {
+                draw_title_control(&mut out, (sw, sh), b, m.cursor_px, u);
+            }
+            let footer = sh - 17. * u;
+            push_text_px(
+                &mut out,
+                (sw, sh),
+                (12. * u, footer),
+                u,
+                concat!("Solara v", env!("CARGO_PKG_VERSION"), "  /  26.3"),
+                [234, 244, 248, 255],
+            );
+            push_text_right_px(
+                &mut out,
+                (sw, sh),
+                sw - 12. * u,
+                footer,
+                u,
+                "Not an official Minecraft product",
+                [234, 244, 248, 255],
+            );
+        }
+        AppScreen::LocalTerms => {
+            for (dy, label) in [
+                (-49., "Singleplayer"),
+                (-24., "Local worlds run a server on this device."),
+                (-10., "Read and accept the Minecraft EULA"),
+                (4., "https://aka.ms/MinecraftEULA"),
+            ] {
+                push_text_centered_px(
+                    &mut out,
+                    (sw, sh),
+                    cx,
+                    cy + dy * u,
+                    u,
+                    label,
+                    if dy == 4. {
+                        [114, 228, 191, 255]
+                    } else {
+                        [244, 246, 248, 255]
+                    },
+                );
+            }
             for b in &buttons {
                 draw_mc_button_labeled(
                     &mut out,
@@ -1115,30 +1184,6 @@ pub fn build_menu_ui_vertices(sw: f32, sh: f32, m: &MenuState) -> Vec<UiVertex> 
                     (m.has_real_buttons, m.has_real_buttons && m.has_real_font),
                 );
             }
-
-            // Authentic bottom-left & bottom-right version/disclaimer text (zero GPL-3.0!)
-            let left_label = if m.has_client_jar || m.has_real_logo {
-                "Solara-Client 26.3"
-            } else {
-                "Solara-Client 26.3 (no .jar found: pass --client-jar)"
-            };
-            push_text_px(
-                &mut out,
-                (sw, sh),
-                (4.0 * u, sh - 11.0 * u),
-                u,
-                left_label,
-                [255, 255, 255, 255],
-            );
-            push_text_right_px(
-                &mut out,
-                (sw, sh),
-                sw - 4.0 * u,
-                sh - 11.0 * u,
-                u,
-                "Not an official Minecraft product",
-                [255, 255, 255, 255],
-            );
         }
         AppScreen::Singleplayer => {
             let (header_h, footer_y) = menu_band_bounds_px(sw, sh, m);
@@ -1173,7 +1218,7 @@ pub fn build_menu_ui_vertices(sw: f32, sh: f32, m: &MenuState) -> Vec<UiVertex> 
                     cx,
                     (header_h + footer_y) * 0.5 - 4.0 * u,
                     u,
-                    "No worlds found. Click Create New!",
+                    "Create your first world below.",
                     [170, 170, 170, 255],
                 );
             } else {
@@ -1186,13 +1231,13 @@ pub fn build_menu_ui_vertices(sw: f32, sh: f32, m: &MenuState) -> Vec<UiVertex> 
                     }
                     let sel = m.selected_world == Some(idx);
                     if sel {
-                        push_rect_px(&mut out, sw, sh, [px, ry, pw, row_h], [190, 190, 190, 255]);
+                        push_rect_px(&mut out, sw, sh, [px, ry, pw, row_h], [101, 221, 181, 255]);
                         push_rect_px(
                             &mut out,
                             sw,
                             sh,
                             [px + u, ry + u, pw - 2.0 * u, row_h - 2.0 * u],
-                            [0, 0, 0, 255],
+                            [14, 31, 44, 255],
                         );
                     }
                     push_mc_grass_icon_px(&mut out, (sw, sh), px + 3.0 * u, ry + 3.0 * u, 30.0 * u);
@@ -1201,7 +1246,7 @@ pub fn build_menu_ui_vertices(sw: f32, sh: f32, m: &MenuState) -> Vec<UiVertex> 
                         (sw, sh),
                         (px + 37.0 * u, ry + 4.0 * u),
                         u,
-                        &w.display_name,
+                        &fit(&w.display_name, pw - 54. * u, u),
                         [255, 255, 255, 255],
                     );
                     let meta = format!(
@@ -1218,16 +1263,16 @@ pub fn build_menu_ui_vertices(sw: f32, sh: f32, m: &MenuState) -> Vec<UiVertex> 
                         (sw, sh),
                         (px + 37.0 * u, ry + 15.0 * u),
                         u,
-                        &meta,
-                        [128, 128, 128, 255],
+                        &fit(&meta, pw - 54. * u, u),
+                        [173, 195, 206, 255],
                     );
                     push_text_px(
                         &mut out,
                         (sw, sh),
                         (px + 37.0 * u, ry + 25.0 * u),
                         u,
-                        &format!("Difficulty: {}", w.difficulty),
-                        [128, 128, 128, 255],
+                        &format!("Level: {}", w.difficulty),
+                        [173, 195, 206, 255],
                     );
                 }
             }
@@ -1268,7 +1313,7 @@ pub fn build_menu_ui_vertices(sw: f32, sh: f32, m: &MenuState) -> Vec<UiVertex> 
                 &mut out,
                 (sw, sh),
                 [bx, py + 52.0 * u, bw, 20.0 * u],
-                "Seed for the World Generator",
+                "Seed (optional)",
                 &m.input_secondary,
                 m.active_field == 1,
                 (u, m.anim_time),
@@ -1318,13 +1363,13 @@ pub fn build_menu_ui_vertices(sw: f32, sh: f32, m: &MenuState) -> Vec<UiVertex> 
                     }
                     let sel = m.selected_server == Some(idx);
                     if sel {
-                        push_rect_px(&mut out, sw, sh, [px, ry, pw, row_h], [190, 190, 190, 255]);
+                        push_rect_px(&mut out, sw, sh, [px, ry, pw, row_h], [101, 221, 181, 255]);
                         push_rect_px(
                             &mut out,
                             sw,
                             sh,
                             [px + u, ry + u, pw - 2.0 * u, row_h - 2.0 * u],
-                            [0, 0, 0, 255],
+                            [14, 31, 44, 255],
                         );
                     }
                     push_mc_grass_icon_px(&mut out, (sw, sh), px + 3.0 * u, ry + 3.0 * u, 30.0 * u);
@@ -1333,13 +1378,13 @@ pub fn build_menu_ui_vertices(sw: f32, sh: f32, m: &MenuState) -> Vec<UiVertex> 
                         (sw, sh),
                         (px + 37.0 * u, ry + 4.0 * u),
                         u,
-                        &s.name,
+                        &fit(&s.name, pw - 118. * u, u),
                         [255, 255, 255, 255],
                     );
 
                     let (sub, count_txt, ping_ms, sub_col) = match &s.ping {
                         ServerPingState::Unknown => {
-                            (s.address.clone(), String::new(), None, [128, 128, 128, 255])
+                            (s.address.clone(), String::new(), None, [173, 195, 206, 255])
                         }
                         ServerPingState::Pinging => (
                             "Pinging...".to_string(),
@@ -1364,13 +1409,14 @@ pub fn build_menu_ui_vertices(sw: f32, sh: f32, m: &MenuState) -> Vec<UiVertex> 
                             [148, 148, 148, 255],
                         ),
                         ServerPingState::Offline(err) => (
-                            format!(
-                                "Can't connect: {}",
-                                err.chars().take(26).collect::<String>()
-                            ),
+                            if err.to_lowercase().contains("refused") {
+                                "Offline - connection refused".into()
+                            } else {
+                                format!("Offline - {err}")
+                            },
                             String::new(),
                             None,
-                            [196, 68, 68, 255],
+                            [255, 158, 134, 255],
                         ),
                     };
                     push_text_px(
@@ -1378,7 +1424,7 @@ pub fn build_menu_ui_vertices(sw: f32, sh: f32, m: &MenuState) -> Vec<UiVertex> 
                         (sw, sh),
                         (px + 37.0 * u, ry + 16.0 * u),
                         u,
-                        &sub,
+                        &fit(&sub, pw - 54. * u, u),
                         sub_col,
                     );
                     if !m.has_real_ping {
@@ -1515,7 +1561,7 @@ pub fn build_menu_ui_vertices(sw: f32, sh: f32, m: &MenuState) -> Vec<UiVertex> 
             match tab {
                 OptionsTab::Video => {
                     let row_step = 26.0 * u;
-                    let rd_ratio = ((m.options.render_distance.clamp(2, 32) as f32) - 2.0) / 30.0;
+                    let rd_ratio = ((m.options.render_distance.clamp(2, 16) as f32) - 2.0) / 14.0;
                     push_text_px(
                         &mut out,
                         (sw, sh),
@@ -1645,7 +1691,7 @@ pub fn build_menu_ui_vertices(sw: f32, sh: f32, m: &MenuState) -> Vec<UiVertex> 
                 cx,
                 cy - 4.0 * u,
                 u,
-                msg,
+                &fit(msg, 290. * u, u),
                 [170, 170, 170, 255],
             );
             for b in &buttons {
@@ -1678,7 +1724,7 @@ pub fn build_menu_ui_vertices(sw: f32, sh: f32, m: &MenuState) -> Vec<UiVertex> 
             cx,
             sh - 14.5 * u,
             u,
-            &m.error_message,
+            &fit(&m.error_message, sw - 32. * u, u),
             [255, 224, 224, 255],
         );
     }
@@ -1700,26 +1746,16 @@ mod tests {
         let title_verts = build_menu_ui_vertices(1280.0, 720.0, &m);
         assert!(title_verts.len() > 600);
         assert_eq!(title_verts.len() % 6, 0);
-        // At 1280x720 (gui_scale=2), Singleplayer button starts at y = 720*0.42 = 302, h = 40
-        assert_eq!(
-            hit_test_menu(1280.0, 720.0, &m, [640.0, 320.0]),
-            Some(MenuHitAction::OpenSingleplayer)
-        );
-        // Multiplayer starts at y = 302 + 40 + 8 = 350, h = 40
-        assert_eq!(
-            hit_test_menu(1280.0, 720.0, &m, [640.0, 370.0]),
-            Some(MenuHitAction::OpenMultiplayer)
-        );
-        // Options... / Quit Game sit below
-        assert_eq!(
-            hit_test_menu(1280.0, 720.0, &m, [540.0, 440.0]),
-            Some(MenuHitAction::OpenOptionsFromTitle)
-        );
-        assert_eq!(
-            hit_test_menu(1280.0, 720.0, &m, [740.0, 440.0]),
-            Some(MenuHitAction::QuitGame)
-        );
-
+        for (w, h) in [(1280., 720.), (1920., 1080.), (640., 480.), (3840., 2160.)] {
+            for b in collect_menu_buttons(w, h, &m) {
+                let [x, y, bw, bh] = b.rect;
+                assert!(x >= 0. && y >= 0. && x + bw <= w && y + bh <= h);
+                assert_eq!(
+                    hit_test_menu(w, h, &m, [x + bw * 0.5, y + bh * 0.5]),
+                    Some(b.action)
+                );
+            }
+        }
         m.screen = AppScreen::Multiplayer;
         let mp_verts = build_menu_ui_vertices(1280.0, 720.0, &m);
         assert!(mp_verts.len() > 600);
@@ -1733,7 +1769,7 @@ mod tests {
         assert!(opt_verts.len() > 1000);
         assert_eq!(opt_verts.len() % 6, 0);
 
-        // When runtime jar textures are active, fallback logo/buttons/splash are suppressed.
+        // Resource packs do not replace Solara branding.
         let mut real_m = MenuState {
             screen: AppScreen::Title,
             has_real_logo: true,
@@ -1744,7 +1780,7 @@ mod tests {
             ..Default::default()
         };
         let real_title = build_menu_ui_vertices(1280.0, 720.0, &real_m);
-        assert!(real_title.len() < title_verts.len());
+        assert_eq!(real_title.len(), title_verts.len());
         assert_eq!(collect_menu_buttons(1280.0, 720.0, &real_m).len(), 4);
         real_m.screen = AppScreen::Multiplayer;
         let real_mp = build_menu_ui_vertices(1280.0, 720.0, &real_m);

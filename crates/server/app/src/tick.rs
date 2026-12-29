@@ -232,9 +232,6 @@ pub fn run_parallel_region_tick(
     }
 
     let rts = perf.random_tick_speed;
-    if rts == 0 {
-        return (region_count, 0);
-    }
 
     let dirt = generated_blocks::default_state::DIRT;
     let grass = generated_blocks::default_state::GRASS_BLOCK;
@@ -242,87 +239,94 @@ pub fn run_parallel_region_tick(
 
     // Parallel Folia region execution: workers lock-free pop region indices and tick disjoint regions.
     let worker_count = worker_threads().min(region_count.max(1));
-    let updates: Vec<(i32, i32, i32, u32)> = state.world.with_chunks_read(|chunk_map| {
-        (0..worker_count)
-            .into_par_iter()
-            .flat_map_iter(|_| {
-                let mut local_updates = Vec::new();
-                while let Some(ridx) = region_queue.pop() {
-                    let (rcoord, chunk_coords) = &region_vec[ridx as usize];
-                    let mut rng = splitmix64(
-                        tick_number ^ ((rcoord.rx as i64 as u64) << 32) ^ (rcoord.rz as i64 as u64),
-                    );
+    // Disabling random block ticks must leave the clock, entities and physics running.
+    let updates: Vec<(i32, i32, i32, u32)> = if rts == 0 {
+        Vec::new()
+    } else {
+        state.world.with_chunks_read(|chunk_map| {
+            (0..worker_count)
+                .into_par_iter()
+                .flat_map_iter(|_| {
+                    let mut local_updates = Vec::new();
+                    while let Some(ridx) = region_queue.pop() {
+                        let (rcoord, chunk_coords) = &region_vec[ridx as usize];
+                        let mut rng = splitmix64(
+                            tick_number
+                                ^ ((rcoord.rx as i64 as u64) << 32)
+                                ^ (rcoord.rz as i64 as u64),
+                        );
 
-                    for &cpos in chunk_coords {
-                        let Some(chunk) = chunk_map.get(&cpos) else {
-                            continue;
-                        };
-                        for (sec_idx, sec) in chunk.sections.iter().enumerate() {
-                            if sec.is_empty() {
+                        for &cpos in chunk_coords {
+                            let Some(chunk) = chunk_map.get(&cpos) else {
                                 continue;
-                            }
-                            let base_y = chunk.min_y + (sec_idx as i32) * 16;
-                            for _ in 0..rts {
-                                rng = splitmix64(rng);
-                                let lx = (rng & 0xF) as usize;
-                                let ly = ((rng >> 4) & 0xF) as usize;
-                                let lz = ((rng >> 8) & 0xF) as usize;
-                                let cur_st = sec.get(lx, ly, lz);
-                                let wy = base_y + ly as i32;
-                                let wx = cpos.x * 16 + lx as i32;
-                                let wz = cpos.z * 16 + lz as i32;
-                                if cur_st == dirt {
-                                    if chunk.get_world_block(lx, wy + 1, lz) != air {
-                                        continue;
-                                    }
-                                    // Check if an in-chunk neighbor has grass to spread from
-                                    let has_grass_neighbor = (lx > 0
-                                        && chunk.get_world_block(lx - 1, wy, lz) == grass)
-                                        || (lx < 15
-                                            && chunk.get_world_block(lx + 1, wy, lz) == grass)
-                                        || (lz > 0
-                                            && chunk.get_world_block(lx, wy, lz - 1) == grass)
-                                        || (lz < 15
-                                            && chunk.get_world_block(lx, wy, lz + 1) == grass);
-                                    if has_grass_neighbor {
-                                        local_updates.push((wx, wy, wz, grass));
-                                    }
-                                } else if is_farmland_state(cur_st)
-                                    || inspect_crop_state(cur_st).is_some()
-                                {
-                                    let get_block = |gx: i32, gy: i32, gz: i32| {
-                                        let gc = ChunkPos {
-                                            x: gx.div_euclid(16),
-                                            z: gz.div_euclid(16),
+                            };
+                            for (sec_idx, sec) in chunk.sections.iter().enumerate() {
+                                if sec.is_empty() {
+                                    continue;
+                                }
+                                let base_y = chunk.min_y + (sec_idx as i32) * 16;
+                                for _ in 0..rts {
+                                    rng = splitmix64(rng);
+                                    let lx = (rng & 0xF) as usize;
+                                    let ly = ((rng >> 4) & 0xF) as usize;
+                                    let lz = ((rng >> 8) & 0xF) as usize;
+                                    let cur_st = sec.get(lx, ly, lz);
+                                    let wy = base_y + ly as i32;
+                                    let wx = cpos.x * 16 + lx as i32;
+                                    let wz = cpos.z * 16 + lz as i32;
+                                    if cur_st == dirt {
+                                        if chunk.get_world_block(lx, wy + 1, lz) != air {
+                                            continue;
+                                        }
+                                        // Check if an in-chunk neighbor has grass to spread from
+                                        let has_grass_neighbor = (lx > 0
+                                            && chunk.get_world_block(lx - 1, wy, lz) == grass)
+                                            || (lx < 15
+                                                && chunk.get_world_block(lx + 1, wy, lz) == grass)
+                                            || (lz > 0
+                                                && chunk.get_world_block(lx, wy, lz - 1) == grass)
+                                            || (lz < 15
+                                                && chunk.get_world_block(lx, wy, lz + 1) == grass);
+                                        if has_grass_neighbor {
+                                            local_updates.push((wx, wy, wz, grass));
+                                        }
+                                    } else if is_farmland_state(cur_st)
+                                        || inspect_crop_state(cur_st).is_some()
+                                    {
+                                        let get_block = |gx: i32, gy: i32, gz: i32| {
+                                            let gc = ChunkPos {
+                                                x: gx.div_euclid(16),
+                                                z: gz.div_euclid(16),
+                                            };
+                                            chunk_map
+                                                .get(&gc)
+                                                .map(|c| {
+                                                    c.get_world_block(
+                                                        gx.rem_euclid(16) as usize,
+                                                        gy,
+                                                        gz.rem_euclid(16) as usize,
+                                                    )
+                                                })
+                                                .unwrap_or(air)
                                         };
-                                        chunk_map
-                                            .get(&gc)
-                                            .map(|c| {
-                                                c.get_world_block(
-                                                    gx.rem_euclid(16) as usize,
-                                                    gy,
-                                                    gz.rem_euclid(16) as usize,
-                                                )
-                                            })
-                                            .unwrap_or(air)
-                                    };
-                                    if let Some(next_st) = step_farming_random_tick(
-                                        (wx, wy, wz),
-                                        cur_st,
-                                        rng >> 16,
-                                        get_block,
-                                    ) {
-                                        local_updates.push((wx, wy, wz, next_st));
+                                        if let Some(next_st) = step_farming_random_tick(
+                                            (wx, wy, wz),
+                                            cur_st,
+                                            rng >> 16,
+                                            get_block,
+                                        ) {
+                                            local_updates.push((wx, wy, wz, next_st));
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                }
-                local_updates
-            })
-            .collect()
-    });
+                    local_updates
+                })
+                .collect()
+        })
+    };
 
     let applied = updates.len();
     for (wx, wy, wz, new_st) in updates {

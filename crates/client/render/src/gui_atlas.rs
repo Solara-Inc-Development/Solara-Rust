@@ -503,66 +503,15 @@ impl GuiTexRenderer {
         menu: &MenuState,
     ) {
         let mut nearest = Vec::<UiTexVertex>::with_capacity(2048);
-        let mut linear = Vec::<UiTexVertex>::with_capacity(512);
+
         let u = menu_gui_scale(sw, sh, menu.options.gui_scale);
         let cx = (sw * 0.5).floor();
         let white = [255, 255, 255, 255];
 
+        // The title always uses the Solara wordmark and its own controls.
         if menu.screen == AppScreen::Title {
-            // Real Vanilla Title logo (`minecraft.png` + `edition.png`) preserving aspect ratio
-            if let Some(logo) = self.atlas.logo_minecraft {
-                let lw = 256.0 * u;
-                let lh = lw * (logo.px_h.max(1) as f32) / (logo.px_w.max(1) as f32);
-                let lx = (cx - lw * 0.5).floor();
-                let ly = (sh * 0.08).floor().max(16.0 * u);
-                push_tex_rect(&mut linear, (sw, sh), [lx, ly, lw, lh], logo, white);
-                if let Some(ed) = self.atlas.logo_edition {
-                    let ew = 128.0 * u;
-                    let eh = ew * (ed.px_h.max(1) as f32) / (ed.px_w.max(1) as f32);
-                    push_tex_rect(
-                        &mut linear,
-                        (sw, sh),
-                        [(cx - ew * 0.5).floor(), ly + lh * 0.68, ew, eh],
-                        ed,
-                        white,
-                    );
-                }
-                // Smooth GPU-rotated splash text using bilinear-sampled ascii.png!
-                if let Some(font_uv) = self.atlas.font_ascii {
-                    let splash = pick_splash(&self.atlas.splashes, menu.anim_time);
-                    let pulse = 1.0 + (menu.anim_time * 4.2).sin().abs() * 0.08;
-                    let fit = (160.0 * u
-                        / measure_ascii(u, &self.atlas.ascii_widths, splash).max(1.0))
-                    .min(1.05);
-                    push_rotated_ascii_text(
-                        &mut linear,
-                        (sw, sh),
-                        (cx + 116.0 * u, ly + lh * 0.78),
-                        u * pulse * fit,
-                        -0.34,
-                        font_uv,
-                        &self.atlas.ascii_widths,
-                        splash,
-                        [255, 255, 0, 255],
-                    );
-                }
-            } else if let Some(font_uv) = self.atlas.font_ascii {
-                // Font loaded but no logo: render smooth splash over fallback emblem
-                let splash = pick_splash(&self.atlas.splashes, menu.anim_time);
-                let pulse = 1.0 + (menu.anim_time * 4.2).sin().abs() * 0.08;
-                let title_y = (sh * 0.12).floor().max(18.0 * u);
-                push_rotated_ascii_text(
-                    &mut linear,
-                    (sw, sh),
-                    ((cx + 95.0 * u).min(sw - 78.0 * u), title_y + 39.0 * u),
-                    u * pulse,
-                    -0.34,
-                    font_uv,
-                    &self.atlas.ascii_widths,
-                    splash,
-                    [255, 255, 0, 255],
-                );
-            }
+            self.upload_batches(device, &[], &[]);
+            return;
         }
 
         // Real Vanilla 9-slice buttons + crisp ascii.png labels across ALL menu screens!
@@ -653,7 +602,7 @@ impl GuiTexRenderer {
             }
         }
 
-        self.upload_batches(device, &nearest, &linear);
+        self.upload_batches(device, &nearest, &[]);
     }
 
     pub fn rebuild_hud_overlay(&mut self, device: &wgpu::Device, sw: f32, sh: f32, hud: &HudModel) {
@@ -941,16 +890,6 @@ impl GuiTexRenderer {
     }
 }
 
-fn pick_splash(list: &[String], anim: f32) -> &str {
-    const FALLBACK: &[&str] = &["Written in Rust!", "Zero JVM!", "Java 26.3!"];
-    if list.is_empty() {
-        FALLBACK[((anim / 18.0) as usize) % FALLBACK.len()]
-    } else {
-        let idx = ((anim / 18.0) as usize) % list.len();
-        &list[idx]
-    }
-}
-
 fn push_tex_rect(
     out: &mut Vec<UiTexVertex>,
     screen: (f32, f32),
@@ -1082,101 +1021,5 @@ fn push_ascii_text(
             push_tex_rect(out, screen, [cx, cy, 8.0 * scale, 8.0 * scale], uv, color);
         }
         cx += (gw + 1.0) * scale;
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn push_rotated_ascii_text(
-    out: &mut Vec<UiTexVertex>,
-    screen: (f32, f32),
-    pivot: (f32, f32),
-    scale: f32,
-    angle_rad: f32,
-    font_uv: UvRect,
-    widths: &[u8; 128],
-    text: &str,
-    color: [u8; 4],
-) {
-    let (sw, sh) = screen;
-    let (px, py) = pivot;
-    let (sin_a, cos_a) = angle_rad.sin_cos();
-    let shadow = [color[0] / 4, color[1] / 4, color[2] / 4, color[3]];
-    let cell_u = (font_uv.u1 - font_uv.u0) / 16.0;
-    let cell_v = (font_uv.v1 - font_uv.v0) / 16.0;
-    let total_w = measure_ascii(scale, widths, text);
-    let mut lx = -total_w * 0.5;
-    let ly = -4.0 * scale;
-
-    let xf = |x: f32, y: f32| -> [f32; 2] {
-        let sx = px + x * cos_a - y * sin_a;
-        let sy = py + x * sin_a + y * cos_a;
-        [(sx / sw) * 2.0 - 1.0, 1.0 - (sy / sh) * 2.0]
-    };
-
-    let push_rot_quad = |out: &mut Vec<UiTexVertex>, rect: [f32; 4], uv: UvRect, col: [u8; 4]| {
-        let [qx, qy, qw, qh] = rect;
-        let p0 = xf(qx, qy + qh);
-        let p1 = xf(qx + qw, qy + qh);
-        let p2 = xf(qx + qw, qy);
-        let p3 = xf(qx, qy);
-        out.extend_from_slice(&[
-            UiTexVertex {
-                pos_ndc: p0,
-                uv: [uv.u0, uv.v1],
-                color: col,
-            },
-            UiTexVertex {
-                pos_ndc: p1,
-                uv: [uv.u1, uv.v1],
-                color: col,
-            },
-            UiTexVertex {
-                pos_ndc: p2,
-                uv: [uv.u1, uv.v0],
-                color: col,
-            },
-            UiTexVertex {
-                pos_ndc: p0,
-                uv: [uv.u0, uv.v1],
-                color: col,
-            },
-            UiTexVertex {
-                pos_ndc: p2,
-                uv: [uv.u1, uv.v0],
-                color: col,
-            },
-            UiTexVertex {
-                pos_ndc: p3,
-                uv: [uv.u0, uv.v0],
-                color: col,
-            },
-        ]);
-    };
-
-    for b in text.bytes() {
-        let code = (b as usize).min(127);
-        let gw = f32::from(widths[code]);
-        if code > 0x20 {
-            let gx = (code % 16) as f32;
-            let gy = (code / 16) as f32;
-            let u0 = font_uv.u0 + gx * cell_u;
-            let v0 = font_uv.v0 + gy * cell_v;
-            let uv = UvRect {
-                u0,
-                v0,
-                u1: u0 + cell_u,
-                v1: v0 + cell_v,
-                px_w: 8,
-                px_h: 8,
-            };
-            push_rot_quad(
-                out,
-                [lx + scale, ly + scale, 8.0 * scale, 8.0 * scale],
-                uv,
-                shadow,
-            );
-            push_rot_quad(out, [lx, ly, 8.0 * scale, 8.0 * scale], uv, color);
-        }
-        lx += (gw + 1.0) * scale;
     }
 }

@@ -9,3 +9,4 @@ solara-data.workspace = true
 lewton.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+miniaudio = { package = "om-fork-miniaudio", version = "0.12.2", default-features = false }

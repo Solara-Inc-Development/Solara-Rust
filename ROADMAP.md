@@ -23,3 +23,7 @@ Solara-Rust follows a **7-stage, playable-first** roadmap (`Phase 0–40`) where
   - `SHA256SUMS.txt`
 
 See [`PHASES.md`](./PHASES.md) for the full phase-by-phase breakdown.
+
+## Desktop playtest · v0.1.4
+
+Desktop acceptance testing should cover Windows and Linux audio devices, account refresh, new worlds, save and reopen, and multiplayer with a compatible server.

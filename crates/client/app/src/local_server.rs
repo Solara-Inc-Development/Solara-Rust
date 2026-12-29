@@ -180,7 +180,8 @@ impl LocalServerProcess {
             .with_context(|| format!("create world directory '{}'", world_dir.display()))?;
         let eula_path = world_dir.join("eula.txt");
         if !eula_path.exists() {
-            let _ = std::fs::write(&eula_path, "eula=true\n");
+            // The local server menu requires explicit acceptance before listing worlds.
+            std::fs::write(&eula_path, "eula=true\n").context("save local server terms")?;
         }
         let props_path = world_dir.join("server.properties");
         if !props_path.exists() {
@@ -191,7 +192,7 @@ impl LocalServerProcess {
             if !world.seed.trim().is_empty() {
                 props.push_str(&format!("level-seed={}\n", world.seed.trim()));
             }
-            let _ = std::fs::write(&props_path, props);
+            std::fs::write(&props_path, props).context("save local server properties")?;
         }
 
         let port = allocate_loopback_port()?;
@@ -207,6 +208,11 @@ impl LocalServerProcess {
             .stderr(Stdio::null());
         if !world.seed.trim().is_empty() {
             cmd.arg("--seed").arg(world.seed.trim());
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x08000000);
         }
         let child = cmd
             .spawn()

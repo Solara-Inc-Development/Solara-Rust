@@ -59,3 +59,7 @@ Summary of implemented features across **`solara-client`** and **`solara-server`
 - [x] Explosions & Physics Entities: raycasted explosions w/ blast resistance (bedrock/obsidian/water shielding), chain TNT detonation, Primed TNT (`flint_and_steel`), Creeper proximity fuse/blast, Beds (Nether & End), Respawn Anchors (Overworld), End Crystal blasts, gravity Falling Blocks (`sand`, `gravel`, `anvil` damage, `dragon_egg`, concrete powder), Armor Stands (place, equip swap, 2-hit break), plus client explosion particles & `TNT`/`FALLING_BLOCK`/`ARMOR_STAND` models
 - [x] Native Rust `ServerPlugin` API (`server-api`) & zero-C `.lua` plugin scripting (`server-scripting`)
 - [x] Folia-style regionized `20 TPS` tick loop, `/tps` profiler & core admin commands (`/seed`, `/difficulty`, `/gamemode`, `/tp`, `/give`, `/kill`, `/enchant`, `/effect`, `/weather`, `/time`, `/world`)
+
+## Desktop playtest · v0.1.4
+
+The client includes an alpine valley backdrop, amber hotbar selection, desktop menu controls and native stereo effects. The connection screen and server list constrain long text to the available space.

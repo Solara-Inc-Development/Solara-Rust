@@ -15,3 +15,7 @@
 
 ## Reporting Vulnerabilities
 Please report security issues privately to the repository maintainers via GitHub Security Advisories or private contact rather than public issues.
+
+## Desktop playtest · v0.1.4
+
+Launchers should send the session token through an anonymous stdin pipe using `--token-stdin` and close the writer. Never log its contents. Command-line tokens remain available for compatibility and may be visible to other processes.

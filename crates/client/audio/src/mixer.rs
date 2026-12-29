@@ -75,7 +75,12 @@ impl AudioMixer {
     /// Renders `frame_count` interleaved `[L, R, L, R, ...]` 16-bit PCM samples and retires finished voices.
     pub fn render_stereo_i16(&mut self, frame_count: usize) -> Vec<i16> {
         let mut out = vec![0i16; frame_count * 2];
-        for frame in 0..frame_count {
+        self.mix_into(&mut out);
+        out
+    }
+
+    pub fn mix_into(&mut self, out: &mut [i16]) {
+        for frame in 0..out.len() / 2 {
             let mut l = 0.0f32;
             let mut r = 0.0f32;
             for voice in &mut self.voices {
@@ -95,7 +100,6 @@ impl AudioMixer {
         }
         self.voices
             .retain(|v| (v.cursor as usize) < v.samples.len());
-        out
     }
 }
 
@@ -121,4 +125,23 @@ pub fn encode_wav_16bit_stereo(interleaved_lr: &[i16], sample_rate: u32) -> Vec<
         out.extend_from_slice(&s.to_le_bytes());
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn device_buffers_overlap_voices_and_retire_at_clip_end() {
+        let mut mixer = AudioMixer::default();
+        mixer.push_voice(Arc::new(vec![0.25; 4]), 1., 1., 0.);
+        let mut buffer = [0; 4];
+        mixer.mix_into(&mut buffer);
+        assert_eq!(buffer, [8191, 0, 8191, 0]);
+        mixer.push_voice(Arc::new(vec![0.5; 2]), 1., 1., 1.);
+        mixer.mix_into(&mut buffer);
+        assert_eq!(buffer, [24575, 16383, 24575, 16383]);
+        assert_eq!(mixer.active_voices(), 0);
+        mixer.mix_into(&mut buffer);
+        assert_eq!(buffer, [0; 4]);
+    }
 }

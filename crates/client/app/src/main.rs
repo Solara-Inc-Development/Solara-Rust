@@ -212,6 +212,9 @@ struct Cli {
     /// Authenticated Minecraft access token (provided by solara-launcher; never logged)
     #[arg(long)]
     access_token: Option<String>,
+    /// Read the launcher session from a private pipe instead of the process command line.
+    #[arg(long, conflicts_with = "access_token")]
+    token_stdin: bool,
 
     /// Path to local Mojang assets directory downloaded from Mojang's official CDN
     #[arg(long, default_value = "./assets")]
@@ -4257,7 +4260,16 @@ async fn main() -> Result<()> {
         )
         .init();
 
-    let cli = Cli::parse();
+    let mut cli = Cli::parse();
+    if cli.token_stdin {
+        use std::io::{BufRead, Read};
+        let mut token = String::new();
+        std::io::stdin().lock().take(65537).read_line(&mut token)?;
+        if token.len() > 65536 || token.trim().is_empty() {
+            anyhow::bail!("Invalid launcher session");
+        }
+        cli.access_token = Some(token.trim().to_owned());
+    }
 
     if let Some(target) = &cli.ping {
         let (host, port) = parse_host_port(target)?;

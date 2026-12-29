@@ -207,3 +207,7 @@ Every phase ships **both** `solara-server` and `solara-client` together in a sin
 ## License
 
 Licensed under the **GNU General Public License v3.0 only (`GPL-3.0-only`)**. See [`LICENSE`](./LICENSE) for full terms.
+
+## Desktop playtest · v0.1.4
+
+For a local world, install the matching client and server side by side. Launch with a licensed session, choose Singleplayer, review the EULA, then select Create New. Worlds live under the game directory. Use Settings to adjust video, sound and controls.

@@ -756,89 +756,40 @@ pub fn push_mc_button_px(
     let (sw, sh) = screen;
     let [x, y, w, h] = rect;
 
-    // Outer 1px border (pure white on hover just like modern MC 1.20+, black otherwise)
-    let outer = if enabled && hovered {
-        [255, 255, 255, 255]
-    } else {
-        [0, 0, 0, 255]
-    };
-    push_rect_px(out, sw, sh, [x, y, w, h], outer);
-
-    let ix = x + u;
-    let iy = y + u;
-    let iw = (w - 2.0 * u).max(u);
-    let ih = (h - 2.0 * u).max(u);
-
-    if !enabled {
-        push_rect_px(out, sw, sh, [ix, iy, iw, ih], [45, 45, 45, 255]);
-        return;
-    }
-
-    // Classic stone-gray gradient body (slightly brighter cool slate when hovered/focused)
-    let (top_hi, body_a, body_b, bot_sh) = if hovered {
-        (
-            [170, 178, 200, 255],
-            [122, 130, 152, 255],
-            [104, 112, 134, 255],
-            [68, 72, 86, 255],
-        )
+    let (edge, face, base) = if !enabled {
+        ([48, 63, 72, 255], [25, 37, 47, 255], [16, 26, 34, 255])
     } else if focused_accent {
         (
-            [178, 178, 178, 255],
-            [126, 126, 126, 255],
-            [110, 110, 110, 255],
-            [76, 76, 76, 255],
+            [153, 246, 196, 255],
+            if hovered {
+                [39, 161, 123, 255]
+            } else {
+                [24, 130, 104, 255]
+            },
+            [10, 78, 68, 255],
         )
+    } else if hovered {
+        ([255, 222, 144, 255], [62, 87, 104, 255], [31, 48, 62, 255])
     } else {
-        (
-            [166, 166, 166, 255],
-            [116, 116, 116, 255],
-            [102, 102, 102, 255],
-            [78, 78, 78, 255],
-        )
+        ([106, 136, 150, 255], [37, 56, 72, 248], [15, 30, 44, 255])
     };
-
-    let half_h = (ih * 0.5).floor();
-    push_rect_px(out, sw, sh, [ix, iy, iw, half_h], body_a);
-    push_rect_px(out, sw, sh, [ix, iy + half_h, iw, ih - half_h], body_b);
-
-    // Subtle stone grain specks across the button face
-    let step = (u * 4.0).max(4.0);
-    let mut sx = ix + u;
-    let mut col_i = 0u32;
-    while sx + u * 2.0 < ix + iw - u {
-        let hsh = col_i.wrapping_mul(2_654_435_761);
-        let dy = ((hsh >> 24) % 4) as f32 * (ih * 0.22);
-        let grain = if (hsh & 1) == 0 {
-            [255, 255, 255, 14]
-        } else {
-            [0, 0, 0, 16]
-        };
-        push_rect_px(out, sw, sh, [sx, iy + u + dy, (u * 2.0).min(iw), u], grain);
-        sx += step;
-        col_i += 1;
-    }
-
-    // Crisp classic MC bevel: top + left light edge, bottom + right dark edge
-    push_rect_px(out, sw, sh, [ix, iy, iw, u], top_hi);
-    push_rect_px(out, sw, sh, [ix, iy, u, ih], top_hi);
-    push_rect_px(out, sw, sh, [ix, iy + ih - u, iw, u], bot_sh);
-    push_rect_px(out, sw, sh, [ix + iw - u, iy, u, ih], bot_sh);
-    // Double-thick bottom bevel matching Minecraft's widget/button.png
-    if ih >= 4.0 * u {
-        push_rect_px(
-            out,
-            sw,
-            sh,
-            [ix + u, iy + ih - 2.0 * u, (iw - 2.0 * u).max(0.0), u],
-            [
-                bot_sh[0].saturating_add(12),
-                bot_sh[1].saturating_add(12),
-                bot_sh[2].saturating_add(12),
-                255,
-            ],
-        );
-    }
+    push_rect_px(
+        out,
+        sw,
+        sh,
+        [x - u, y - u, w + 2. * u, h + 3. * u],
+        [5, 14, 23, 210],
+    );
+    push_rect_px(out, sw, sh, rect, edge);
+    push_rect_px(out, sw, sh, [x + u, y + u, w - 2. * u, h - 2. * u], base);
+    push_rect_px(out, sw, sh, [x + u, y + u, w - 2. * u, h - 3. * u], face);
+    push_rect_px(
+        out,
+        sw,
+        sh,
+        [x + u, y + u, w - 2. * u, u],
+        [245, 252, 255, 30],
+    );
 }
 
 /// Draws a miniature `16x16`-style pixel-art grass block icon (used on world/server rows).

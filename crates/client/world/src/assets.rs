@@ -1251,7 +1251,7 @@ pub struct PanoramaCubemap {
     pub faces: [Vec<u8>; 6],
 }
 
-fn decode_png_rgba_bounded(bytes: &[u8], max_dim: u32) -> Option<(u32, u32, Vec<u8>)> {
+pub fn decode_png_rgba_bounded(bytes: &[u8], max_dim: u32) -> Option<(u32, u32, Vec<u8>)> {
     let mut decoder = png::Decoder::new(Cursor::new(bytes));
     decoder.set_transformations(png::Transformations::normalize_to_color8());
     let mut reader = decoder.read_info().ok()?;
