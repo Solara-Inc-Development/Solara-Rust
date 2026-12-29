@@ -4271,7 +4271,14 @@ async fn main() -> Result<()> {
         return Ok(());
     }
 
-    let assets = LocalMojangAssets::open(&cli.assets_dir, None)?;
+    let discovered_assets_dir = client_world::assets::auto_discover_assets_dir(&cli.assets_dir);
+    let assets = LocalMojangAssets::open(&discovered_assets_dir, None)?;
+    if let Some(font_glyphs) = assets.read_ascii_font_glyphs() {
+        client_ui::font::set_runtime_ascii_font(font_glyphs);
+        info!("loaded runtime Minecraft bitmap font from local assets");
+    }
+    let menu_panorama = assets.read_panorama_cubemap();
+    let menu_dirt_tile = assets.read_menu_dirt_tile();
     let atlas = assets.build_block_atlas();
     let model_registry = BlockModelRegistry::build(&assets, &atlas);
     info!(
@@ -4304,7 +4311,7 @@ async fn main() -> Result<()> {
                     username: username.clone(),
                     uuid,
                     access_token: RedactedToken::new(token.clone()),
-                    assets_dir: cli.assets_dir.clone(),
+                    assets_dir: discovered_assets_dir.clone(),
                 };
                 info!(?session, %host, port, "connecting in online mode");
                 login_online(
@@ -4474,7 +4481,7 @@ async fn main() -> Result<()> {
                 local_entity_id: bootstrap.join_info.entity_id,
                 local_uuid: finished.uuid,
                 spawn_feet: bootstrap.spawn.position,
-                assets_dir: cli.assets_dir.clone(),
+                assets_dir: discovered_assets_dir.clone(),
                 game_dir: cli.game_dir.clone(),
                 initial_options: initial_options.clone(),
             },
@@ -4503,6 +4510,8 @@ async fn main() -> Result<()> {
             initial_worlds,
             singleplayer_server_found,
             server_label: target.clone(),
+            menu_panorama: menu_panorama.clone(),
+            menu_dirt_tile,
         });
     }
 
@@ -4515,7 +4524,7 @@ async fn main() -> Result<()> {
     let singleplayer_server_found = server_bin.is_some();
 
     let bridge = spawn_menu_supervisor(MenuSupervisorConfig {
-        assets_dir: cli.assets_dir.clone(),
+        assets_dir: discovered_assets_dir.clone(),
         game_dir: cli.game_dir.clone(),
         model_registry,
         server_bin,
@@ -4548,6 +4557,8 @@ async fn main() -> Result<()> {
         initial_worlds,
         singleplayer_server_found,
         server_label: "MENU".into(),
+        menu_panorama,
+        menu_dirt_tile,
     })
 }
 

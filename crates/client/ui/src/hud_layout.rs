@@ -1,5 +1,6 @@
 use crate::UiVertex;
-use crate::font::{push_rect_px, push_text_px};
+use crate::font::{push_mc_button_px, push_rect_px, push_text_centered_px, push_text_px};
+use crate::menus::menu_gui_scale;
 
 /// Quick-craftable recipes displayed inside the `E` Inventory & Crafting screen (`[1]..[9]`).
 pub static QUICK_CRAFT_RECIPES: &[(&str, &str)] = &[
@@ -1859,49 +1860,40 @@ pub fn build_full_ui_vertices(m: &HudModel) -> Vec<UiVertex> {
     let hp_half_units = m.health.clamp(0.0, 20.0).ceil() as i32;
     let hearts_y = bar_y - 28.0;
 
-    // 10 Silver Armor Chestplate Icons (when wearing armor!)
+    // 10 Authentic Pixel-Art Armor Chestplate Icons (when wearing armor!)
     if m.armor_points > 0 {
-        let armor_y = hearts_y - 16.0;
+        let armor_y = hearts_y - 20.0;
         let ap = i32::from(m.armor_points.min(20));
         for a in 0..10i32 {
-            let ax = bar_x + (a as f32) * 17.0;
-            push_rect_px(
-                &mut out,
-                sw,
-                sh,
-                [ax, armor_y, 14.0, 13.0],
-                [22, 26, 34, 220],
-            );
+            let ax = bar_x + (a as f32) * 18.0;
             let thresh = (a + 1) * 2;
-            if ap >= thresh {
-                push_rect_px(
-                    &mut out,
-                    sw,
-                    sh,
-                    [ax + 2.0, armor_y + 2.0, 10.0, 9.0],
-                    [208, 220, 236, 255],
-                );
+            let fill = if ap >= thresh {
+                2u8
             } else if ap == thresh - 1 {
-                push_rect_px(
-                    &mut out,
-                    sw,
-                    sh,
-                    [ax + 2.0, armor_y + 2.0, 5.0, 9.0],
-                    [208, 220, 236, 255],
-                );
-            }
+                1u8
+            } else {
+                0u8
+            };
+            push_mc_armor_icon(&mut out, (sw, sh), ax, armor_y, 2.0, fill);
         }
     }
 
-    // Mount Jump Charge Bar (replaces XP bar while riding Horse/Donkey/Mule) or XP Bar
-    let xp_bar_y = bar_y - 12.0;
+    // Mount Jump Charge Bar (replaces XP bar while riding Horse/Donkey/Mule) or Classic Framed XP Bar
+    let xp_bar_y = bar_y - 16.0;
     if let Some(jump_charge) = m.mount_jump_charge {
         push_rect_px(
             &mut out,
             sw,
             sh,
+            [bar_x - 2.0, xp_bar_y - 2.0, total_w + 4.0, 10.0],
+            [0, 0, 0, 235],
+        );
+        push_rect_px(
+            &mut out,
+            sw,
+            sh,
             [bar_x, xp_bar_y, total_w, 6.0],
-            [24, 24, 34, 225],
+            [40, 42, 48, 225],
         );
         let clamped = jump_charge.clamp(0.0, 1.0);
         let fill_w = (total_w * clamped).floor();
@@ -1918,8 +1910,15 @@ pub fn build_full_ui_vertices(m: &HudModel) -> Vec<UiVertex> {
             &mut out,
             sw,
             sh,
-            [bar_x, xp_bar_y, total_w, 5.0],
-            [20, 32, 22, 215],
+            [bar_x - 2.0, xp_bar_y - 2.0, total_w + 4.0, 10.0],
+            [0, 0, 0, 235],
+        );
+        push_rect_px(
+            &mut out,
+            sw,
+            sh,
+            [bar_x, xp_bar_y, total_w, 6.0],
+            [28, 42, 22, 230],
         );
         let fill_w = (total_w * m.xp_progress.clamp(0.0, 1.0)).floor();
         if fill_w > 0.0 {
@@ -1927,139 +1926,89 @@ pub fn build_full_ui_vertices(m: &HudModel) -> Vec<UiVertex> {
                 &mut out,
                 sw,
                 sh,
-                [bar_x, xp_bar_y, fill_w, 5.0],
-                [118, 246, 92, 255],
+                [bar_x, xp_bar_y, fill_w, 4.0],
+                [128, 255, 64, 255],
+            );
+            push_rect_px(
+                &mut out,
+                sw,
+                sh,
+                [bar_x, xp_bar_y + 4.0, fill_w, 2.0],
+                [76, 178, 32, 255],
             );
         }
         if m.xp_level > 0 {
             let lvl_str = m.xp_level.to_string();
-            let lx = cx - (lvl_str.len() as f32) * 5.5;
-            push_text_px(
+            let ly = xp_bar_y - 12.0;
+            // Classic MC crisp black 4-way outline around green XP level number
+            for (ox, oy) in [(-2.0, 0.0), (2.0, 0.0), (0.0, -2.0), (0.0, 2.0)] {
+                push_text_centered_px(
+                    &mut out,
+                    (sw, sh),
+                    cx + ox,
+                    ly + oy,
+                    2.0,
+                    &lvl_str,
+                    [0, 0, 0, 255],
+                );
+            }
+            push_text_centered_px(
                 &mut out,
                 (sw, sh),
-                (lx, xp_bar_y - 11.0),
-                1.7,
+                cx,
+                ly,
+                2.0,
                 &lvl_str,
-                [138, 255, 108, 255],
+                [128, 255, 32, 255],
             );
         }
     }
     if let Some(ref hint) = m.mount_hint {
-        let hx = (cx - (hint.len() as f32) * 3.8).max(16.0);
-        push_text_px(
+        push_text_centered_px(
             &mut out,
             (sw, sh),
-            (hx, xp_bar_y - 36.0),
-            1.35,
+            cx,
+            xp_bar_y - 38.0,
+            1.6,
             hint,
             [236, 246, 255, 245],
         );
     }
-    let heart_fill = if m.hardcore {
-        [176, 22, 34, 255]
-    } else {
-        [232, 46, 62, 255]
-    };
-    let heart_hi = if m.hardcore {
-        [102, 10, 18, 255]
-    } else {
-        [255, 160, 170, 255]
-    };
+    let hearts_y = xp_bar_y - 22.0;
     for h in 0..10i32 {
-        let hx = bar_x + (h as f32) * 17.0;
-        push_rect_px(
-            &mut out,
-            sw,
-            sh,
-            [hx, hearts_y, 14.0, 13.0],
-            [28, 18, 22, 220],
-        );
+        let hx = bar_x + (h as f32) * 18.0;
         let full_thresh = (h + 1) * 2;
-        if hp_half_units >= full_thresh {
-            push_rect_px(
-                &mut out,
-                sw,
-                sh,
-                [hx + 2.0, hearts_y + 2.0, 10.0, 9.0],
-                heart_fill,
-            );
-            push_rect_px(
-                &mut out,
-                sw,
-                sh,
-                [hx + 3.0, hearts_y + 3.0, 3.0, 3.0],
-                heart_hi,
-            );
+        let fill = if hp_half_units >= full_thresh {
+            2u8
         } else if hp_half_units == full_thresh - 1 {
-            push_rect_px(
-                &mut out,
-                sw,
-                sh,
-                [hx + 2.0, hearts_y + 2.0, 5.0, 9.0],
-                heart_fill,
-            );
-        }
+            1u8
+        } else {
+            0u8
+        };
+        push_mc_heart_icon(&mut out, (sw, sh), hx, hearts_y, 2.0, fill, m.hardcore);
     }
 
     let food_units = m.food.clamp(0, 20);
     for f in 0..10i32 {
-        let fx = (bar_x + total_w - 14.0) - (f as f32) * 17.0;
-        push_rect_px(
-            &mut out,
-            sw,
-            sh,
-            [fx, hearts_y, 14.0, 13.0],
-            [28, 22, 16, 220],
-        );
+        let fx = (bar_x + total_w - 18.0) - (f as f32) * 18.0;
         let full_thresh = (f + 1) * 2;
-        if food_units >= full_thresh {
-            push_rect_px(
-                &mut out,
-                sw,
-                sh,
-                [fx + 2.0, hearts_y + 2.0, 10.0, 9.0],
-                [212, 136, 56, 255],
-            );
+        let fill = if food_units >= full_thresh {
+            2u8
         } else if food_units == full_thresh - 1 {
-            push_rect_px(
-                &mut out,
-                sw,
-                sh,
-                [fx + 2.0, hearts_y + 2.0, 5.0, 9.0],
-                [212, 136, 56, 255],
-            );
-        }
+            1u8
+        } else {
+            0u8
+        };
+        push_mc_food_icon(&mut out, (sw, sh), fx, hearts_y, 2.0, fill);
     }
 
-    // 10 Oxygen Air Bubbles above Hunger Bar when submerged or recovering air
+    // 10 Pixel-Art Oxygen Air Bubbles above Hunger Bar when submerged or recovering air
     if m.head_in_water || m.air_supply < 300 {
-        let air_y = hearts_y - 16.0;
+        let air_y = hearts_y - 20.0;
         let bubbles = (m.air_supply.clamp(0, 300) * 10 + 299) / 300;
         for b in 0..10i32 {
-            let bx = (bar_x + total_w - 14.0) - (b as f32) * 17.0;
-            push_rect_px(
-                &mut out,
-                sw,
-                sh,
-                [bx + 1.0, air_y + 1.0, 12.0, 12.0],
-                [16, 36, 68, 210],
-            );
-            if b < bubbles {
-                push_rect_px(
-                    &mut out,
-                    sw,
-                    sh,
-                    [bx + 2.0, air_y + 2.0, 10.0, 10.0],
-                    [78, 198, 252, 245],
-                );
-                push_rect_px(
-                    &mut out,
-                    sw,
-                    sh,
-                    [bx + 4.0, air_y + 4.0, 3.0, 3.0],
-                    [225, 248, 255, 255],
-                );
-            }
+            let bx = (bar_x + total_w - 18.0) - (b as f32) * 18.0;
+            push_mc_bubble_icon(&mut out, (sw, sh), bx, air_y, 2.0, b < bubbles);
         }
     }
 
@@ -2067,50 +2016,116 @@ pub fn build_full_ui_vertices(m: &HudModel) -> Vec<UiVertex> {
     let held_disp = m.inventory_slots[sel];
     let held_label = held_disp.custom_name_str().unwrap_or(held_disp.label);
     if !held_label.is_empty() {
-        let label_w = (held_label.len() as f32) * 9.6;
         let label_col = if held_disp.enchanted {
             [175, 224, 255, 255]
         } else {
-            [248, 244, 186, 245]
+            [255, 255, 255, 245]
         };
-        push_text_px(
+        push_text_centered_px(
             &mut out,
             (sw, sh),
-            (cx - label_w * 0.5, hearts_y - 18.0),
-            1.6,
+            cx,
+            hearts_y - 22.0,
+            1.7,
             held_label,
             label_col,
         );
     }
 
+    // Classic Minecraft beveled stone hotbar frame
     push_rect_px(
         &mut out,
         sw,
         sh,
-        [bar_x, bar_y - 6.0, total_w, slot_px + 12.0],
-        [18, 20, 26, 196],
+        [bar_x - 2.0, bar_y - 6.0, total_w + 4.0, slot_px + 12.0],
+        [0, 0, 0, 215],
+    );
+    push_rect_px(
+        &mut out,
+        sw,
+        sh,
+        [bar_x, bar_y - 4.0, total_w, slot_px + 8.0],
+        [72, 72, 76, 175],
     );
 
     for i in 0..9usize {
         let sx = bar_x + 6.0 + (i as f32) * (slot_px + gap_px);
         let sy = bar_y;
 
-        if i == sel {
-            push_rect_px(
-                &mut out,
-                sw,
-                sh,
-                [sx - 3.0, sy - 3.0, slot_px + 6.0, slot_px + 6.0],
-                [248, 250, 255, 250],
-            );
-        }
+        // Recessed MC slot border (dark top-left, light bottom-right)
+        push_rect_px(
+            &mut out,
+            sw,
+            sh,
+            [sx - 2.0, sy - 2.0, slot_px + 4.0, slot_px + 4.0],
+            [24, 24, 28, 225],
+        );
         push_rect_px(
             &mut out,
             sw,
             sh,
             [sx, sy, slot_px, slot_px],
-            [36, 40, 48, 230],
+            [42, 42, 46, 198],
         );
+        push_rect_px(
+            &mut out,
+            sw,
+            sh,
+            [sx, sy + slot_px - 2.0, slot_px, 2.0],
+            [118, 118, 124, 150],
+        );
+        push_rect_px(
+            &mut out,
+            sw,
+            sh,
+            [sx + slot_px - 2.0, sy, 2.0, slot_px],
+            [118, 118, 124, 150],
+        );
+        if i == sel {
+            // Iconic crisp white/light-gray raised Minecraft hotbar selection ring
+            push_rect_px(
+                &mut out,
+                sw,
+                sh,
+                [sx - 4.0, sy - 4.0, slot_px + 8.0, 2.0],
+                [255, 255, 255, 255],
+            );
+            push_rect_px(
+                &mut out,
+                sw,
+                sh,
+                [sx - 4.0, sy + slot_px + 2.0, slot_px + 8.0, 2.0],
+                [210, 210, 214, 255],
+            );
+            push_rect_px(
+                &mut out,
+                sw,
+                sh,
+                [sx - 4.0, sy - 2.0, 2.0, slot_px + 4.0],
+                [255, 255, 255, 255],
+            );
+            push_rect_px(
+                &mut out,
+                sw,
+                sh,
+                [sx + slot_px + 2.0, sy - 2.0, 2.0, slot_px + 4.0],
+                [210, 210, 214, 255],
+            );
+            push_rect_px(
+                &mut out,
+                sw,
+                sh,
+                [sx - 2.0, sy - 2.0, slot_px + 4.0, 2.0],
+                [160, 160, 166, 255],
+            );
+            push_rect_px(
+                &mut out,
+                sw,
+                sh,
+                [sx - 2.0, sy + slot_px, slot_px + 4.0, 2.0],
+                [110, 110, 116, 255],
+            );
+        }
 
         let slot_disp = m.inventory_slots[i];
         let (top_c, side_c, draw_icon) = if slot_disp.count > 0 {
@@ -3377,62 +3392,296 @@ pub fn build_full_ui_vertices(m: &HudModel) -> Vec<UiVertex> {
             [255, 224, 150, 255],
         );
     } else if m.paused {
-        // 8. Esc Pause & Settings Overlay Menu (clickable + keyboard shortcuts)
-        push_rect_px(&mut out, sw, sh, [0.0, 0.0, sw, sh], [8, 10, 16, 168]);
-        let mw = 390.0f32;
-        let mh = 282.0f32;
-        let mx = cx - mw * 0.5;
-        let my = cy - mh * 0.5;
-        push_rect_px(
-            &mut out,
-            sw,
-            sh,
-            [mx - 3.0, my - 3.0, mw + 6.0, mh + 6.0],
-            [96, 196, 142, 240],
-        );
-        push_rect_px(&mut out, sw, sh, [mx, my, mw, mh], [22, 26, 34, 245]);
+        // 8. Authentic Minecraft-style "Game menu" Pause Overlay
+        push_rect_px(&mut out, sw, sh, [0.0, 0.0, sw, sh], [16, 16, 16, 152]);
+        let u = menu_gui_scale(sw, sh, 0);
+        let bw = 204.0 * u;
+        let bh = 20.0 * u;
+        let gap = 4.0 * u;
+        let bx = (cx - bw * 0.5).floor();
+        let y0 = (cy - 48.0 * u).floor();
+        let cursor = m.container.cursor_px;
 
-        push_text_px(
+        push_text_centered_px(
             &mut out,
             (sw, sh),
-            (mx + 100.0, my + 18.0),
-            2.6,
-            "SOLARA PAUSED",
-            [110, 235, 165, 255],
+            cx,
+            y0 - 24.0 * u,
+            u,
+            "Game menu",
+            [255, 255, 255, 255],
         );
 
         let items = [
-            "[ESC] RESUME GAME",
-            "[O]   OPTIONS...",
+            "Back to Game",
+            "Options...",
             if m.survival_physics {
-                "[F]   MODE: SURVIVAL WALKING"
+                "Mode: Survival"
             } else {
-                "[F]   MODE: CREATIVE FLY"
+                "Mode: Creative Fly"
             },
-            "[M]   DISCONNECT TO TITLE",
-            "[Q]   QUIT GAME",
+            "Save and Quit to Title",
+            "Quit Game",
         ];
         for (idx, label) in items.iter().enumerate() {
-            let iy = my + 60.0 + (idx as f32) * 38.0;
-            push_rect_px(
-                &mut out,
-                sw,
-                sh,
-                [mx + 28.0, iy, mw - 56.0, 30.0],
-                [38, 44, 58, 240],
-            );
-            push_text_px(
+            let iy = y0 + (idx as f32) * (bh + gap);
+            let rect = [bx, iy, bw, bh];
+            let hovered = cursor[0] >= rect[0]
+                && cursor[0] <= rect[0] + rect[2]
+                && cursor[1] >= rect[1]
+                && cursor[1] <= rect[1] + rect[3];
+            push_mc_button_px(&mut out, (sw, sh), rect, u, true, hovered, false);
+            push_text_centered_px(
                 &mut out,
                 (sw, sh),
-                (mx + 42.0, iy + 8.0),
-                1.7,
+                cx,
+                (iy + (bh - 7.0 * u) * 0.5).floor(),
+                u,
                 label,
-                [238, 242, 252, 255],
+                if hovered {
+                    [255, 255, 160, 255]
+                } else {
+                    [224, 224, 224, 255]
+                },
             );
         }
     }
 
     out
+}
+
+fn draw_mc_sprite_9x9(
+    out: &mut Vec<UiVertex>,
+    screen: (f32, f32),
+    x: f32,
+    y: f32,
+    p: f32,
+    rows: &[&str; 9],
+    pal: impl Fn(u8) -> Option<[u8; 4]>,
+) {
+    let (sw, sh) = screen;
+    for (ry, row) in rows.iter().enumerate() {
+        for (rx, b) in row.bytes().enumerate() {
+            if let Some(col) = pal(b) {
+                push_rect_px(
+                    out,
+                    sw,
+                    sh,
+                    [x + rx as f32 * p, y + ry as f32 * p, p, p],
+                    col,
+                );
+            }
+        }
+    }
+}
+
+fn push_mc_heart_icon(
+    out: &mut Vec<UiVertex>,
+    screen: (f32, f32),
+    x: f32,
+    y: f32,
+    p: f32,
+    fill: u8,
+    hardcore: bool,
+) {
+    const HEART: [&str; 9] = [
+        " ## ## ", "##W##R#", "#W####R", "#RRRRRR", "#RRRRRR", " #RRRR ", "  #RR  ", "   #   ",
+        "       ",
+    ];
+    // Centered 9x9 silhouette matching vanilla MC heart outline & sheen
+    const SPRITE: [&str; 9] = [
+        "  BB BB  ",
+        " BLLBLRB ",
+        "BWLRRRRRB",
+        "BRRRRRRRB",
+        "BRRRRRRRB",
+        " BRRRRRB ",
+        "  BRRRB  ",
+        "   BRB   ",
+        "    B    ",
+    ];
+    let _ = HEART;
+    let main_red = if hardcore {
+        [176, 18, 28, 255]
+    } else {
+        [255, 19, 19, 255]
+    };
+    let dark_red = if hardcore {
+        [110, 8, 16, 255]
+    } else {
+        [187, 19, 19, 255]
+    };
+    let glint = if hardcore {
+        [232, 118, 118, 255]
+    } else {
+        [255, 200, 200, 255]
+    };
+    let (sw, sh) = screen;
+    for (ry, row) in SPRITE.iter().enumerate() {
+        for (rx, b) in row.bytes().enumerate() {
+            let right_half = rx >= 5 || (rx == 4 && fill == 1);
+            let col = match b {
+                b'B' => Some([0, 0, 0, 255]),
+                b'W' => Some(if fill >= 1 { glint } else { [46, 28, 28, 230] }),
+                b'L' => Some(if fill == 2 || (fill >= 1 && !right_half) {
+                    main_red
+                } else {
+                    [46, 28, 28, 230]
+                }),
+                b'R' => Some(if fill == 2 || (fill == 1 && rx < 4) {
+                    if ry >= 5 { dark_red } else { main_red }
+                } else {
+                    [46, 28, 28, 230]
+                }),
+                _ => None,
+            };
+            if let Some(c) = col {
+                push_rect_px(out, sw, sh, [x + rx as f32 * p, y + ry as f32 * p, p, p], c);
+            }
+        }
+    }
+}
+
+fn push_mc_food_icon(
+    out: &mut Vec<UiVertex>,
+    screen: (f32, f32),
+    x: f32,
+    y: f32,
+    p: f32,
+    fill: u8,
+) {
+    const SPRITE: [&str; 9] = [
+        "    BBB  ",
+        "   BMMMB ",
+        "  BMLMMMB",
+        "  BMMMMMB",
+        "  BMMMDMB",
+        " BBMBBB  ",
+        "BWB      ",
+        "BWB      ",
+        " BB      ",
+    ];
+    draw_mc_sprite_9x9(out, screen, x, y, p, &SPRITE, |b| match b {
+        b'B' => Some([0, 0, 0, 255]),
+        b'W' => Some(if fill >= 1 {
+            [230, 224, 210, 255]
+        } else {
+            [54, 42, 34, 220]
+        }),
+        b'L' => Some(if fill == 2 {
+            [214, 152, 92, 255]
+        } else {
+            [54, 42, 34, 220]
+        }),
+        b'M' => Some(if fill == 2 {
+            [157, 109, 67, 255]
+        } else if fill == 1 {
+            [112, 76, 46, 230]
+        } else {
+            [54, 42, 34, 220]
+        }),
+        b'D' => Some(if fill == 2 {
+            [116, 70, 38, 255]
+        } else {
+            [46, 36, 28, 220]
+        }),
+        _ => None,
+    });
+}
+
+fn push_mc_armor_icon(
+    out: &mut Vec<UiVertex>,
+    screen: (f32, f32),
+    x: f32,
+    y: f32,
+    p: f32,
+    fill: u8,
+) {
+    const SPRITE: [&str; 9] = [
+        "BB     BB",
+        "BWBB BBWB",
+        "BWMWBWMDB",
+        " BMMMMDB ",
+        " BMMMMDB ",
+        " BMMMMDB ",
+        " BMMMMDB ",
+        " BDDDDDB ",
+        "  BBBBB  ",
+    ];
+    let (sw, sh) = screen;
+    for (ry, row) in SPRITE.iter().enumerate() {
+        for (rx, b) in row.bytes().enumerate() {
+            let active = fill == 2 || (fill == 1 && rx < 4);
+            let col = match b {
+                b'B' => Some([0, 0, 0, 255]),
+                b'W' => Some(if active {
+                    [244, 248, 255, 255]
+                } else {
+                    [46, 48, 54, 210]
+                }),
+                b'M' => Some(if active {
+                    [186, 194, 206, 255]
+                } else {
+                    [46, 48, 54, 210]
+                }),
+                b'D' => Some(if active {
+                    [124, 132, 146, 255]
+                } else {
+                    [36, 38, 44, 210]
+                }),
+                _ => None,
+            };
+            if let Some(c) = col {
+                push_rect_px(out, sw, sh, [x + rx as f32 * p, y + ry as f32 * p, p, p], c);
+            }
+        }
+    }
+}
+
+fn push_mc_bubble_icon(
+    out: &mut Vec<UiVertex>,
+    screen: (f32, f32),
+    x: f32,
+    y: f32,
+    p: f32,
+    full: bool,
+) {
+    const FULL: [&str; 9] = [
+        "  BBBBB  ",
+        " BWCBCBB ",
+        "BWWCCCCB ",
+        "BCCCCCCB ",
+        "BCCCCDCB ",
+        " BCDCCDB ",
+        "  BBBBB  ",
+        "         ",
+        "         ",
+    ];
+    const EMPTY: [&str; 9] = [
+        "  C   C  ",
+        " C     C ",
+        "         ",
+        "C       C",
+        "         ",
+        " C     C ",
+        "  C   C  ",
+        "         ",
+        "         ",
+    ];
+    if full {
+        draw_mc_sprite_9x9(out, screen, x, y, p, &FULL, |b| match b {
+            b'B' => Some([14, 48, 128, 240]),
+            b'C' => Some([68, 152, 244, 225]),
+            b'D' => Some([32, 92, 188, 235]),
+            b'W' => Some([232, 248, 255, 255]),
+            _ => None,
+        });
+    } else {
+        draw_mc_sprite_9x9(out, screen, x, y, p, &EMPTY, |b| match b {
+            b'C' => Some([120, 192, 255, 160]),
+            _ => None,
+        });
+    }
 }
 
 /// Renders an animated violet-magenta enchanted glint shimmer band across an item slot icon.

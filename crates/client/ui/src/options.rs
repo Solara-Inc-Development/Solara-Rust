@@ -266,7 +266,7 @@ impl Default for ClientOptions {
         Self {
             render_distance: 8,
             fov_deg: 75.0,
-            gui_scale: 1,
+            gui_scale: 0,
             vsync: false,
             max_fps: 260,
             mouse_sensitivity: 0.5,
@@ -326,7 +326,7 @@ impl ClientOptions {
                 }
                 "guiScale" => {
                     if let Ok(v) = val.parse::<u8>() {
-                        opts.gui_scale = v.clamp(1, 4);
+                        opts.gui_scale = v.clamp(0, 4);
                     }
                 }
                 "enableVsync" => {
@@ -590,12 +590,16 @@ mod tests {
         assert_eq!(parsed.keybinds.forward, "key.keyboard.i");
 
         // Malformed / out-of-range values never panic and clamp cleanly
-        let broken = "renderDistance:255\nfov:NaN\nmaxFps:9999\nguiScale:0\nnot_a_pair\n";
+        let broken = "renderDistance:255\nfov:NaN\nmaxFps:9999\nguiScale:9\nnot_a_pair\n";
         let clamped = ClientOptions::parse_options_txt(broken);
         assert_eq!(clamped.render_distance, 32);
         assert_eq!(clamped.fov_deg, 75.0);
         assert_eq!(clamped.max_fps, 260);
-        assert_eq!(clamped.gui_scale, 1);
+        assert_eq!(clamped.gui_scale, 4);
+        assert_eq!(
+            ClientOptions::parse_options_txt("guiScale:0\n").gui_scale,
+            0
+        );
     }
 
     #[test]

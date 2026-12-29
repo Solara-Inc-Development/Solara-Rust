@@ -1,9 +1,15 @@
-//! Full-screen menus (Title Screen, Singleplayer, Create World, Multiplayer, Add/Edit Server,
-//! Direct Connect, Options/Video/Audio/Controls/Keybinds, and Connecting overlay) with
-//! unified pixel-space hit-testing for Solara-Client (Phase 17).
+//! Authentic Minecraft: Java Edition-style full-screen menus (Title Screen over live rotating
+//! 3D panorama, Singleplayer, Create World, Multiplayer, Add/Edit Server, Direct Connect,
+//! Options Video/Audio/Controls with classic beveled stone buttons & sliders, and Connecting).
+//!
+//! Uses logical Minecraft integer GUI scaling (`gui_scale_factor`) so buttons, text, icons, and
+//! hit-testing remain crisp and proportional across 720p, 1080p, 1440p, and 4K displays.
 
 use crate::UiVertex;
-use crate::font::{push_rect_px, push_text_px};
+use crate::font::{
+    measure_text_px, push_mc_button_px, push_mc_grass_icon_px, push_mc_ping_bars_px, push_rect_px,
+    push_text_centered_px, push_text_px, push_text_right_px, push_text_rotated_centered_px,
+};
 use crate::options::{
     AudioOptions, ClientOptions, KeyAction, KeyBindings, ServerListEntry, ServerPingState,
     SingleplayerWorldEntry,
@@ -102,6 +108,23 @@ impl MenuState {
             _ => "hard",
         }
     }
+
+    pub fn gamemode_display(&self) -> &'static str {
+        if self.create_gamemode == 0 {
+            "Survival"
+        } else {
+            "Creative"
+        }
+    }
+
+    pub fn difficulty_display(&self) -> &'static str {
+        match self.create_difficulty {
+            0 => "Peaceful",
+            1 => "Easy",
+            2 => "Normal",
+            _ => "Hard",
+        }
+    }
 }
 
 /// Interactive button/row actions produced by clicking anywhere on a menu screen.
@@ -136,7 +159,7 @@ pub enum MenuHitAction {
     DeleteSelectedServer,
     RefreshServers,
 
-    // Add/Edit Server & Direct Connect
+    // Add / Edit Server & Direct Connect
     ConfirmSaveServer,
     CancelAddServer,
     ConfirmDirectConnect,
@@ -168,6 +191,7 @@ pub enum MenuHitAction {
 
 #[derive(Debug, Clone)]
 struct UiButton {
+    /// Physical-pixel rect `[x, y, w, h]`.
     rect: [f32; 4],
     label: String,
     action: MenuHitAction,
@@ -175,358 +199,635 @@ struct UiButton {
     accent: bool,
 }
 
+/// Computes classic Minecraft integer GUI scale factor for physical screen size `(sw, sh)`.
+/// At `1280x720`, default returns `2.0` (`640x360` crisp logical canvas — matching MC Java feel).
+pub fn menu_gui_scale(sw: f32, sh: f32, user_scale: u8) -> f32 {
+    let mut max_s = 1u32;
+    while max_s < 4 && (sw / ((max_s + 1) as f32)) >= 320.0 && (sh / ((max_s + 1) as f32)) >= 240.0
+    {
+        max_s += 1;
+    }
+    let chosen = if user_scale == 0 {
+        // Default Auto: prefer 2x at 720p, 3x at 1080p, 4x at 1440p+
+        if sh >= 1400.0 {
+            4
+        } else if sh >= 980.0 {
+            3
+        } else if sh >= 640.0 {
+            2
+        } else {
+            1
+        }
+    } else {
+        u32::from(user_scale)
+    };
+    chosen.clamp(1, max_s) as f32
+}
+
+/// Returns `(header_height_px, footer_y_px)` for classic Minecraft dirt-background sub-screens.
+pub fn menu_band_bounds_px(sw: f32, sh: f32, m: &MenuState) -> (f32, f32) {
+    let s = menu_gui_scale(sw, sh, m.options.gui_scale);
+    match m.screen {
+        AppScreen::Multiplayer => (32.0 * s, sh - 64.0 * s),
+        AppScreen::Singleplayer => (32.0 * s, sh - 44.0 * s),
+        AppScreen::Options { .. } => (46.0 * s, sh - 36.0 * s),
+        _ => (32.0 * s, sh - 36.0 * s),
+    }
+}
+
 fn point_in_rect(p: [f32; 2], r: [f32; 4]) -> bool {
     p[0] >= r[0] && p[0] <= r[0] + r[2] && p[1] >= r[1] && p[1] <= r[1] + r[3]
 }
 
-fn draw_button(
+fn draw_mc_button_labeled(
     out: &mut Vec<UiVertex>,
     sw: f32,
     sh: f32,
     b: &UiButton,
     cursor: [f32; 2],
-    text_scale: f32,
+    u: f32,
 ) {
     let hovered = b.enabled && point_in_rect(cursor, b.rect);
-    let border = if !b.enabled {
-        [45, 50, 60, 220]
-    } else if hovered {
-        [124, 240, 178, 255]
-    } else if b.accent {
-        [86, 188, 134, 245]
-    } else {
-        [72, 82, 102, 235]
-    };
-    let fill = if !b.enabled {
-        [24, 27, 34, 210]
-    } else if hovered {
-        [52, 68, 88, 248]
-    } else if b.accent {
-        [34, 62, 52, 244]
-    } else {
-        [34, 40, 54, 240]
-    };
+    push_mc_button_px(out, (sw, sh), b.rect, u, b.enabled, hovered, b.accent);
+    if b.label.is_empty() {
+        return;
+    }
     let text_col = if !b.enabled {
-        [120, 128, 142, 220]
+        [160, 160, 160, 255]
     } else if hovered {
+        [255, 255, 160, 255]
+    } else {
+        [224, 224, 224, 255]
+    };
+    let [x, y, w, h] = b.rect;
+    let ty = (y + (h - 7.0 * u) * 0.5).floor();
+    push_text_centered_px(out, (sw, sh), x + w * 0.5, ty, u, &b.label, text_col);
+}
+
+fn draw_mc_text_field(
+    out: &mut Vec<UiVertex>,
+    screen: (f32, f32),
+    rect: [f32; 4],
+    label: &str,
+    value: &str,
+    focused: bool,
+    style: (f32, f32),
+) {
+    let (sw, sh) = screen;
+    let (u, anim) = style;
+    let [x, y, w, h] = rect;
+    push_text_px(
+        out,
+        (sw, sh),
+        (x, y - 12.0 * u),
+        u,
+        label,
+        [160, 160, 160, 255],
+    );
+    let border = if focused {
         [255, 255, 255, 255]
     } else {
-        [232, 238, 248, 255]
+        [160, 160, 160, 255]
     };
+    push_rect_px(out, sw, sh, [x, y, w, h], border);
+    push_rect_px(
+        out,
+        sw,
+        sh,
+        [x + u, y + u, w - 2.0 * u, h - 2.0 * u],
+        [0, 0, 0, 255],
+    );
+    let blink_on = (anim * 2.0).rem_euclid(1.0) < 0.55;
+    let mut disp = value.to_string();
+    let max_w = (w - 10.0 * u).max(20.0);
+    while !disp.is_empty() && measure_text_px(u, &disp) > max_w {
+        disp.remove(0);
+    }
+    if focused && blink_on {
+        disp.push('_');
+    }
+    push_text_px(
+        out,
+        (sw, sh),
+        (x + 4.0 * u, y + (h - 7.0 * u) * 0.5),
+        u,
+        &disp,
+        [224, 224, 224, 255],
+    );
+}
 
-    let [x, y, w, h] = b.rect;
-    push_rect_px(out, sw, sh, [x - 2.0, y - 2.0, w + 4.0, h + 4.0], border);
-    push_rect_px(out, sw, sh, [x, y, w, h], fill);
+fn draw_mc_slider(
+    out: &mut Vec<UiVertex>,
+    sw: f32,
+    sh: f32,
+    rect: [f32; 4],
+    label: &str,
+    ratio: f32,
+    u: f32,
+) {
+    let [x, y, w, h] = rect;
+    push_rect_px(out, sw, sh, [x, y, w, h], [0, 0, 0, 255]);
+    push_rect_px(
+        out,
+        sw,
+        sh,
+        [x + u, y + u, w - 2.0 * u, h - 2.0 * u],
+        [32, 32, 32, 235],
+    );
+    let thumb_w = 8.0 * u;
+    let clamped = ratio.clamp(0.0, 1.0);
+    let tx = x + ((w - thumb_w) * clamped).floor();
+    push_mc_button_px(out, (sw, sh), [tx, y, thumb_w, h], u, true, false, false);
+    push_text_centered_px(
+        out,
+        (sw, sh),
+        x + w * 0.5,
+        (y + (h - 7.0 * u) * 0.5).floor(),
+        u,
+        label,
+        [224, 224, 224, 255],
+    );
+}
 
-    let char_w = 6.0 * text_scale;
-    let text_w = (b.label.len() as f32) * char_w;
-    let tx = x + ((w - text_w) * 0.5).max(8.0);
-    let ty = y + ((h - 7.0 * text_scale) * 0.5).max(4.0);
-    push_text_px(out, (sw, sh), (tx, ty), text_scale, &b.label, text_col);
+/// Clean-room blocky 3D-extruded Minecraft-style title emblem (`SOLARA`) using crisp pixel blocks.
+fn draw_solara_block_title(out: &mut Vec<UiVertex>, sw: f32, sh: f32, cx: f32, top_y: f32, u: f32) {
+    const GLYPHS: &[(char, [&str; 7])] = &[
+        (
+            'S',
+            [
+                " ####", "##  #", "###  ", " ####", "   ##", "#  ##", "#### ",
+            ],
+        ),
+        (
+            'O',
+            [
+                " ### ", "## ##", "## ##", "## ##", "## ##", "## ##", " ### ",
+            ],
+        ),
+        (
+            'L',
+            [
+                "##   ", "##   ", "##   ", "##   ", "##   ", "##   ", "#####",
+            ],
+        ),
+        (
+            'A',
+            [
+                " ### ", "## ##", "## ##", "#####", "## ##", "## ##", "## ##",
+            ],
+        ),
+        (
+            'R',
+            [
+                "#### ", "## ##", "## ##", "#### ", "## # ", "## ##", "## ##",
+            ],
+        ),
+    ];
+
+    let word = "SOLARA";
+    let p = (3.0 * u).max(3.0);
+    let letter_w = 5.0 * p;
+    let gap = 1.2 * p;
+    let total_w = (word.len() as f32) * letter_w + ((word.len() - 1) as f32) * gap;
+    let start_x = (cx - total_w * 0.5).floor();
+    let depth = (2.6 * u).max(3.0);
+
+    // 1. Dark black outer silhouette / 3D downward extrusion (classic Minecraft stone logo weight)
+    for (li, ch) in word.chars().enumerate() {
+        let Some((_, rows)) = GLYPHS.iter().find(|(c, _)| *c == ch) else {
+            continue;
+        };
+        let gx = start_x + (li as f32) * (letter_w + gap);
+        for (ry, row) in rows.iter().enumerate() {
+            for (rx, byte) in row.bytes().enumerate() {
+                if byte != b'#' {
+                    continue;
+                }
+                let bx = gx + (rx as f32) * p;
+                let by = top_y + (ry as f32) * p;
+                // Extrusion shadow layers going downward-back
+                push_rect_px(
+                    out,
+                    sw,
+                    sh,
+                    [bx - 0.5 * u, by + depth + 0.5 * u, p + u, p + u],
+                    [20, 20, 20, 255],
+                );
+                push_rect_px(
+                    out,
+                    sw,
+                    sh,
+                    [bx, by + depth * 0.65, p, p + depth * 0.35],
+                    [62, 62, 66, 255],
+                );
+                push_rect_px(
+                    out,
+                    sw,
+                    sh,
+                    [bx - 0.5 * u, by - 0.5 * u, p + u, p + u],
+                    [22, 22, 24, 255],
+                );
+            }
+        }
+    }
+
+    // 2. Front stone-ivory face with classic top highlight & bottom shade
+    for (li, ch) in word.chars().enumerate() {
+        let Some((_, rows)) = GLYPHS.iter().find(|(c, _)| *c == ch) else {
+            continue;
+        };
+        let gx = start_x + (li as f32) * (letter_w + gap);
+        for (ry, row) in rows.iter().enumerate() {
+            for (rx, byte) in row.bytes().enumerate() {
+                if byte != b'#' {
+                    continue;
+                }
+                let bx = gx + (rx as f32) * p;
+                let by = top_y + (ry as f32) * p;
+                let shade_t = (ry as f32) / 6.0;
+                let base = (242.0 - shade_t * 56.0) as u8;
+                let grain = (((li * 17 + rx * 31 + ry * 13) % 7) as u8) * 3;
+                let v = base.saturating_sub(grain);
+                let face_col = [v, v, v.saturating_add(2), 255];
+                push_rect_px(out, sw, sh, [bx, by, p, p], face_col);
+                if ry == 0
+                    || row.as_bytes().get(rx).is_some()
+                        && rows
+                            .get(ry.wrapping_sub(1))
+                            .and_then(|r| r.as_bytes().get(rx))
+                            .copied()
+                            != Some(b'#')
+                {
+                    push_rect_px(
+                        out,
+                        sw,
+                        sh,
+                        [bx, by, p, (p * 0.25).max(1.0)],
+                        [255, 255, 255, 190],
+                    );
+                }
+                // Subtle Minecraft-style pixel crack detail on select cells
+                if (li + ry) % 4 == 0 && rx == 1 && ry == 2 {
+                    push_rect_px(
+                        out,
+                        sw,
+                        sh,
+                        [bx + p * 0.2, by + p * 0.35, p * 0.55, (p * 0.18).max(1.0)],
+                        [92, 92, 96, 175],
+                    );
+                }
+            }
+        }
+    }
+
+    // 3. Clean tucked Minecraft-style subtitle banner underneath
+    let sub = "RUST EDITION";
+    let sub_scale = (u * 0.9).max(1.0);
+    let sub_y = top_y + 7.0 * p + depth + 2.0 * u;
+    let sub_w = measure_text_px(sub_scale, sub) + 8.0 * u;
+    push_rect_px(
+        out,
+        sw,
+        sh,
+        [
+            cx - sub_w * 0.5,
+            sub_y - u,
+            sub_w,
+            9.0 * sub_scale + 2.0 * u,
+        ],
+        [0, 0, 0, 140],
+    );
+    push_text_centered_px(
+        out,
+        (sw, sh),
+        cx,
+        sub_y,
+        sub_scale,
+        sub,
+        [222, 222, 226, 255],
+    );
+}
+
+fn splash_text_for(anim: f32) -> &'static str {
+    const SPLASHES: &[&str] = &[
+        "Written in Rust!",
+        "Zero JVM!",
+        "Java 26.3 ready!",
+        "20 TPS multi-core!",
+        "Native speed!",
+        "Protocol 777!",
+    ];
+    let idx = ((anim / 18.0) as usize) % SPLASHES.len();
+    SPLASHES[idx]
 }
 
 fn collect_menu_buttons(sw: f32, sh: f32, m: &MenuState) -> Vec<UiButton> {
-    let cx = sw * 0.5;
-    let cy = sh * 0.5;
+    let u = menu_gui_scale(sw, sh, m.options.gui_scale);
+    let cx = (sw * 0.5).floor();
+    let cy = (sh * 0.5).floor();
     let mut btns = Vec::new();
 
     match m.screen {
         AppScreen::Title => {
-            let bw = 340.0f32;
-            let bh = 38.0f32;
-            let bx = cx - bw * 0.5;
-            let by = cy - 42.0;
+            // Classic Minecraft Java button proportions (200x20 logical, 98x20 split row)
+            let bw = 200.0 * u;
+            let bh = 20.0 * u;
+            let gap = 4.0 * u;
+            let bx = (cx - bw * 0.5).floor();
+            let by = (sh * 0.42).floor().max(96.0 * u);
             btns.push(UiButton {
                 rect: [bx, by, bw, bh],
-                label: "SINGLEPLAYER".into(),
+                label: "Singleplayer".into(),
                 action: MenuHitAction::OpenSingleplayer,
                 enabled: true,
-                accent: true,
+                accent: false,
             });
             btns.push(UiButton {
-                rect: [bx, by + 50.0, bw, bh],
-                label: "MULTIPLAYER".into(),
+                rect: [bx, by + bh + gap, bw, bh],
+                label: "Multiplayer".into(),
                 action: MenuHitAction::OpenMultiplayer,
                 enabled: true,
-                accent: true,
+                accent: false,
             });
+            let half_w = 98.0 * u;
+            let row3_y = by + 2.0 * (bh + gap) + 12.0 * u;
             btns.push(UiButton {
-                rect: [bx, by + 108.0, bw * 0.48, bh],
-                label: "OPTIONS...".into(),
+                rect: [bx, row3_y, half_w, bh],
+                label: "Options...".into(),
                 action: MenuHitAction::OpenOptionsFromTitle,
                 enabled: true,
                 accent: false,
             });
             btns.push(UiButton {
-                rect: [bx + bw * 0.52, by + 108.0, bw * 0.48, bh],
-                label: "QUIT GAME".into(),
+                rect: [bx + bw - half_w, row3_y, half_w, bh],
+                label: "Quit Game".into(),
                 action: MenuHitAction::QuitGame,
                 enabled: true,
                 accent: false,
             });
         }
         AppScreen::Singleplayer => {
-            let pw = 660.0f32.min(sw - 40.0);
-            let px = cx - pw * 0.5;
-            let list_y = 92.0f32;
-            let row_h = 46.0f32;
+            let (header_h, footer_y) = menu_band_bounds_px(sw, sh, m);
+            let pw = (280.0 * u).min(sw - 16.0 * u);
+            let px = (cx - pw * 0.5).floor();
+            let row_h = 36.0 * u;
+            let list_y = header_h + 6.0 * u;
             for (idx, _w) in m.worlds.iter().take(7).enumerate() {
+                let ry = list_y + (idx as f32) * (row_h + 2.0 * u);
+                if ry + row_h > footer_y {
+                    break;
+                }
                 btns.push(UiButton {
-                    rect: [
-                        px + 12.0,
-                        list_y + (idx as f32) * (row_h + 6.0),
-                        pw - 24.0,
-                        row_h,
-                    ],
+                    rect: [px, ry, pw, row_h],
                     label: String::new(),
                     action: MenuHitAction::SelectWorld(idx),
                     enabled: true,
                     accent: false,
                 });
             }
-            let by = (sh - 86.0).max(460.0);
-            let bw = (pw - 36.0) / 4.0;
+            let by = footer_y + 12.0 * u;
+            let bh = 20.0 * u;
+            let b_gap = 6.0 * u;
+            let b_total = (308.0 * u).min(sw - 16.0 * u);
+            let bx = (cx - b_total * 0.5).floor();
+            let bw = ((b_total - 3.0 * b_gap) / 4.0).floor();
             btns.push(UiButton {
-                rect: [px, by, bw, 36.0],
-                label: "PLAY WORLD".into(),
+                rect: [bx, by, bw, bh],
+                label: "Play Selected".into(),
                 action: MenuHitAction::PlaySelectedWorld,
                 enabled: m.selected_world.is_some(),
-                accent: true,
+                accent: false,
             });
             btns.push(UiButton {
-                rect: [px + bw + 12.0, by, bw, 36.0],
-                label: "CREATE NEW".into(),
+                rect: [bx + bw + b_gap, by, bw, bh],
+                label: "Create New".into(),
                 action: MenuHitAction::OpenCreateWorld,
                 enabled: true,
                 accent: false,
             });
             btns.push(UiButton {
-                rect: [px + 2.0 * (bw + 12.0), by, bw, 36.0],
-                label: "DELETE".into(),
+                rect: [bx + 2.0 * (bw + b_gap), by, bw, bh],
+                label: "Delete".into(),
                 action: MenuHitAction::DeleteSelectedWorld,
                 enabled: m.selected_world.is_some(),
                 accent: false,
             });
             btns.push(UiButton {
-                rect: [px + 3.0 * (bw + 12.0), by, bw, 36.0],
-                label: "BACK".into(),
+                rect: [bx + 3.0 * (bw + b_gap), by, bw, bh],
+                label: "Cancel".into(),
                 action: MenuHitAction::BackToTitle,
                 enabled: true,
                 accent: false,
             });
         }
         AppScreen::CreateWorld => {
-            let pw = 500.0f32.min(sw - 40.0);
-            let px = cx - pw * 0.5;
-            let py = cy - 170.0;
+            let bw = (200.0 * u).min(sw - 24.0 * u);
+            let bx = (cx - bw * 0.5).floor();
+            let py = (cy - 68.0 * u).max(40.0 * u);
+            let bh = 20.0 * u;
             btns.push(UiButton {
-                rect: [px + 24.0, py + 76.0, pw - 48.0, 32.0],
+                rect: [bx, py + 12.0 * u, bw, bh],
                 label: String::new(),
                 action: MenuHitAction::FocusField(0),
                 enabled: true,
                 accent: false,
             });
             btns.push(UiButton {
-                rect: [px + 24.0, py + 144.0, pw - 48.0, 32.0],
+                rect: [bx, py + 52.0 * u, bw, bh],
                 label: String::new(),
                 action: MenuHitAction::FocusField(1),
                 enabled: true,
                 accent: false,
             });
+            let hw = (bw - 6.0 * u) * 0.5;
             btns.push(UiButton {
-                rect: [px + 24.0, py + 196.0, (pw - 60.0) * 0.5, 34.0],
-                label: format!("MODE: {}", m.gamemode_str().to_ascii_uppercase()),
+                rect: [bx, py + 84.0 * u, hw, bh],
+                label: format!("Game Mode: {}", m.gamemode_display()),
                 action: MenuHitAction::ToggleCreateGamemode,
                 enabled: true,
                 accent: false,
             });
             btns.push(UiButton {
-                rect: [
-                    px + 36.0 + (pw - 60.0) * 0.5,
-                    py + 196.0,
-                    (pw - 60.0) * 0.5,
-                    34.0,
-                ],
-                label: format!("DIFF: {}", m.difficulty_str().to_ascii_uppercase()),
+                rect: [bx + hw + 6.0 * u, py + 84.0 * u, hw, bh],
+                label: format!("Difficulty: {}", m.difficulty_display()),
                 action: MenuHitAction::CycleCreateDifficulty,
                 enabled: true,
                 accent: false,
             });
+            let row3_y = py + 122.0 * u;
             btns.push(UiButton {
-                rect: [px + 24.0, py + 260.0, (pw - 60.0) * 0.5, 38.0],
-                label: "CREATE & PLAY".into(),
+                rect: [bx, row3_y, hw, bh],
+                label: "Create New World".into(),
                 action: MenuHitAction::ConfirmCreateWorld,
                 enabled: true,
-                accent: true,
+                accent: false,
             });
             btns.push(UiButton {
-                rect: [
-                    px + 36.0 + (pw - 60.0) * 0.5,
-                    py + 260.0,
-                    (pw - 60.0) * 0.5,
-                    38.0,
-                ],
-                label: "CANCEL".into(),
+                rect: [bx + hw + 6.0 * u, row3_y, hw, bh],
+                label: "Cancel".into(),
                 action: MenuHitAction::CancelCreateWorld,
                 enabled: true,
                 accent: false,
             });
         }
         AppScreen::Multiplayer => {
-            let pw = 700.0f32.min(sw - 40.0);
-            let px = cx - pw * 0.5;
-            let list_y = 88.0f32;
-            let row_h = 48.0f32;
+            let (header_h, footer_y) = menu_band_bounds_px(sw, sh, m);
+            let pw = (305.0 * u).min(sw - 16.0 * u);
+            let px = (cx - pw * 0.5).floor();
+            let row_h = 36.0 * u;
+            let list_y = header_h + 6.0 * u;
             for (idx, _s) in m.servers.iter().take(7).enumerate() {
+                let ry = list_y + (idx as f32) * (row_h + 2.0 * u);
+                if ry + row_h > footer_y {
+                    break;
+                }
                 btns.push(UiButton {
-                    rect: [
-                        px + 12.0,
-                        list_y + (idx as f32) * (row_h + 6.0),
-                        pw - 24.0,
-                        row_h,
-                    ],
+                    rect: [px, ry, pw, row_h],
                     label: String::new(),
                     action: MenuHitAction::SelectServer(idx),
                     enabled: true,
                     accent: false,
                 });
             }
-            let by1 = (sh - 116.0).max(468.0);
-            let by2 = by1 + 42.0;
-            let w3 = (pw - 24.0) / 3.0;
+            let by1 = footer_y + 10.0 * u;
+            let by2 = by1 + 24.0 * u;
+            let bh = 20.0 * u;
+            let b_gap = 6.0 * u;
+            let b_total = (308.0 * u).min(sw - 16.0 * u);
+            let bx = (cx - b_total * 0.5).floor();
+            let w3 = ((b_total - 2.0 * b_gap) / 3.0).floor();
             btns.push(UiButton {
-                rect: [px, by1, w3, 34.0],
-                label: "JOIN SERVER".into(),
+                rect: [bx, by1, w3, bh],
+                label: "Join Server".into(),
                 action: MenuHitAction::JoinSelectedServer,
                 enabled: m.selected_server.is_some(),
-                accent: true,
+                accent: false,
             });
             btns.push(UiButton {
-                rect: [px + w3 + 12.0, by1, w3, 34.0],
-                label: "DIRECT CONNECT".into(),
+                rect: [bx + w3 + b_gap, by1, w3, bh],
+                label: "Direct Connection".into(),
                 action: MenuHitAction::OpenDirectConnect,
                 enabled: true,
                 accent: false,
             });
             btns.push(UiButton {
-                rect: [px + 2.0 * (w3 + 12.0), by1, w3, 34.0],
-                label: "ADD SERVER".into(),
+                rect: [bx + 2.0 * (w3 + b_gap), by1, w3, bh],
+                label: "Add Server".into(),
                 action: MenuHitAction::OpenAddServer,
                 enabled: true,
                 accent: false,
             });
-
-            let w4 = (pw - 36.0) / 4.0;
+            let w4 = ((b_total - 3.0 * b_gap) / 4.0).floor();
             btns.push(UiButton {
-                rect: [px, by2, w4, 34.0],
-                label: "EDIT".into(),
+                rect: [bx, by2, w4, bh],
+                label: "Edit".into(),
                 action: MenuHitAction::OpenEditServer,
                 enabled: m.selected_server.is_some(),
                 accent: false,
             });
             btns.push(UiButton {
-                rect: [px + w4 + 12.0, by2, w4, 34.0],
-                label: "DELETE".into(),
+                rect: [bx + w4 + b_gap, by2, w4, bh],
+                label: "Delete".into(),
                 action: MenuHitAction::DeleteSelectedServer,
                 enabled: m.selected_server.is_some(),
                 accent: false,
             });
             btns.push(UiButton {
-                rect: [px + 2.0 * (w4 + 12.0), by2, w4, 34.0],
-                label: "REFRESH".into(),
+                rect: [bx + 2.0 * (w4 + b_gap), by2, w4, bh],
+                label: "Refresh".into(),
                 action: MenuHitAction::RefreshServers,
                 enabled: true,
                 accent: false,
             });
             btns.push(UiButton {
-                rect: [px + 3.0 * (w4 + 12.0), by2, w4, 34.0],
-                label: "BACK".into(),
+                rect: [bx + 3.0 * (w4 + b_gap), by2, w4, bh],
+                label: "Cancel".into(),
                 action: MenuHitAction::BackToTitle,
                 enabled: true,
                 accent: false,
             });
         }
         AppScreen::AddServer { .. } => {
-            let pw = 480.0f32.min(sw - 40.0);
-            let px = cx - pw * 0.5;
-            let py = cy - 135.0;
+            let bw = (200.0 * u).min(sw - 24.0 * u);
+            let bx = (cx - bw * 0.5).floor();
+            let py = (cy - 54.0 * u).max(40.0 * u);
+            let bh = 20.0 * u;
             btns.push(UiButton {
-                rect: [px + 24.0, py + 76.0, pw - 48.0, 32.0],
+                rect: [bx, py + 12.0 * u, bw, bh],
                 label: String::new(),
                 action: MenuHitAction::FocusField(0),
                 enabled: true,
                 accent: false,
             });
             btns.push(UiButton {
-                rect: [px + 24.0, py + 144.0, pw - 48.0, 32.0],
+                rect: [bx, py + 52.0 * u, bw, bh],
                 label: String::new(),
                 action: MenuHitAction::FocusField(1),
                 enabled: true,
                 accent: false,
             });
+            let hw = (bw - 6.0 * u) * 0.5;
             btns.push(UiButton {
-                rect: [px + 24.0, py + 206.0, (pw - 60.0) * 0.5, 36.0],
-                label: "SAVE SERVER".into(),
+                rect: [bx, py + 92.0 * u, hw, bh],
+                label: "Done".into(),
                 action: MenuHitAction::ConfirmSaveServer,
                 enabled: true,
-                accent: true,
+                accent: false,
             });
             btns.push(UiButton {
-                rect: [
-                    px + 36.0 + (pw - 60.0) * 0.5,
-                    py + 206.0,
-                    (pw - 60.0) * 0.5,
-                    36.0,
-                ],
-                label: "CANCEL".into(),
+                rect: [bx + hw + 6.0 * u, py + 92.0 * u, hw, bh],
+                label: "Cancel".into(),
                 action: MenuHitAction::CancelAddServer,
                 enabled: true,
                 accent: false,
             });
         }
         AppScreen::DirectConnect => {
-            let pw = 480.0f32.min(sw - 40.0);
-            let px = cx - pw * 0.5;
-            let py = cy - 105.0;
+            let bw = (200.0 * u).min(sw - 24.0 * u);
+            let bx = (cx - bw * 0.5).floor();
+            let py = (cy - 36.0 * u).max(40.0 * u);
+            let bh = 20.0 * u;
             btns.push(UiButton {
-                rect: [px + 24.0, py + 76.0, pw - 48.0, 32.0],
+                rect: [bx, py + 12.0 * u, bw, bh],
                 label: String::new(),
                 action: MenuHitAction::FocusField(0),
                 enabled: true,
                 accent: false,
             });
+            let hw = (bw - 6.0 * u) * 0.5;
             btns.push(UiButton {
-                rect: [px + 24.0, py + 142.0, (pw - 60.0) * 0.5, 36.0],
-                label: "JOIN SERVER".into(),
+                rect: [bx, py + 52.0 * u, hw, bh],
+                label: "Join Server".into(),
                 action: MenuHitAction::ConfirmDirectConnect,
                 enabled: true,
-                accent: true,
+                accent: false,
             });
             btns.push(UiButton {
-                rect: [
-                    px + 36.0 + (pw - 60.0) * 0.5,
-                    py + 142.0,
-                    (pw - 60.0) * 0.5,
-                    36.0,
-                ],
-                label: "CANCEL".into(),
+                rect: [bx + hw + 6.0 * u, py + 52.0 * u, hw, bh],
+                label: "Cancel".into(),
                 action: MenuHitAction::CancelDirectConnect,
                 enabled: true,
                 accent: false,
             });
         }
         AppScreen::Options { tab, .. } => {
-            let pw = 660.0f32.min(sw - 40.0);
-            let px = cx - pw * 0.5;
-            let tw = (pw - 24.0) / 3.0;
-            let tabs = [
-                ("VIDEO", OptionsTab::Video),
-                ("AUDIO", OptionsTab::Audio),
-                ("CONTROLS", OptionsTab::Controls),
-            ];
-            for (i, (lbl, t)) in tabs.iter().enumerate() {
+            let (header_h, footer_y) = menu_band_bounds_px(sw, sh, m);
+            let pw = (310.0 * u).min(sw - 16.0 * u);
+            let px = (cx - pw * 0.5).floor();
+            let gap = 6.0 * u;
+            let tw = ((pw - 2.0 * gap) / 3.0).floor();
+            let tab_y = 22.0 * u;
+            let bh = 20.0 * u;
+            for (i, (lbl, t)) in [
+                ("Video Settings", OptionsTab::Video),
+                ("Music & Sounds", OptionsTab::Audio),
+                ("Controls", OptionsTab::Controls),
+            ]
+            .iter()
+            .enumerate()
+            {
                 btns.push(UiButton {
-                    rect: [px + (i as f32) * (tw + 12.0), 66.0, tw, 32.0],
+                    rect: [px + (i as f32) * (tw + gap), tab_y, tw, bh],
                     label: (*lbl).into(),
                     action: MenuHitAction::SelectOptionsTab(*t),
                     enabled: true,
@@ -534,65 +835,71 @@ fn collect_menu_buttons(sw: f32, sh: f32, m: &MenuState) -> Vec<UiButton> {
                 });
             }
 
-            let y0 = 118.0f32;
+            let y0 = header_h + 14.0 * u;
             match tab {
                 OptionsTab::Video => {
-                    let row_h = 36.0f32;
-                    let step = 46.0f32;
-                    // Render Distance
+                    let row_step = 26.0 * u;
+                    let col_w = ((pw - 8.0 * u) * 0.5).floor();
+                    let rx = px + col_w + 8.0 * u;
+                    // Render Distance [-][+]
                     btns.push(UiButton {
-                        rect: [px + pw - 196.0, y0, 36.0, row_h],
+                        rect: [rx, y0, 20.0 * u, bh],
                         label: "-".into(),
                         action: MenuHitAction::AdjustRenderDistance(-1),
                         enabled: m.options.render_distance > 2,
                         accent: false,
                     });
                     btns.push(UiButton {
-                        rect: [px + pw - 56.0, y0, 36.0, row_h],
+                        rect: [rx + col_w - 20.0 * u, y0, 20.0 * u, bh],
                         label: "+".into(),
                         action: MenuHitAction::AdjustRenderDistance(1),
                         enabled: m.options.render_distance < 32,
                         accent: false,
                     });
-                    // FOV
+                    // FOV [-][+]
                     btns.push(UiButton {
-                        rect: [px + pw - 196.0, y0 + step, 36.0, row_h],
+                        rect: [rx, y0 + row_step, 20.0 * u, bh],
                         label: "-".into(),
                         action: MenuHitAction::AdjustFov(-5),
                         enabled: m.options.fov_deg > 50.0,
                         accent: false,
                     });
                     btns.push(UiButton {
-                        rect: [px + pw - 56.0, y0 + step, 36.0, row_h],
+                        rect: [rx + col_w - 20.0 * u, y0 + row_step, 20.0 * u, bh],
                         label: "+".into(),
                         action: MenuHitAction::AdjustFov(5),
                         enabled: m.options.fov_deg < 110.0,
                         accent: false,
                     });
                     // GUI Scale
+                    let gui_lbl = if m.options.gui_scale == 0 {
+                        "GUI Scale: Auto".into()
+                    } else {
+                        format!("GUI Scale: {}", m.options.gui_scale)
+                    };
                     btns.push(UiButton {
-                        rect: [px + pw - 196.0, y0 + 2.0 * step, 176.0, row_h],
-                        label: format!("{}X", m.options.gui_scale),
+                        rect: [px, y0 + 2.0 * row_step, col_w, bh],
+                        label: gui_lbl,
                         action: MenuHitAction::CycleGuiScale,
                         enabled: true,
                         accent: false,
                     });
                     // VSync
                     btns.push(UiButton {
-                        rect: [px + pw - 196.0, y0 + 3.0 * step, 176.0, row_h],
-                        label: if m.options.vsync { "ON" } else { "OFF" }.into(),
+                        rect: [rx, y0 + 2.0 * row_step, col_w, bh],
+                        label: format!("VSync: {}", if m.options.vsync { "ON" } else { "OFF" }),
                         action: MenuHitAction::ToggleVsync,
                         enabled: true,
-                        accent: m.options.vsync,
+                        accent: false,
                     });
-                    // Max FPS
+                    // Max Framerate
                     let fps_lbl = if m.options.max_fps >= 260 {
-                        "UNLIMITED".to_string()
+                        "Max Framerate: Unlimited".to_string()
                     } else {
-                        format!("{} FPS", m.options.max_fps)
+                        format!("Max Framerate: {} fps", m.options.max_fps)
                     };
                     btns.push(UiButton {
-                        rect: [px + pw - 196.0, y0 + 4.0 * step, 176.0, row_h],
+                        rect: [px, y0 + 3.0 * row_step, col_w, bh],
                         label: fps_lbl,
                         action: MenuHitAction::CycleMaxFps,
                         enabled: true,
@@ -600,17 +907,22 @@ fn collect_menu_buttons(sw: f32, sh: f32, m: &MenuState) -> Vec<UiButton> {
                     });
                 }
                 OptionsTab::Audio => {
+                    let row_step = 24.0 * u;
+                    let col_w = ((pw - 8.0 * u) * 0.5).floor();
                     for (idx, _lbl) in AudioOptions::SLIDER_LABELS.iter().enumerate() {
-                        let ry = y0 + (idx as f32) * 38.0;
+                        let col = idx % 2;
+                        let row = idx / 2;
+                        let lx = px + (col as f32) * (col_w + 8.0 * u);
+                        let ry = y0 + (row as f32) * row_step;
                         btns.push(UiButton {
-                            rect: [px + pw - 196.0, ry, 34.0, 28.0],
+                            rect: [lx, ry, 18.0 * u, bh],
                             label: "-".into(),
                             action: MenuHitAction::AdjustAudioSlider(idx, -1),
                             enabled: true,
                             accent: false,
                         });
                         btns.push(UiButton {
-                            rect: [px + pw - 54.0, ry, 34.0, 28.0],
+                            rect: [lx + col_w - 18.0 * u, ry, 18.0 * u, bh],
                             label: "+".into(),
                             action: MenuHitAction::AdjustAudioSlider(idx, 1),
                             enabled: true,
@@ -619,36 +931,35 @@ fn collect_menu_buttons(sw: f32, sh: f32, m: &MenuState) -> Vec<UiButton> {
                     }
                 }
                 OptionsTab::Controls => {
-                    // Mouse Sensitivity row
+                    let row_step = 22.0 * u;
+                    let col_w = ((pw - 8.0 * u) * 0.5).floor();
                     btns.push(UiButton {
-                        rect: [px + pw - 196.0, y0, 34.0, 28.0],
+                        rect: [px, y0, 18.0 * u, bh],
                         label: "-".into(),
                         action: MenuHitAction::AdjustMouseSensitivity(-1),
                         enabled: true,
                         accent: false,
                     });
                     btns.push(UiButton {
-                        rect: [px + pw - 54.0, y0, 34.0, 28.0],
+                        rect: [px + pw - 18.0 * u, y0, 18.0 * u, bh],
                         label: "+".into(),
                         action: MenuHitAction::AdjustMouseSensitivity(1),
                         enabled: true,
                         accent: false,
                     });
-                    // 2-column grid for 12 keybinds
-                    let col_w = (pw - 24.0) * 0.5;
                     for (idx, &action) in KeyAction::ALL.iter().enumerate() {
                         let col = idx % 2;
                         let row = idx / 2;
-                        let bx = px + (col as f32) * (col_w + 16.0) + col_w - 110.0;
-                        let by = y0 + 44.0 + (row as f32) * 40.0;
+                        let bx = px + (col as f32) * (col_w + 8.0 * u) + col_w - 58.0 * u;
+                        let by = y0 + 26.0 * u + (row as f32) * row_step;
                         let is_rebinding = m.rebinding_action == Some(action);
                         let lbl = if is_rebinding {
-                            "PRESS KEY...".into()
+                            "> Key <".into()
                         } else {
                             KeyBindings::short_label(m.options.keybinds.get(action))
                         };
                         btns.push(UiButton {
-                            rect: [bx, by, 102.0, 30.0],
+                            rect: [bx, by, 58.0 * u, 18.0 * u],
                             label: lbl,
                             action: MenuHitAction::StartRebindKey(action),
                             enabled: true,
@@ -656,8 +967,8 @@ fn collect_menu_buttons(sw: f32, sh: f32, m: &MenuState) -> Vec<UiButton> {
                         });
                     }
                     btns.push(UiButton {
-                        rect: [px, (sh - 68.0).max(460.0), 170.0, 36.0],
-                        label: "RESET DEFAULTS".into(),
+                        rect: [px, footer_y + 8.0 * u, 108.0 * u, bh],
+                        label: "Reset Keys".into(),
                         action: MenuHitAction::ResetKeybinds,
                         enabled: true,
                         accent: false,
@@ -665,18 +976,24 @@ fn collect_menu_buttons(sw: f32, sh: f32, m: &MenuState) -> Vec<UiButton> {
                 }
             }
 
+            let done_w = 140.0 * u;
+            let done_x = if tab == OptionsTab::Controls {
+                px + pw - done_w
+            } else {
+                (cx - done_w * 0.5).floor()
+            };
             btns.push(UiButton {
-                rect: [cx - 110.0, (sh - 68.0).max(460.0), 220.0, 36.0],
-                label: "DONE (SAVE OPTIONS)".into(),
+                rect: [done_x, footer_y + 8.0 * u, done_w, bh],
+                label: "Done".into(),
                 action: MenuHitAction::OptionsDone,
                 enabled: true,
-                accent: true,
+                accent: false,
             });
         }
         AppScreen::Connecting => {
             btns.push(UiButton {
-                rect: [cx - 110.0, cy + 44.0, 220.0, 38.0],
-                label: "CANCEL / BACK".into(),
+                rect: [(cx - 100.0 * u).floor(), cy + 28.0 * u, 200.0 * u, 20.0 * u],
+                label: "Cancel".into(),
                 action: MenuHitAction::CancelConnecting,
                 enabled: true,
                 accent: false,
@@ -688,31 +1005,41 @@ fn collect_menu_buttons(sw: f32, sh: f32, m: &MenuState) -> Vec<UiButton> {
     btns
 }
 
-/// Hit-tests clickable buttons inside the in-game `ESC` Pause Menu overlay.
+/// Hit-tests clickable buttons inside the in-game `ESC` Pause Menu overlay (classic MC Game Menu).
 pub fn hit_test_pause_menu(sw: f32, sh: f32, px: [f32; 2]) -> Option<MenuHitAction> {
-    let cx = sw * 0.5;
-    let cy = sh * 0.5;
-    let mw = 390.0f32;
-    let mh = 282.0f32;
-    let mx = cx - mw * 0.5;
-    let my = cy - mh * 0.5;
-    let actions = [
-        MenuHitAction::PauseResume,
-        MenuHitAction::PauseOptions,
-        MenuHitAction::PauseToggleMode,
-        MenuHitAction::PauseDisconnectToTitle,
-        MenuHitAction::PauseQuit,
+    let u = menu_gui_scale(sw, sh, 0);
+    let cx = (sw * 0.5).floor();
+    let cy = (sh * 0.5).floor();
+    let bw = 204.0 * u;
+    let bh = 20.0 * u;
+    let gap = 4.0 * u;
+    let bx = (cx - bw * 0.5).floor();
+    let y0 = (cy - 48.0 * u).floor();
+    let rects = [
+        ([bx, y0, bw, bh], MenuHitAction::PauseResume),
+        ([bx, y0 + (bh + gap), bw, bh], MenuHitAction::PauseOptions),
+        (
+            [bx, y0 + 2.0 * (bh + gap), bw, bh],
+            MenuHitAction::PauseToggleMode,
+        ),
+        (
+            [bx, y0 + 3.0 * (bh + gap), bw, bh],
+            MenuHitAction::PauseDisconnectToTitle,
+        ),
+        (
+            [bx, y0 + 4.0 * (bh + gap), bw, bh],
+            MenuHitAction::PauseQuit,
+        ),
     ];
-    for (idx, action) in actions.into_iter().enumerate() {
-        let iy = my + 60.0 + (idx as f32) * 38.0;
-        if point_in_rect(px, [mx + 28.0, iy, mw - 56.0, 30.0]) {
+    for (r, action) in rects {
+        if point_in_rect(px, r) {
             return Some(action);
         }
     }
     None
 }
 
-/// Hit-tests the active full-screen menu at pixel position `px`.
+/// Hit-tests the active full-screen menu at physical pixel position `px`.
 pub fn hit_test_menu(sw: f32, sh: f32, m: &MenuState, px: [f32; 2]) -> Option<MenuHitAction> {
     if m.screen == AppScreen::InGame {
         return None;
@@ -725,346 +1052,255 @@ pub fn hit_test_menu(sw: f32, sh: f32, m: &MenuState, px: [f32; 2]) -> Option<Me
     None
 }
 
-fn draw_backdrop(out: &mut Vec<UiVertex>, sw: f32, sh: f32, anim: f32) {
-    // Clean-room layered twilight voxel panorama backdrop (zero Mojang textures)
-    push_rect_px(out, sw, sh, [0.0, 0.0, sw, sh * 0.55], [16, 24, 42, 255]);
-    push_rect_px(
-        out,
-        sw,
-        sh,
-        [0.0, sh * 0.55, sw, sh * 0.45],
-        [12, 18, 28, 255],
-    );
-    let band_y = sh * 0.52;
-    push_rect_px(
-        out,
-        sw,
-        sh,
-        [0.0, band_y - 18.0, sw, 36.0],
-        [28, 48, 74, 180],
-    );
-
-    // Subtle animated voxel hills silhouette
-    let cols = 16usize;
-    let col_w = sw / (cols as f32);
-    for i in 0..cols {
-        let phase = (i as f32) * 0.55 + anim * 0.18;
-        let h = 48.0 + (phase.sin() * 0.5 + 0.5) * 72.0;
-        let x = (i as f32) * col_w;
-        push_rect_px(
-            out,
-            sw,
-            sh,
-            [x, sh - h, col_w + 1.0, h],
-            [20 + (i as u8 % 4) * 3, 34 + (i as u8 % 3) * 4, 38, 230],
-        );
-        push_rect_px(
-            out,
-            sw,
-            sh,
-            [x, sh - h, col_w + 1.0, 5.0],
-            [64, 138, 86, 220],
-        );
-    }
-}
-
-fn draw_text_field(
-    out: &mut Vec<UiVertex>,
-    sw: f32,
-    sh: f32,
-    rect: [f32; 4],
-    label: &str,
-    value: &str,
-    focused: bool,
-) {
-    let [x, y, w, h] = rect;
-    push_text_px(
-        out,
-        (sw, sh),
-        (x, y - 18.0),
-        1.5,
-        label,
-        [188, 204, 226, 255],
-    );
-    let border = if focused {
-        [120, 240, 178, 255]
-    } else {
-        [72, 82, 102, 230]
-    };
-    push_rect_px(out, sw, sh, [x - 2.0, y - 2.0, w + 4.0, h + 4.0], border);
-    push_rect_px(out, sw, sh, [x, y, w, h], [14, 18, 26, 248]);
-    let disp = if focused {
-        format!("{value}_")
-    } else {
-        value.to_string()
-    };
-    push_text_px(
-        out,
-        (sw, sh),
-        (x + 8.0, y + 9.0),
-        1.6,
-        &disp,
-        [242, 246, 255, 255],
-    );
-}
-
-/// Builds 2D vertices for all full-screen menus (Title, Singleplayer, Multiplayer, Options, Connecting).
+/// Builds 2D vertices for all full-screen menus (Title over live 3D panorama; sub-menus over tiled dirt).
 pub fn build_menu_ui_vertices(sw: f32, sh: f32, m: &MenuState) -> Vec<UiVertex> {
-    let mut out = Vec::with_capacity(4096);
+    let mut out = Vec::with_capacity(6144);
     if m.screen == AppScreen::InGame {
         return out;
     }
 
-    let cx = sw * 0.5;
-    let cy = sh * 0.5;
-    draw_backdrop(&mut out, sw, sh, m.anim_time);
+    let u = menu_gui_scale(sw, sh, m.options.gui_scale);
+    let cx = (sw * 0.5).floor();
+    let cy = (sh * 0.5).floor();
     let buttons = collect_menu_buttons(sw, sh, m);
 
     match m.screen {
         AppScreen::Title => {
-            push_text_px(
+            // Live rotating 3D voxel panorama / player's panorama_0..5.png is drawn behind this pass!
+            let title_y = (sh * 0.14).floor().max(24.0 * u);
+            draw_solara_block_title(&mut out, sw, sh, cx, title_y, u);
+
+            // Iconic tilted bouncing yellow Minecraft splash text
+            let pulse = 1.0 + (m.anim_time * 4.2).sin().abs() * 0.09;
+            let splash = splash_text_for(m.anim_time);
+            let splash_scale = (u * 0.95 * pulse).max(1.0);
+            let splash_x = (cx + 104.0 * u).min(sw - 68.0 * u);
+            let splash_y = title_y + 24.0 * u;
+            push_text_rotated_centered_px(
                 &mut out,
                 (sw, sh),
-                (cx - 210.0, cy - 172.0),
-                5.0,
-                "SOLARA-RUST",
-                [112, 242, 176, 255],
+                (splash_x, splash_y),
+                splash_scale,
+                -0.34,
+                splash,
+                [255, 255, 0, 255],
             );
-            push_text_px(
-                &mut out,
-                (sw, sh),
-                (cx - 208.0, cy - 122.0),
-                1.7,
-                "RUST CLIENT FOR MINECRAFT: JAVA EDITION 26.3",
-                [214, 228, 246, 255],
-            );
+
             for b in &buttons {
-                draw_button(&mut out, sw, sh, b, m.cursor_px, 2.0);
+                draw_mc_button_labeled(&mut out, sw, sh, b, m.cursor_px, u);
             }
+
+            // Authentic bottom-left & bottom-right Minecraft version/disclaimer text (zero GPL-3.0!)
             push_text_px(
                 &mut out,
                 (sw, sh),
-                (16.0, sh - 24.0),
-                1.4,
-                "SOLARA-RUST 26.3 (PROTOCOL 777) | GPL-3.0",
-                [150, 166, 190, 230],
+                (4.0 * u, sh - 11.0 * u),
+                u,
+                "Solara-Client 26.3",
+                [255, 255, 255, 255],
             );
-            push_text_px(
+            push_text_right_px(
                 &mut out,
                 (sw, sh),
-                (sw - 340.0, sh - 24.0),
-                1.4,
-                "NOT AN OFFICIAL MINECRAFT PRODUCT",
-                [150, 166, 190, 230],
+                sw - 4.0 * u,
+                sh - 11.0 * u,
+                u,
+                "Not an official Minecraft product",
+                [255, 255, 255, 255],
             );
         }
         AppScreen::Singleplayer => {
-            let pw = 660.0f32.min(sw - 40.0);
-            let px = cx - pw * 0.5;
-            push_text_px(
+            let (header_h, footer_y) = menu_band_bounds_px(sw, sh, m);
+            let pw = (280.0 * u).min(sw - 16.0 * u);
+            let px = (cx - pw * 0.5).floor();
+            push_text_centered_px(
                 &mut out,
                 (sw, sh),
-                (cx - 112.0, 26.0),
-                2.6,
-                "SINGLEPLAYER",
-                [112, 242, 176, 255],
-            );
-            let srv_note = if m.singleplayer_server_found {
-                "LOCAL SERVER READY (127.0.0.1 LOOPBACK)"
-            } else {
-                "BUILD OR INSTALL SOLARA-SERVER OR PASS --SERVER-BIN"
-            };
-            push_text_px(
-                &mut out,
-                (sw, sh),
-                (px + 8.0, 62.0),
-                1.35,
-                srv_note,
-                if m.singleplayer_server_found {
-                    [136, 224, 168, 255]
-                } else {
-                    [246, 200, 118, 255]
-                },
-            );
-            push_rect_px(
-                &mut out,
-                sw,
-                sh,
-                [px, 84.0, pw, (sh - 186.0).max(368.0)],
-                [16, 20, 30, 215],
+                cx,
+                (header_h * 0.5 - 3.5 * u).floor(),
+                u,
+                "Select World",
+                [255, 255, 255, 255],
             );
 
-            if m.worlds.is_empty() {
-                push_text_px(
+            if !m.singleplayer_server_found {
+                push_text_centered_px(
                     &mut out,
                     (sw, sh),
-                    (cx - 170.0, 210.0),
-                    1.8,
-                    "NO WORLDS YET - CLICK [CREATE NEW]",
-                    [170, 184, 204, 240],
+                    cx,
+                    header_h - 10.0 * u,
+                    (u * 0.85).max(1.0),
+                    "Install solara-server or pass --server-bin",
+                    [255, 200, 110, 255],
+                );
+            }
+
+            if m.worlds.is_empty() {
+                push_text_centered_px(
+                    &mut out,
+                    (sw, sh),
+                    cx,
+                    (header_h + footer_y) * 0.5 - 4.0 * u,
+                    u,
+                    "No worlds found. Click Create New!",
+                    [170, 170, 170, 255],
                 );
             } else {
+                let row_h = 36.0 * u;
+                let list_y = header_h + 6.0 * u;
                 for (idx, w) in m.worlds.iter().take(7).enumerate() {
-                    let ry = 92.0 + (idx as f32) * 52.0;
+                    let ry = list_y + (idx as f32) * (row_h + 2.0 * u);
+                    if ry + row_h > footer_y {
+                        break;
+                    }
                     let sel = m.selected_world == Some(idx);
-                    let border = if sel {
-                        [112, 242, 176, 255]
-                    } else {
-                        [48, 56, 74, 220]
-                    };
-                    push_rect_px(
-                        &mut out,
-                        sw,
-                        sh,
-                        [px + 10.0, ry - 2.0, pw - 20.0, 50.0],
-                        border,
-                    );
-                    push_rect_px(
-                        &mut out,
-                        sw,
-                        sh,
-                        [px + 12.0, ry, pw - 24.0, 46.0],
-                        [26, 32, 44, 240],
-                    );
+                    if sel {
+                        push_rect_px(&mut out, sw, sh, [px, ry, pw, row_h], [190, 190, 190, 255]);
+                        push_rect_px(
+                            &mut out,
+                            sw,
+                            sh,
+                            [px + u, ry + u, pw - 2.0 * u, row_h - 2.0 * u],
+                            [0, 0, 0, 255],
+                        );
+                    }
+                    push_mc_grass_icon_px(&mut out, (sw, sh), px + 3.0 * u, ry + 3.0 * u, 30.0 * u);
                     push_text_px(
                         &mut out,
                         (sw, sh),
-                        (px + 24.0, ry + 8.0),
-                        1.8,
-                        &w.display_name.to_ascii_uppercase(),
-                        [242, 248, 255, 255],
+                        (px + 37.0 * u, ry + 4.0 * u),
+                        u,
+                        &w.display_name,
+                        [255, 255, 255, 255],
                     );
                     let meta = format!(
-                        "{} | {} | SEED: {}",
-                        w.gamemode.to_ascii_uppercase(),
-                        w.difficulty.to_ascii_uppercase(),
-                        if w.seed.is_empty() { "RANDOM" } else { &w.seed }
+                        "{} Mode, {}",
+                        w.gamemode,
+                        if w.seed.is_empty() {
+                            "Random seed"
+                        } else {
+                            &w.seed
+                        }
                     );
                     push_text_px(
                         &mut out,
                         (sw, sh),
-                        (px + 24.0, ry + 28.0),
-                        1.3,
+                        (px + 37.0 * u, ry + 15.0 * u),
+                        u,
                         &meta,
-                        [168, 184, 208, 240],
+                        [128, 128, 128, 255],
+                    );
+                    push_text_px(
+                        &mut out,
+                        (sw, sh),
+                        (px + 37.0 * u, ry + 25.0 * u),
+                        u,
+                        &format!("Difficulty: {}", w.difficulty),
+                        [128, 128, 128, 255],
                     );
                 }
             }
             for b in buttons.iter().filter(|b| !b.label.is_empty()) {
-                draw_button(&mut out, sw, sh, b, m.cursor_px, 1.6);
+                draw_mc_button_labeled(&mut out, sw, sh, b, m.cursor_px, u);
             }
         }
         AppScreen::CreateWorld => {
-            let pw = 500.0f32.min(sw - 40.0);
-            let px = cx - pw * 0.5;
-            let py = cy - 170.0;
-            push_rect_px(
-                &mut out,
-                sw,
-                sh,
-                [px - 3.0, py - 3.0, pw + 6.0, 326.0],
-                [96, 196, 142, 240],
-            );
-            push_rect_px(&mut out, sw, sh, [px, py, pw, 320.0], [20, 24, 34, 248]);
-            push_text_px(
+            let bw = (200.0 * u).min(sw - 24.0 * u);
+            let bx = (cx - bw * 0.5).floor();
+            let py = (cy - 68.0 * u).max(40.0 * u);
+            push_text_centered_px(
                 &mut out,
                 (sw, sh),
-                (px + 115.0, py + 18.0),
-                2.2,
-                "CREATE NEW WORLD",
-                [112, 242, 176, 255],
+                cx,
+                py - 30.0 * u,
+                u,
+                "Create New World",
+                [255, 255, 255, 255],
             );
-            draw_text_field(
+            draw_mc_text_field(
                 &mut out,
-                sw,
-                sh,
-                [px + 24.0, py + 76.0, pw - 48.0, 32.0],
-                "WORLD NAME",
+                (sw, sh),
+                [bx, py + 12.0 * u, bw, 20.0 * u],
+                "World Name",
                 &m.input_primary,
                 m.active_field == 0,
+                (u, m.anim_time),
             );
-            draw_text_field(
+            draw_mc_text_field(
                 &mut out,
-                sw,
-                sh,
-                [px + 24.0, py + 144.0, pw - 48.0, 32.0],
-                "WORLD SEED (OPTIONAL)",
+                (sw, sh),
+                [bx, py + 52.0 * u, bw, 20.0 * u],
+                "Seed for the World Generator",
                 &m.input_secondary,
                 m.active_field == 1,
+                (u, m.anim_time),
             );
             for b in buttons.iter().filter(|b| !b.label.is_empty()) {
-                draw_button(&mut out, sw, sh, b, m.cursor_px, 1.6);
+                draw_mc_button_labeled(&mut out, sw, sh, b, m.cursor_px, u);
             }
         }
         AppScreen::Multiplayer => {
-            let pw = 700.0f32.min(sw - 40.0);
-            let px = cx - pw * 0.5;
-            push_text_px(
+            let (header_h, footer_y) = menu_band_bounds_px(sw, sh, m);
+            let pw = (305.0 * u).min(sw - 16.0 * u);
+            let px = (cx - pw * 0.5).floor();
+            push_text_centered_px(
                 &mut out,
                 (sw, sh),
-                (cx - 102.0, 26.0),
-                2.6,
-                "MULTIPLAYER",
-                [112, 242, 176, 255],
-            );
-            push_rect_px(
-                &mut out,
-                sw,
-                sh,
-                [px, 80.0, pw, (sh - 210.0).max(376.0)],
-                [16, 20, 30, 215],
+                cx,
+                (header_h * 0.5 - 3.5 * u).floor(),
+                u,
+                "Play Multiplayer",
+                [255, 255, 255, 255],
             );
 
             if m.servers.is_empty() {
-                push_text_px(
+                push_text_centered_px(
                     &mut out,
                     (sw, sh),
-                    (cx - 175.0, 210.0),
-                    1.8,
-                    "NO SERVERS SAVED - CLICK [ADD SERVER]",
-                    [170, 184, 204, 240],
+                    cx,
+                    (header_h + footer_y) * 0.5 - 4.0 * u,
+                    u,
+                    "No servers saved. Click Add Server!",
+                    [170, 170, 170, 255],
                 );
             } else {
+                let row_h = 36.0 * u;
+                let list_y = header_h + 6.0 * u;
                 for (idx, s) in m.servers.iter().take(7).enumerate() {
-                    let ry = 88.0 + (idx as f32) * 54.0;
+                    let ry = list_y + (idx as f32) * (row_h + 2.0 * u);
+                    if ry + row_h > footer_y {
+                        break;
+                    }
                     let sel = m.selected_server == Some(idx);
-                    let border = if sel {
-                        [112, 242, 176, 255]
-                    } else {
-                        [48, 56, 74, 220]
-                    };
-                    push_rect_px(
-                        &mut out,
-                        sw,
-                        sh,
-                        [px + 10.0, ry - 2.0, pw - 20.0, 52.0],
-                        border,
-                    );
-                    push_rect_px(
-                        &mut out,
-                        sw,
-                        sh,
-                        [px + 12.0, ry, pw - 24.0, 48.0],
-                        [26, 32, 44, 242],
-                    );
+                    if sel {
+                        push_rect_px(&mut out, sw, sh, [px, ry, pw, row_h], [190, 190, 190, 255]);
+                        push_rect_px(
+                            &mut out,
+                            sw,
+                            sh,
+                            [px + u, ry + u, pw - 2.0 * u, row_h - 2.0 * u],
+                            [0, 0, 0, 255],
+                        );
+                    }
+                    push_mc_grass_icon_px(&mut out, (sw, sh), px + 3.0 * u, ry + 3.0 * u, 30.0 * u);
                     push_text_px(
                         &mut out,
                         (sw, sh),
-                        (px + 24.0, ry + 7.0),
-                        1.7,
-                        &s.name.to_ascii_uppercase(),
-                        [242, 248, 255, 255],
+                        (px + 37.0 * u, ry + 4.0 * u),
+                        u,
+                        &s.name,
+                        [255, 255, 255, 255],
                     );
-                    let (sub, right, right_col) = match &s.ping {
-                        ServerPingState::Unknown => (
-                            s.address.clone(),
-                            "NOT PINGED".to_string(),
-                            [150, 162, 182, 230],
-                        ),
+
+                    let (sub, count_txt, ping_ms, sub_col) = match &s.ping {
+                        ServerPingState::Unknown => {
+                            (s.address.clone(), String::new(), None, [128, 128, 128, 255])
+                        }
                         ServerPingState::Pinging => (
-                            s.address.clone(),
-                            "PINGING...".to_string(),
-                            [244, 212, 120, 255],
+                            "Pinging...".to_string(),
+                            String::new(),
+                            None,
+                            [170, 170, 170, 255],
                         ),
                         ServerPingState::Online {
                             motd,
@@ -1076,259 +1312,251 @@ pub fn build_menu_ui_vertices(sw: f32, sh: f32, m: &MenuState) -> Vec<UiVertex> 
                             if motd.is_empty() {
                                 s.address.clone()
                             } else {
-                                motd.chars().take(48).collect()
+                                motd.chars().take(42).collect()
                             },
-                            format!("{players_online}/{players_max}  {latency_ms}MS"),
-                            [120, 240, 164, 255],
+                            format!("{players_online}/{players_max}"),
+                            Some(*latency_ms),
+                            [148, 148, 148, 255],
                         ),
                         ServerPingState::Offline(err) => (
-                            s.address.clone(),
-                            format!("OFFLINE ({})", err.chars().take(18).collect::<String>()),
-                            [240, 118, 118, 255],
+                            format!(
+                                "Can't connect: {}",
+                                err.chars().take(26).collect::<String>()
+                            ),
+                            String::new(),
+                            None,
+                            [196, 68, 68, 255],
                         ),
                     };
                     push_text_px(
                         &mut out,
                         (sw, sh),
-                        (px + 24.0, ry + 28.0),
-                        1.3,
-                        &sub.to_ascii_uppercase(),
-                        [168, 184, 208, 240],
+                        (px + 37.0 * u, ry + 16.0 * u),
+                        u,
+                        &sub,
+                        sub_col,
                     );
-                    push_text_px(
+                    push_mc_ping_bars_px(
                         &mut out,
                         (sw, sh),
-                        (px + pw - 220.0, ry + 10.0),
-                        1.4,
-                        &right,
-                        right_col,
+                        px + pw - 14.0 * u,
+                        ry + 3.0 * u,
+                        u,
+                        ping_ms,
                     );
+                    if !count_txt.is_empty() {
+                        push_text_right_px(
+                            &mut out,
+                            (sw, sh),
+                            px + pw - 18.0 * u,
+                            ry + 4.0 * u,
+                            u,
+                            &count_txt,
+                            [170, 170, 170, 255],
+                        );
+                    }
                 }
             }
             for b in buttons.iter().filter(|b| !b.label.is_empty()) {
-                draw_button(&mut out, sw, sh, b, m.cursor_px, 1.5);
+                draw_mc_button_labeled(&mut out, sw, sh, b, m.cursor_px, u);
             }
         }
         AppScreen::AddServer { editing_idx } => {
-            let pw = 480.0f32.min(sw - 40.0);
-            let px = cx - pw * 0.5;
-            let py = cy - 135.0;
-            push_rect_px(
-                &mut out,
-                sw,
-                sh,
-                [px - 3.0, py - 3.0, pw + 6.0, 272.0],
-                [96, 196, 142, 240],
-            );
-            push_rect_px(&mut out, sw, sh, [px, py, pw, 266.0], [20, 24, 34, 248]);
+            let bw = (200.0 * u).min(sw - 24.0 * u);
+            let bx = (cx - bw * 0.5).floor();
+            let py = (cy - 54.0 * u).max(40.0 * u);
             let title = if editing_idx.is_some() {
-                "EDIT SERVER"
+                "Edit Server Info"
             } else {
-                "ADD SERVER"
+                "Add Server Info"
             };
-            push_text_px(
+            push_text_centered_px(
                 &mut out,
                 (sw, sh),
-                (px + 150.0, py + 18.0),
-                2.2,
+                cx,
+                py - 30.0 * u,
+                u,
                 title,
-                [112, 242, 176, 255],
+                [255, 255, 255, 255],
             );
-            draw_text_field(
+            draw_mc_text_field(
                 &mut out,
-                sw,
-                sh,
-                [px + 24.0, py + 76.0, pw - 48.0, 32.0],
-                "SERVER NAME",
+                (sw, sh),
+                [bx, py + 12.0 * u, bw, 20.0 * u],
+                "Server Name",
                 &m.input_primary,
                 m.active_field == 0,
+                (u, m.anim_time),
             );
-            draw_text_field(
+            draw_mc_text_field(
                 &mut out,
-                sw,
-                sh,
-                [px + 24.0, py + 144.0, pw - 48.0, 32.0],
-                "SERVER ADDRESS (HOST:PORT)",
+                (sw, sh),
+                [bx, py + 52.0 * u, bw, 20.0 * u],
+                "Server Address",
                 &m.input_secondary,
                 m.active_field == 1,
+                (u, m.anim_time),
             );
             for b in buttons.iter().filter(|b| !b.label.is_empty()) {
-                draw_button(&mut out, sw, sh, b, m.cursor_px, 1.6);
+                draw_mc_button_labeled(&mut out, sw, sh, b, m.cursor_px, u);
             }
         }
         AppScreen::DirectConnect => {
-            let pw = 480.0f32.min(sw - 40.0);
-            let px = cx - pw * 0.5;
-            let py = cy - 105.0;
-            push_rect_px(
-                &mut out,
-                sw,
-                sh,
-                [px - 3.0, py - 3.0, pw + 6.0, 208.0],
-                [96, 196, 142, 240],
-            );
-            push_rect_px(&mut out, sw, sh, [px, py, pw, 202.0], [20, 24, 34, 248]);
-            push_text_px(
+            let bw = (200.0 * u).min(sw - 24.0 * u);
+            let bx = (cx - bw * 0.5).floor();
+            let py = (cy - 36.0 * u).max(40.0 * u);
+            push_text_centered_px(
                 &mut out,
                 (sw, sh),
-                (px + 120.0, py + 18.0),
-                2.2,
-                "DIRECT CONNECT",
-                [112, 242, 176, 255],
+                cx,
+                py - 30.0 * u,
+                u,
+                "Direct Connection",
+                [255, 255, 255, 255],
             );
-            draw_text_field(
+            draw_mc_text_field(
                 &mut out,
-                sw,
-                sh,
-                [px + 24.0, py + 76.0, pw - 48.0, 32.0],
-                "SERVER ADDRESS (HOST:PORT)",
+                (sw, sh),
+                [bx, py + 12.0 * u, bw, 20.0 * u],
+                "Server Address",
                 &m.input_primary,
                 true,
+                (u, m.anim_time),
             );
             for b in buttons.iter().filter(|b| !b.label.is_empty()) {
-                draw_button(&mut out, sw, sh, b, m.cursor_px, 1.6);
+                draw_mc_button_labeled(&mut out, sw, sh, b, m.cursor_px, u);
             }
         }
         AppScreen::Options { tab, .. } => {
-            let pw = 660.0f32.min(sw - 40.0);
-            let px = cx - pw * 0.5;
-            push_text_px(
+            let (header_h, _footer_y) = menu_band_bounds_px(sw, sh, m);
+            let pw = (310.0 * u).min(sw - 16.0 * u);
+            let px = (cx - pw * 0.5).floor();
+            let col_w = ((pw - 8.0 * u) * 0.5).floor();
+            let rx = px + col_w + 8.0 * u;
+            push_text_centered_px(
                 &mut out,
                 (sw, sh),
-                (cx - 118.0, 22.0),
-                2.5,
-                "SOLARA OPTIONS",
-                [112, 242, 176, 255],
-            );
-            push_rect_px(
-                &mut out,
-                sw,
-                sh,
-                [px, 108.0, pw, (sh - 190.0).max(344.0)],
-                [16, 20, 30, 220],
+                cx,
+                8.0 * u,
+                u,
+                "Options",
+                [255, 255, 255, 255],
             );
 
-            let y0 = 118.0f32;
+            let y0 = header_h + 14.0 * u;
             match tab {
                 OptionsTab::Video => {
-                    let rows = [
-                        (
-                            "RENDER DISTANCE",
-                            format!("{} CHUNKS", m.options.render_distance),
-                        ),
-                        (
-                            "FIELD OF VIEW (FOV)",
-                            format!("{:.0} DEG", m.options.fov_deg),
-                        ),
-                        ("GUI SCALE", String::new()),
-                        ("VSYNC", String::new()),
-                        ("MAX FRAMERATE", String::new()),
-                    ];
-                    for (idx, (lbl, val)) in rows.iter().enumerate() {
-                        let ry = y0 + (idx as f32) * 46.0;
-                        push_text_px(
-                            &mut out,
-                            (sw, sh),
-                            (px + 20.0, ry + 10.0),
-                            1.8,
-                            lbl,
-                            [230, 238, 250, 255],
-                        );
-                        if !val.is_empty() {
-                            push_text_px(
-                                &mut out,
-                                (sw, sh),
-                                (px + pw - 150.0, ry + 10.0),
-                                1.6,
-                                val,
-                                [130, 236, 178, 255],
-                            );
-                        }
-                    }
+                    let row_step = 26.0 * u;
+                    let rd_ratio = ((m.options.render_distance.clamp(2, 32) as f32) - 2.0) / 30.0;
+                    push_text_px(
+                        &mut out,
+                        (sw, sh),
+                        (px + 2.0 * u, y0 + 6.0 * u),
+                        u,
+                        "Render Distance",
+                        [224, 224, 224, 255],
+                    );
+                    draw_mc_slider(
+                        &mut out,
+                        sw,
+                        sh,
+                        [rx + 22.0 * u, y0, col_w - 44.0 * u, 20.0 * u],
+                        &format!("{} chunks", m.options.render_distance),
+                        rd_ratio,
+                        u,
+                    );
+                    let fov_ratio = (m.options.fov_deg.clamp(50.0, 110.0) - 50.0) / 60.0;
+                    push_text_px(
+                        &mut out,
+                        (sw, sh),
+                        (px + 2.0 * u, y0 + row_step + 6.0 * u),
+                        u,
+                        "FOV",
+                        [224, 224, 224, 255],
+                    );
+                    draw_mc_slider(
+                        &mut out,
+                        sw,
+                        sh,
+                        [rx + 22.0 * u, y0 + row_step, col_w - 44.0 * u, 20.0 * u],
+                        &format!("{:.0}", m.options.fov_deg),
+                        fov_ratio,
+                        u,
+                    );
                 }
                 OptionsTab::Audio => {
+                    let row_step = 24.0 * u;
                     for (idx, (lbl, _k)) in AudioOptions::SLIDER_LABELS.iter().enumerate() {
-                        let ry = y0 + (idx as f32) * 38.0;
-                        let pct = (m.options.audio.get_slider(idx) * 100.0).round() as u32;
-                        push_text_px(
-                            &mut out,
-                            (sw, sh),
-                            (px + 20.0, ry + 7.0),
-                            1.6,
-                            lbl,
-                            [230, 238, 250, 255],
+                        let col = idx % 2;
+                        let row = idx / 2;
+                        let lx = px + (col as f32) * (col_w + 8.0 * u);
+                        let ry = y0 + (row as f32) * row_step;
+                        let pct = m.options.audio.get_slider(idx);
+                        let short_lbl = format!(
+                            "{}: {}%",
+                            lbl.split_whitespace().next().unwrap_or(lbl),
+                            (pct * 100.0).round() as u32
                         );
-                        // Slider bar
-                        push_rect_px(
+                        draw_mc_slider(
                             &mut out,
                             sw,
                             sh,
-                            [px + pw - 154.0, ry + 8.0, 92.0, 12.0],
-                            [32, 38, 52, 245],
-                        );
-                        push_rect_px(
-                            &mut out,
-                            sw,
-                            sh,
-                            [px + pw - 154.0, ry + 8.0, 92.0 * (pct as f32 / 100.0), 12.0],
-                            [96, 214, 152, 255],
-                        );
-                        push_text_px(
-                            &mut out,
-                            (sw, sh),
-                            (px + 210.0, ry + 7.0),
-                            1.5,
-                            &format!("{pct}%"),
-                            [160, 224, 188, 255],
+                            [lx + 20.0 * u, ry, col_w - 40.0 * u, 20.0 * u],
+                            &short_lbl,
+                            pct,
+                            u,
                         );
                     }
                 }
                 OptionsTab::Controls => {
-                    let sens_pct = (m.options.mouse_sensitivity * 100.0).round() as u32;
-                    push_text_px(
+                    let row_step = 22.0 * u;
+                    let sens = m.options.mouse_sensitivity.clamp(0.0, 2.0);
+                    draw_mc_slider(
                         &mut out,
-                        (sw, sh),
-                        (px + 20.0, y0 + 7.0),
-                        1.6,
-                        &format!("MOUSE SENSITIVITY: {sens_pct}%"),
-                        [230, 238, 250, 255],
+                        sw,
+                        sh,
+                        [px + 20.0 * u, y0, pw - 40.0 * u, 20.0 * u],
+                        &format!("Sensitivity: {}%", (sens * 100.0).round() as u32),
+                        sens * 0.5,
+                        u,
                     );
-                    let col_w = (pw - 24.0) * 0.5;
                     for (idx, &action) in KeyAction::ALL.iter().enumerate() {
                         let col = idx % 2;
                         let row = idx / 2;
-                        let lx = px + 16.0 + (col as f32) * (col_w + 16.0);
-                        let ly = y0 + 52.0 + (row as f32) * 40.0;
+                        let lx = px + (col as f32) * (col_w + 8.0 * u);
+                        let ly = y0 + 26.0 * u + (row as f32) * row_step + 5.0 * u;
                         push_text_px(
                             &mut out,
                             (sw, sh),
-                            (lx, ly),
-                            1.35,
+                            (lx + 2.0 * u, ly),
+                            u,
                             action.display_label(),
-                            [214, 224, 240, 255],
+                            [224, 224, 224, 255],
                         );
                     }
                 }
             }
             for b in &buttons {
-                draw_button(&mut out, sw, sh, b, m.cursor_px, 1.5);
+                draw_mc_button_labeled(&mut out, sw, sh, b, m.cursor_px, u);
             }
         }
         AppScreen::Connecting => {
-            push_text_px(
+            let heading = if m.error_message.is_empty() {
+                "Connecting to server..."
+            } else {
+                "Failed to connect to the server"
+            };
+            push_text_centered_px(
                 &mut out,
                 (sw, sh),
-                (cx - 180.0, cy - 48.0),
-                2.2,
+                cx,
+                cy - 22.0 * u,
+                u,
+                heading,
                 if m.error_message.is_empty() {
-                    "CONNECTING TO SERVER..."
+                    [255, 255, 255, 255]
                 } else {
-                    "CONNECTION FAILED"
-                },
-                if m.error_message.is_empty() {
-                    [112, 242, 176, 255]
-                } else {
-                    [248, 128, 128, 255]
+                    [255, 110, 110, 255]
                 },
             );
             let msg = if m.error_message.is_empty() {
@@ -1336,35 +1564,39 @@ pub fn build_menu_ui_vertices(sw: f32, sh: f32, m: &MenuState) -> Vec<UiVertex> 
             } else {
                 &m.error_message
             };
-            push_text_px(
+            push_text_centered_px(
                 &mut out,
                 (sw, sh),
-                (cx - ((msg.len().min(60) as f32) * 4.5), cy - 6.0),
-                1.5,
-                &msg.to_ascii_uppercase(),
-                [230, 236, 248, 255],
+                cx,
+                cy - 4.0 * u,
+                u,
+                msg,
+                [170, 170, 170, 255],
             );
             for b in &buttons {
-                draw_button(&mut out, sw, sh, b, m.cursor_px, 1.7);
+                draw_mc_button_labeled(&mut out, sw, sh, b, m.cursor_px, u);
             }
         }
         AppScreen::InGame => {}
     }
 
     if !m.error_message.is_empty() && m.screen != AppScreen::Connecting {
+        let tw = measure_text_px(u, &m.error_message) + 12.0 * u;
+        let bx = (cx - tw * 0.5).max(8.0);
         push_rect_px(
             &mut out,
             sw,
             sh,
-            [cx - 260.0, sh - 36.0, 520.0, 24.0],
-            [110, 24, 30, 230],
+            [bx, sh - 18.0 * u, tw.min(sw - 16.0), 14.0 * u],
+            [110, 24, 24, 235],
         );
-        push_text_px(
+        push_text_centered_px(
             &mut out,
             (sw, sh),
-            (cx - 248.0, sh - 30.0),
-            1.35,
-            &m.error_message.to_ascii_uppercase(),
+            cx,
+            sh - 14.5 * u,
+            u,
+            &m.error_message,
             [255, 224, 224, 255],
         );
     }
@@ -1386,14 +1618,24 @@ mod tests {
         let title_verts = build_menu_ui_vertices(1280.0, 720.0, &m);
         assert!(title_verts.len() > 600);
         assert_eq!(title_verts.len() % 6, 0);
-        // Singleplayer button is centered around (640, 337)
+        // At 1280x720 (gui_scale=2), Singleplayer button starts at y = 720*0.42 = 302, h = 40
         assert_eq!(
-            hit_test_menu(1280.0, 720.0, &m, [640.0, 335.0]),
+            hit_test_menu(1280.0, 720.0, &m, [640.0, 320.0]),
             Some(MenuHitAction::OpenSingleplayer)
         );
+        // Multiplayer starts at y = 302 + 40 + 8 = 350, h = 40
         assert_eq!(
-            hit_test_menu(1280.0, 720.0, &m, [640.0, 385.0]),
+            hit_test_menu(1280.0, 720.0, &m, [640.0, 370.0]),
             Some(MenuHitAction::OpenMultiplayer)
+        );
+        // Options... / Quit Game sit below
+        assert_eq!(
+            hit_test_menu(1280.0, 720.0, &m, [540.0, 440.0]),
+            Some(MenuHitAction::OpenOptionsFromTitle)
+        );
+        assert_eq!(
+            hit_test_menu(1280.0, 720.0, &m, [740.0, 440.0]),
+            Some(MenuHitAction::QuitGame)
         );
 
         m.screen = AppScreen::Multiplayer;

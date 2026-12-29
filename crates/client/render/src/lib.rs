@@ -16,9 +16,11 @@ use client_ui::{
     RecipeBookHitAction, ServerListEntry, ServerPingState, SingleplayerWorldEntry, UiSlotDisplay,
     UiVertex, build_full_ui_vertices, build_menu_ui_vertices, hit_test_container_extra,
     hit_test_container_slot, hit_test_menu, hit_test_pause_menu, hit_test_recipe_book,
-    is_inside_container_panel, is_inside_recipe_book_panel,
+    is_inside_container_panel, is_inside_recipe_book_panel, menu_band_bounds_px, menu_gui_scale,
 };
-use client_world::assets::{BlockTextureAtlas, TILE_SIZE, procedural_block_color};
+use client_world::assets::{
+    BlockTextureAtlas, PanoramaCubemap, TILE_BYTES, TILE_SIZE, procedural_block_color,
+};
 use client_world::generated_blocks;
 use client_world::mesh::{PackedVoxelVertex, SectionMesh};
 use client_world::skins::{
@@ -4036,6 +4038,273 @@ struct SkinDrawBatch {
     cape_index_count: u32,
 }
 
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Pod, Zeroable)]
+struct MenuBgUniform {
+    resolution_time_mode: [f32; 4],
+    extra: [f32; 4],
+}
+
+fn build_menu_bg_resources(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    format: wgpu::TextureFormat,
+    panorama: Option<&PanoramaCubemap>,
+    dirt_tile: &[u8; TILE_BYTES],
+) -> (wgpu::RenderPipeline, wgpu::Buffer, wgpu::BindGroup, bool) {
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("menu-bg-wgsl"),
+        source: wgpu::ShaderSource::Wgsl(include_str!("menu_bg.wgsl").into()),
+    });
+    let uniform_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("menu-bg-uniform"),
+        contents: bytemuck::bytes_of(&MenuBgUniform {
+            resolution_time_mode: [1280.0, 720.0, 0.0, 1.0],
+            extra: [2.0, 64.0, 640.0, 0.0],
+        }),
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+    });
+
+    let has_pano = panorama.is_some();
+    let face_size = panorama.map_or(1u32, |p| p.face_size.max(1));
+    let pano_tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("menu-panorama-cubemap"),
+        size: wgpu::Extent3d {
+            width: face_size,
+            height: face_size,
+            depth_or_array_layers: 6,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    if let Some(pano) = panorama {
+        // Mojang panorama_0..5 -> cube layers [+X, -X, +Y, -Y, +Z, -Z]
+        let order = [1usize, 3, 4, 5, 0, 2];
+        for (layer, &face_idx) in order.iter().enumerate() {
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &pano_tex,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d {
+                        x: 0,
+                        y: 0,
+                        z: layer as u32,
+                    },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &pano.faces[face_idx],
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(4 * face_size),
+                    rows_per_image: Some(face_size),
+                },
+                wgpu::Extent3d {
+                    width: face_size,
+                    height: face_size,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+    } else {
+        let blank = [0u8; 4];
+        for layer in 0..6u32 {
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &pano_tex,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d {
+                        x: 0,
+                        y: 0,
+                        z: layer,
+                    },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &blank,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(4),
+                    rows_per_image: Some(1),
+                },
+                wgpu::Extent3d {
+                    width: 1,
+                    height: 1,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+    }
+    let pano_view = pano_tex.create_view(&wgpu::TextureViewDescriptor {
+        dimension: Some(wgpu::TextureViewDimension::Cube),
+        ..Default::default()
+    });
+    let pano_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("menu-pano-linear"),
+        address_mode_u: wgpu::AddressMode::ClampToEdge,
+        address_mode_v: wgpu::AddressMode::ClampToEdge,
+        address_mode_w: wgpu::AddressMode::ClampToEdge,
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        ..Default::default()
+    });
+
+    let dirt_tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("menu-dirt-tile"),
+        size: wgpu::Extent3d {
+            width: TILE_SIZE,
+            height: TILE_SIZE,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: &dirt_tex,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        dirt_tile,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(4 * TILE_SIZE),
+            rows_per_image: Some(TILE_SIZE),
+        },
+        wgpu::Extent3d {
+            width: TILE_SIZE,
+            height: TILE_SIZE,
+            depth_or_array_layers: 1,
+        },
+    );
+    let dirt_view = dirt_tex.create_view(&wgpu::TextureViewDescriptor::default());
+    let dirt_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("menu-dirt-nearest-repeat"),
+        address_mode_u: wgpu::AddressMode::Repeat,
+        address_mode_v: wgpu::AddressMode::Repeat,
+        address_mode_w: wgpu::AddressMode::ClampToEdge,
+        mag_filter: wgpu::FilterMode::Nearest,
+        min_filter: wgpu::FilterMode::Nearest,
+        ..Default::default()
+    });
+
+    let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("menu-bg-bgl"),
+        entries: &[
+            wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::Cube,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 2,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 3,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 4,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+        ],
+    });
+    let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("menu-bg-bg"),
+        layout: &bgl,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniform_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(&pano_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::Sampler(&pano_sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::TextureView(&dirt_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: wgpu::BindingResource::Sampler(&dirt_sampler),
+            },
+        ],
+    });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("menu-bg-pipeline-layout"),
+        bind_group_layouts: &[&bgl],
+        push_constant_ranges: &[],
+    });
+    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("menu-bg-pipeline"),
+        layout: Some(&layout),
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs_bg"),
+            buffers: &[],
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("fs_bg"),
+            targets: &[Some(wgpu::ColorTargetState {
+                format,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+        }),
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            cull_mode: None,
+            ..Default::default()
+        },
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        multiview: None,
+        cache: None,
+    });
+    (pipeline, uniform_buf, bg, has_pano)
+}
+
 pub struct VoxelRenderer {
     surface: wgpu::Surface<'static>,
     device: wgpu::Device,
@@ -4065,6 +4334,10 @@ pub struct VoxelRenderer {
     default_skin_bg: wgpu::BindGroup,
     player_skins: HashMap<i32, PlayerSkinGpu>,
     skin_draws: Vec<SkinDrawBatch>,
+    menu_bg_pipeline: wgpu::RenderPipeline,
+    menu_bg_uniform_buf: wgpu::Buffer,
+    menu_bg_bind_group: wgpu::BindGroup,
+    menu_has_panorama: bool,
     hud_pipeline: wgpu::RenderPipeline,
     camera_buf: wgpu::Buffer,
     voxel_global_bg: wgpu::BindGroup,
@@ -4700,6 +4973,9 @@ impl VoxelRenderer {
             cache: None,
         });
 
+        let (menu_bg_pipeline, menu_bg_uniform_buf, menu_bg_bind_group, menu_has_panorama) =
+            build_menu_bg_resources(&device, &queue, config.format, None, &[112u8; TILE_BYTES]);
+
         let (tops, sides) = hotbar_icon_colors();
         let mut inv_slots = [UiSlotDisplay::default(); 36];
         for (idx, &(iid, cnt)) in initial_inventory.iter().take(36).enumerate() {
@@ -4803,6 +5079,10 @@ impl VoxelRenderer {
             default_skin_bg,
             player_skins: HashMap::new(),
             skin_draws: Vec::new(),
+            menu_bg_pipeline,
+            menu_bg_uniform_buf,
+            menu_bg_bind_group,
+            menu_has_panorama,
             hud_pipeline,
             camera_buf,
             voxel_global_bg,
@@ -5797,7 +6077,44 @@ impl VoxelRenderer {
         }
     }
 
-    pub fn render_menu_only(&mut self) -> std::result::Result<(), wgpu::SurfaceError> {
+    pub fn set_menu_backdrop(
+        &mut self,
+        panorama: Option<&PanoramaCubemap>,
+        dirt_tile: &[u8; TILE_BYTES],
+    ) {
+        let (pipe, ubuf, bg, has_pano) = build_menu_bg_resources(
+            &self.device,
+            &self.queue,
+            self.config.format,
+            panorama,
+            dirt_tile,
+        );
+        self.menu_bg_pipeline = pipe;
+        self.menu_bg_uniform_buf = ubuf;
+        self.menu_bg_bind_group = bg;
+        self.menu_has_panorama = has_pano;
+    }
+
+    pub fn render_menu_only(
+        &mut self,
+        menu: &MenuState,
+    ) -> std::result::Result<(), wgpu::SurfaceError> {
+        let sw = self.config.width.max(1) as f32;
+        let sh = self.config.height.max(1) as f32;
+        let mode = if menu.screen == AppScreen::Title {
+            if self.menu_has_panorama { 0.0 } else { 1.0 }
+        } else {
+            2.0
+        };
+        let gui_scale = menu_gui_scale(sw, sh, menu.options.gui_scale);
+        let (header_h, footer_y) = menu_band_bounds_px(sw, sh, menu);
+        let uniform = MenuBgUniform {
+            resolution_time_mode: [sw, sh, menu.anim_time, mode],
+            extra: [gui_scale, header_h, footer_y, 0.0],
+        };
+        self.queue
+            .write_buffer(&self.menu_bg_uniform_buf, 0, bytemuck::bytes_of(&uniform));
+
         let frame = self.surface.get_current_texture()?;
         let view = frame
             .texture
@@ -5827,6 +6144,9 @@ impl VoxelRenderer {
                 timestamp_writes: None,
                 occlusion_query_set: None,
             });
+            pass.set_pipeline(&self.menu_bg_pipeline);
+            pass.set_bind_group(0, &self.menu_bg_bind_group, &[]);
+            pass.draw(0..3, 0..1);
             if self.hud_vertex_count > 0
                 && let Some(hud_vbo) = &self.hud_vbo
             {
@@ -5928,6 +6248,8 @@ pub struct WindowLaunchConfig {
     pub initial_worlds: Vec<SingleplayerWorldEntry>,
     pub singleplayer_server_found: bool,
     pub server_label: String,
+    pub menu_panorama: Option<PanoramaCubemap>,
+    pub menu_dirt_tile: [u8; TILE_BYTES],
 }
 
 struct VoxelApp {
@@ -6331,7 +6653,7 @@ impl VoxelApp {
                 self.apply_options_live();
             }
             MenuHitAction::CycleGuiScale => {
-                self.menu.options.gui_scale = (self.menu.options.gui_scale % 4) + 1;
+                self.menu.options.gui_scale = (self.menu.options.gui_scale + 1) % 5;
                 self.apply_options_live();
             }
             MenuHitAction::ToggleVsync => {
@@ -6500,6 +6822,7 @@ impl ApplicationHandler for VoxelApp {
                     cfg.initial_chunks,
                 )) {
                     Ok(mut renderer) => {
+                        renderer.set_menu_backdrop(cfg.menu_panorama.as_ref(), &cfg.menu_dirt_tile);
                         renderer.hud_mut().f3.server_label = server_label;
                         self.window = Some(win);
                         self.renderer = Some(renderer);
@@ -6555,6 +6878,9 @@ impl ApplicationHandler for VoxelApp {
                 }
                 if let Some(r) = &mut self.renderer {
                     r.resize(size);
+                    if self.menu.screen != AppScreen::InGame {
+                        r.rebuild_menu_ui(&self.menu);
+                    }
                 }
             }
             WindowEvent::CursorMoved { position, .. } => {
@@ -6591,6 +6917,11 @@ impl ApplicationHandler for VoxelApp {
                             ),
                         });
                     }
+                    r.rebuild_hud();
+                } else if self.paused
+                    && let Some(r) = &mut self.renderer
+                {
+                    r.hud_model.container.cursor_px = [cx, cy];
                     r.rebuild_hud();
                 }
             }
@@ -8304,7 +8635,7 @@ impl ApplicationHandler for VoxelApp {
                     self.menu.anim_time += dt;
                     if let Some(r) = &mut self.renderer {
                         r.rebuild_menu_ui(&self.menu);
-                        match r.render_menu_only() {
+                        match r.render_menu_only(&self.menu) {
                             Ok(()) => {}
                             Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
                                 if let Some(w) = &self.window {

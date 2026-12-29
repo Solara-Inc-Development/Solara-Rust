@@ -519,6 +519,92 @@ impl LocalMojangAssets {
         self.read_asset_bytes(&format!("minecraft/textures/block/{clean}.png"))
     }
 
+    /// Reads the player's local Minecraft `panorama_0..5.png` cubemap faces when installed.
+    /// Zero Mojang assets are bundled; this only reads the user's own local installation at runtime.
+    pub fn read_panorama_cubemap(&self) -> Option<PanoramaCubemap> {
+        let mut faces: Vec<Vec<u8>> = Vec::with_capacity(6);
+        let mut expected_size: Option<u32> = None;
+        for i in 0..6 {
+            let key = format!("minecraft/textures/gui/title/background/panorama_{i}.png");
+            let bytes = self.read_asset_bytes(&key)?;
+            let (w, h, rgba) = decode_png_rgba_bounded(&bytes, 2048)?;
+            if w != h || w < 16 {
+                return None;
+            }
+            match expected_size {
+                None => expected_size = Some(w),
+                Some(sz) if sz != w => return None,
+                Some(_) => {}
+            }
+            faces.push(rgba);
+        }
+        let face_size = expected_size?;
+        let arr: [Vec<u8>; 6] = faces.try_into().ok()?;
+        Some(PanoramaCubemap {
+            face_size,
+            faces: arr,
+        })
+    }
+
+    /// Reads a `16x16` dirt/menu background tile from the player's local assets (falling back to a
+    /// clean-room `16x16` procedural soil pixel-art tile when no local assets are installed).
+    pub fn read_menu_dirt_tile(&self) -> [u8; TILE_BYTES] {
+        for key in [
+            "minecraft/textures/gui/menu_background.png",
+            "minecraft/textures/gui/options_background.png",
+            "minecraft/textures/block/dirt.png",
+        ] {
+            if let Some(bytes) = self.read_asset_bytes(key)
+                && let Some(tile) = decode_png_16x16_rgba(&bytes)
+            {
+                return tile;
+            }
+        }
+        procedural_menu_dirt_16x16()
+    }
+
+    /// Reads the player's local `minecraft/textures/font/ascii.png` bitmap font into compact
+    /// `8x8` bitmasks + proportional advance widths (zero Mojang font files redistributed).
+    pub fn read_ascii_font_glyphs(&self) -> Option<Box<AsciiFontGlyphs>> {
+        let bytes = self.read_asset_bytes("minecraft/textures/font/ascii.png")?;
+        let (w, h, rgba) = decode_png_rgba_bounded(&bytes, 1024)?;
+        if w < 128 || h < 128 || w % 16 != 0 || h % 16 != 0 {
+            return None;
+        }
+        let cw = w / 16;
+        let ch = h / 16;
+        let mut table = Box::new([([0u8; 8], 4u8); 128]);
+        for code in 0x20usize..=0x7Eusize {
+            let gx = (code % 16) as u32;
+            let gy = (code / 16) as u32;
+            if code == 0x20 {
+                table[code] = ([0u8; 8], 3);
+                continue;
+            }
+            let mut rows = [0u8; 8];
+            let mut max_col: i32 = -1;
+            for ry in 0..8u32 {
+                let sy = gy * ch + (ry * ch) / 8;
+                let mut mask = 0u8;
+                for rx in 0..8u32 {
+                    let sx = gx * cw + (rx * cw) / 8;
+                    let idx = ((sy * w + sx) as usize) * 4;
+                    let alpha = rgba.get(idx + 3).copied().unwrap_or(0);
+                    if alpha > 96 {
+                        mask |= 1u8 << (7 - rx);
+                        if (rx as i32) > max_col {
+                            max_col = rx as i32;
+                        }
+                    }
+                }
+                rows[ry as usize] = mask;
+            }
+            let width = if max_col < 0 { 3 } else { (max_col + 1) as u8 };
+            table[code] = (rows, width);
+        }
+        Some(table)
+    }
+
     /// Reads optional `.png.mcmeta` animation metadata for `minecraft/textures/block/<name>.png.mcmeta`.
     pub fn read_block_mcmeta_string(&self, png_name: &str) -> Option<String> {
         let clean = png_name.strip_suffix(".png").unwrap_or(png_name);
@@ -787,6 +873,133 @@ pub fn parse_mcmeta_animation(raw_json: &str, frame_count: usize) -> Option<Mcme
 
 /// Decodes all vertical `16x16` frames from a PNG image (e.g. `16x16` static or `16x(16*N)` animated strip)
 /// without panicking on malformed input.
+/// Compact `8x8` bitmask + proportional advance width table (`0x00..=0x7F`).
+pub type AsciiFontGlyphs = [([u8; 8], u8); 128];
+
+/// Square RGBA8 cubemap faces loaded at runtime from `panorama_0..5.png`.
+#[derive(Debug, Clone)]
+pub struct PanoramaCubemap {
+    pub face_size: u32,
+    pub faces: [Vec<u8>; 6],
+}
+
+fn decode_png_rgba_bounded(bytes: &[u8], max_dim: u32) -> Option<(u32, u32, Vec<u8>)> {
+    let mut decoder = png::Decoder::new(Cursor::new(bytes));
+    decoder.set_transformations(png::Transformations::normalize_to_color8());
+    let mut reader = decoder.read_info().ok()?;
+    let info = reader.info();
+    if info.width == 0 || info.height == 0 || info.width > max_dim || info.height > max_dim {
+        return None;
+    }
+    let buf_size = reader.output_buffer_size();
+    if buf_size > 32 * 1024 * 1024 {
+        return None;
+    }
+    let mut buf = vec![0u8; buf_size];
+    let frame = reader.next_frame(&mut buf).ok()?;
+    let data = &buf[..frame.buffer_size()];
+    let w = frame.width;
+    let h = frame.height;
+    let px_count = (w as usize).checked_mul(h as usize)?;
+    let rgba = match frame.color_type {
+        png::ColorType::Rgba if data.len() >= px_count * 4 => data[..px_count * 4].to_vec(),
+        png::ColorType::Rgb if data.len() >= px_count * 3 => {
+            let mut out = Vec::with_capacity(px_count * 4);
+            for &[r, g, b] in data[..px_count * 3].as_chunks::<3>().0 {
+                out.extend_from_slice(&[r, g, b, 255]);
+            }
+            out
+        }
+        png::ColorType::GrayscaleAlpha if data.len() >= px_count * 2 => {
+            let mut out = Vec::with_capacity(px_count * 4);
+            for &[v, a] in data[..px_count * 2].as_chunks::<2>().0 {
+                out.extend_from_slice(&[v, v, v, a]);
+            }
+            out
+        }
+        png::ColorType::Grayscale if data.len() >= px_count => {
+            let mut out = Vec::with_capacity(px_count * 4);
+            for &v in &data[..px_count] {
+                out.extend_from_slice(&[v, v, v, 255]);
+            }
+            out
+        }
+        _ => return None,
+    };
+    Some((w, h, rgba))
+}
+
+fn procedural_menu_dirt_16x16() -> [u8; TILE_BYTES] {
+    // Clean-room 16x16 pixel-art soil texture for classic Minecraft menu backgrounds.
+    let mut out = [0u8; TILE_BYTES];
+    let palette: [[u8; 3]; 5] = [
+        [134, 96, 67],
+        [121, 85, 58],
+        [108, 76, 51],
+        [150, 108, 74],
+        [89, 61, 41],
+    ];
+    for y in 0..16u32 {
+        for x in 0..16u32 {
+            let h = x
+                .wrapping_mul(374_761_393)
+                .wrapping_add(y.wrapping_mul(668_265_263))
+                .rotate_left(13)
+                .wrapping_mul(1_274_126_177);
+            let sel = (h >> 24) as usize;
+            let base = if sel.is_multiple_of(11) {
+                [112, 108, 104] // rare tiny pebble fleck
+            } else {
+                palette[sel % palette.len()]
+            };
+            let idx = ((y * 16 + x) as usize) * 4;
+            out[idx] = base[0];
+            out[idx + 1] = base[1];
+            out[idx + 2] = base[2];
+            out[idx + 3] = 255;
+        }
+    }
+    out
+}
+
+/// Checks `explicit` first; if it lacks both `indexes/` and `minecraft/`, searches standard local
+/// Java Edition install paths on Windows and Linux so players automatically get their own assets.
+pub fn auto_discover_assets_dir(explicit: &Path) -> PathBuf {
+    let has_assets = |p: &Path| {
+        p.join("indexes").is_dir()
+            || p.join("minecraft").is_dir()
+            || p.join("assets/minecraft").is_dir()
+    };
+    if has_assets(explicit) {
+        return explicit.to_path_buf();
+    }
+
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        let base = PathBuf::from(appdata);
+        candidates.push(base.join(".minecraft/assets"));
+        candidates.push(base.join("PrismLauncher/assets"));
+        candidates.push(base.join("ModrinthApp/meta/assets"));
+        candidates.push(base.join("MultiMC/assets"));
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        let h = PathBuf::from(home);
+        candidates.push(h.join(".minecraft/assets"));
+        candidates.push(h.join(".local/share/PrismLauncher/assets"));
+        candidates
+            .push(h.join(".var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher/assets"));
+        candidates.push(h.join(".local/share/ModrinthApp/meta/assets"));
+        candidates.push(h.join(".local/share/multimc/assets"));
+        candidates.push(h.join("Library/Application Support/minecraft/assets"));
+    }
+    for cand in candidates {
+        if has_assets(&cand) {
+            return cand;
+        }
+    }
+    explicit.to_path_buf()
+}
+
 pub fn decode_png_frames_16x16_rgba(bytes: &[u8]) -> Option<Vec<[u8; TILE_BYTES]>> {
     let mut decoder = png::Decoder::new(Cursor::new(bytes));
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
