@@ -62,6 +62,11 @@ pub struct MenuState {
     pub cursor_px: [f32; 2],
     pub singleplayer_server_found: bool,
     pub anim_time: f32,
+    pub has_real_logo: bool,
+    pub has_real_buttons: bool,
+    pub has_real_font: bool,
+    pub has_real_ping: bool,
+    pub has_client_jar: bool,
 }
 
 impl Default for MenuState {
@@ -87,6 +92,11 @@ impl Default for MenuState {
             cursor_px: [0.0, 0.0],
             singleplayer_server_found: false,
             anim_time: 0.0,
+            has_real_logo: false,
+            has_real_buttons: false,
+            has_real_font: false,
+            has_real_ping: false,
+            has_client_jar: false,
         }
     }
 }
@@ -190,13 +200,13 @@ pub enum MenuHitAction {
 }
 
 #[derive(Debug, Clone)]
-struct UiButton {
+pub struct UiButton {
     /// Physical-pixel rect `[x, y, w, h]`.
-    rect: [f32; 4],
-    label: String,
-    action: MenuHitAction,
-    enabled: bool,
-    accent: bool,
+    pub rect: [f32; 4],
+    pub label: String,
+    pub action: MenuHitAction,
+    pub enabled: bool,
+    pub accent: bool,
 }
 
 /// Computes classic Minecraft integer GUI scale factor for physical screen size `(sw, sh)`.
@@ -241,15 +251,19 @@ fn point_in_rect(p: [f32; 2], r: [f32; 4]) -> bool {
 
 fn draw_mc_button_labeled(
     out: &mut Vec<UiVertex>,
-    sw: f32,
-    sh: f32,
+    screen: (f32, f32),
     b: &UiButton,
     cursor: [f32; 2],
     u: f32,
+    skip: (bool, bool),
 ) {
+    let (sw, sh) = screen;
+    let (skip_bevel, skip_label) = skip;
     let hovered = b.enabled && point_in_rect(cursor, b.rect);
-    push_mc_button_px(out, (sw, sh), b.rect, u, b.enabled, hovered, b.accent);
-    if b.label.is_empty() {
+    if !skip_bevel {
+        push_mc_button_px(out, (sw, sh), b.rect, u, b.enabled, hovered, b.accent);
+    }
+    if b.label.is_empty() || skip_label {
         return;
     }
     let text_col = if !b.enabled {
@@ -521,7 +535,7 @@ fn splash_text_for(anim: f32) -> &'static str {
     SPLASHES[idx]
 }
 
-fn collect_menu_buttons(sw: f32, sh: f32, m: &MenuState) -> Vec<UiButton> {
+pub fn collect_menu_buttons(sw: f32, sh: f32, m: &MenuState) -> Vec<UiButton> {
     let u = menu_gui_scale(sw, sh, m.options.gui_scale);
     let cx = (sw * 0.5).floor();
     let cy = (sh * 0.5).floor();
@@ -1067,36 +1081,53 @@ pub fn build_menu_ui_vertices(sw: f32, sh: f32, m: &MenuState) -> Vec<UiVertex> 
     match m.screen {
         AppScreen::Title => {
             // Live rotating Minecraft panorama_0..5.png cubemap OR 3D voxel panorama behind this pass
-            let title_y = (sh * 0.12).floor().max(18.0 * u);
-            draw_solara_block_title(&mut out, sw, sh, cx, title_y, u);
-
-            // Iconic tilted bouncing yellow Minecraft splash text at the bottom-right corner of SOLARA
-            let pulse = 1.0 + (m.anim_time * 4.2).sin().abs() * 0.08;
-            let splash = splash_text_for(m.anim_time);
-            let splash_scale = (u * 1.05 * pulse).max(1.0);
-            let splash_x = (cx + 95.0 * u).min(sw - 78.0 * u);
-            let splash_y = title_y + 39.0 * u;
-            push_text_rotated_centered_px(
-                &mut out,
-                (sw, sh),
-                (splash_x, splash_y),
-                splash_scale,
-                -0.34,
-                splash,
-                [255, 255, 0, 255],
-            );
-
-            for b in &buttons {
-                draw_mc_button_labeled(&mut out, sw, sh, b, m.cursor_px, u);
+            if !m.has_real_logo {
+                let title_y = (sh * 0.12).floor().max(18.0 * u);
+                draw_solara_block_title(&mut out, sw, sh, cx, title_y, u);
             }
 
-            // Authentic bottom-left & bottom-right Minecraft version/disclaimer text (zero GPL-3.0!)
+            if !m.has_real_font {
+                // Fallback tilted bouncing yellow splash text when no runtime ascii.png is available
+                let title_y = (sh * 0.12).floor().max(18.0 * u);
+                let pulse = 1.0 + (m.anim_time * 4.2).sin().abs() * 0.08;
+                let splash = splash_text_for(m.anim_time);
+                let splash_scale = (u * 1.05 * pulse).max(1.0);
+                let splash_x = (cx + 95.0 * u).min(sw - 78.0 * u);
+                let splash_y = title_y + 39.0 * u;
+                push_text_rotated_centered_px(
+                    &mut out,
+                    (sw, sh),
+                    (splash_x, splash_y),
+                    splash_scale,
+                    -0.34,
+                    splash,
+                    [255, 255, 0, 255],
+                );
+            }
+
+            for b in &buttons {
+                draw_mc_button_labeled(
+                    &mut out,
+                    (sw, sh),
+                    b,
+                    m.cursor_px,
+                    u,
+                    (m.has_real_buttons, m.has_real_buttons && m.has_real_font),
+                );
+            }
+
+            // Authentic bottom-left & bottom-right version/disclaimer text (zero GPL-3.0!)
+            let left_label = if m.has_client_jar || m.has_real_logo {
+                "Solara-Client 26.3"
+            } else {
+                "Solara-Client 26.3 (no .jar found: pass --client-jar)"
+            };
             push_text_px(
                 &mut out,
                 (sw, sh),
                 (4.0 * u, sh - 11.0 * u),
                 u,
-                "Solara-Client 26.3",
+                left_label,
                 [255, 255, 255, 255],
             );
             push_text_right_px(
@@ -1201,7 +1232,14 @@ pub fn build_menu_ui_vertices(sw: f32, sh: f32, m: &MenuState) -> Vec<UiVertex> 
                 }
             }
             for b in buttons.iter().filter(|b| !b.label.is_empty()) {
-                draw_mc_button_labeled(&mut out, sw, sh, b, m.cursor_px, u);
+                draw_mc_button_labeled(
+                    &mut out,
+                    (sw, sh),
+                    b,
+                    m.cursor_px,
+                    u,
+                    (m.has_real_buttons, m.has_real_buttons && m.has_real_font),
+                );
             }
         }
         AppScreen::CreateWorld => {
@@ -1236,7 +1274,14 @@ pub fn build_menu_ui_vertices(sw: f32, sh: f32, m: &MenuState) -> Vec<UiVertex> 
                 (u, m.anim_time),
             );
             for b in buttons.iter().filter(|b| !b.label.is_empty()) {
-                draw_mc_button_labeled(&mut out, sw, sh, b, m.cursor_px, u);
+                draw_mc_button_labeled(
+                    &mut out,
+                    (sw, sh),
+                    b,
+                    m.cursor_px,
+                    u,
+                    (m.has_real_buttons, m.has_real_buttons && m.has_real_font),
+                );
             }
         }
         AppScreen::Multiplayer => {
@@ -1336,14 +1381,16 @@ pub fn build_menu_ui_vertices(sw: f32, sh: f32, m: &MenuState) -> Vec<UiVertex> 
                         &sub,
                         sub_col,
                     );
-                    push_mc_ping_bars_px(
-                        &mut out,
-                        (sw, sh),
-                        px + pw - 14.0 * u,
-                        ry + 3.0 * u,
-                        u,
-                        ping_ms,
-                    );
+                    if !m.has_real_ping {
+                        push_mc_ping_bars_px(
+                            &mut out,
+                            (sw, sh),
+                            px + pw - 14.0 * u,
+                            ry + 3.0 * u,
+                            u,
+                            ping_ms,
+                        );
+                    }
                     if !count_txt.is_empty() {
                         push_text_right_px(
                             &mut out,
@@ -1358,7 +1405,14 @@ pub fn build_menu_ui_vertices(sw: f32, sh: f32, m: &MenuState) -> Vec<UiVertex> 
                 }
             }
             for b in buttons.iter().filter(|b| !b.label.is_empty()) {
-                draw_mc_button_labeled(&mut out, sw, sh, b, m.cursor_px, u);
+                draw_mc_button_labeled(
+                    &mut out,
+                    (sw, sh),
+                    b,
+                    m.cursor_px,
+                    u,
+                    (m.has_real_buttons, m.has_real_buttons && m.has_real_font),
+                );
             }
         }
         AppScreen::AddServer { editing_idx } => {
@@ -1398,7 +1452,14 @@ pub fn build_menu_ui_vertices(sw: f32, sh: f32, m: &MenuState) -> Vec<UiVertex> 
                 (u, m.anim_time),
             );
             for b in buttons.iter().filter(|b| !b.label.is_empty()) {
-                draw_mc_button_labeled(&mut out, sw, sh, b, m.cursor_px, u);
+                draw_mc_button_labeled(
+                    &mut out,
+                    (sw, sh),
+                    b,
+                    m.cursor_px,
+                    u,
+                    (m.has_real_buttons, m.has_real_buttons && m.has_real_font),
+                );
             }
         }
         AppScreen::DirectConnect => {
@@ -1424,7 +1485,14 @@ pub fn build_menu_ui_vertices(sw: f32, sh: f32, m: &MenuState) -> Vec<UiVertex> 
                 (u, m.anim_time),
             );
             for b in buttons.iter().filter(|b| !b.label.is_empty()) {
-                draw_mc_button_labeled(&mut out, sw, sh, b, m.cursor_px, u);
+                draw_mc_button_labeled(
+                    &mut out,
+                    (sw, sh),
+                    b,
+                    m.cursor_px,
+                    u,
+                    (m.has_real_buttons, m.has_real_buttons && m.has_real_font),
+                );
             }
         }
         AppScreen::Options { tab, .. } => {
@@ -1537,7 +1605,14 @@ pub fn build_menu_ui_vertices(sw: f32, sh: f32, m: &MenuState) -> Vec<UiVertex> 
                 }
             }
             for b in &buttons {
-                draw_mc_button_labeled(&mut out, sw, sh, b, m.cursor_px, u);
+                draw_mc_button_labeled(
+                    &mut out,
+                    (sw, sh),
+                    b,
+                    m.cursor_px,
+                    u,
+                    (m.has_real_buttons, m.has_real_buttons && m.has_real_font),
+                );
             }
         }
         AppScreen::Connecting => {
@@ -1574,7 +1649,14 @@ pub fn build_menu_ui_vertices(sw: f32, sh: f32, m: &MenuState) -> Vec<UiVertex> 
                 [170, 170, 170, 255],
             );
             for b in &buttons {
-                draw_mc_button_labeled(&mut out, sw, sh, b, m.cursor_px, u);
+                draw_mc_button_labeled(
+                    &mut out,
+                    (sw, sh),
+                    b,
+                    m.cursor_px,
+                    u,
+                    (m.has_real_buttons, m.has_real_buttons && m.has_real_font),
+                );
             }
         }
         AppScreen::InGame => {}
@@ -1650,5 +1732,22 @@ mod tests {
         let opt_verts = build_menu_ui_vertices(1280.0, 720.0, &m);
         assert!(opt_verts.len() > 1000);
         assert_eq!(opt_verts.len() % 6, 0);
+
+        // When runtime jar textures are active, fallback logo/buttons/splash are suppressed.
+        let mut real_m = MenuState {
+            screen: AppScreen::Title,
+            has_real_logo: true,
+            has_real_buttons: true,
+            has_real_font: true,
+            has_real_ping: true,
+            has_client_jar: true,
+            ..Default::default()
+        };
+        let real_title = build_menu_ui_vertices(1280.0, 720.0, &real_m);
+        assert!(real_title.len() < title_verts.len());
+        assert_eq!(collect_menu_buttons(1280.0, 720.0, &real_m).len(), 4);
+        real_m.screen = AppScreen::Multiplayer;
+        let real_mp = build_menu_ui_vertices(1280.0, 720.0, &real_m);
+        assert!(real_mp.len() < mp_verts.len());
     }
 }

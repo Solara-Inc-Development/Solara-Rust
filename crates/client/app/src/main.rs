@@ -4290,6 +4290,13 @@ async fn main() -> Result<()> {
     }
     let menu_panorama = assets.read_panorama_cubemap();
     let menu_dirt_tile = assets.read_menu_dirt_tile();
+    let menu_gui = assets.read_runtime_gui_textures();
+    let has_client_jar = assets.client_jar_path().is_some();
+    if !has_client_jar && menu_gui.logo_minecraft.is_none() {
+        warn!(
+            "No local Minecraft client .jar auto-discovered; using fallback visuals. Pass --client-jar <path-to-client.jar> (or place it in a standard launcher folder) to load your real Minecraft textures, panorama, logo, font, and HUD sprites at runtime."
+        );
+    }
     let atlas = assets.build_block_atlas();
     let model_registry = BlockModelRegistry::build(&assets, &atlas);
     info!(
@@ -4300,6 +4307,10 @@ async fn main() -> Result<()> {
         client_jar = ?assets.client_jar_path(),
         panorama_loaded = menu_panorama.is_some(),
         font_loaded = client_ui::font::has_runtime_ascii_font(),
+        gui_sprites = menu_gui.loaded_sprite_count(),
+        logo_loaded = menu_gui.logo_minecraft.is_some(),
+        buttons_loaded = menu_gui.button_normal.is_some() && menu_gui.button_hover.is_some(),
+        splashes = menu_gui.splashes.len(),
         atlas_tiles = atlas.tile_count,
         animated_tiles = atlas.animated_sprite_count(),
         mojang_png_tiles = atlas.loaded_mojang_pngs,
@@ -4526,6 +4537,8 @@ async fn main() -> Result<()> {
             server_label: target.clone(),
             menu_panorama: menu_panorama.clone(),
             menu_dirt_tile,
+            menu_gui: menu_gui.clone(),
+            has_client_jar,
         });
     }
 
@@ -4573,6 +4586,8 @@ async fn main() -> Result<()> {
         server_label: "MENU".into(),
         menu_panorama,
         menu_dirt_tile,
+        menu_gui,
+        has_client_jar,
     })
 }
 

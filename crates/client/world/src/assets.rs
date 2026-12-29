@@ -763,6 +763,91 @@ impl LocalMojangAssets {
         procedural_menu_dirt_16x16()
     }
 
+    /// Reads runtime Minecraft GUI sprites (logo, 9-slice buttons, font, ping icons, HUD sprites,
+    /// and `splashes.txt`) directly from the player's own local `.jar` / assets directory.
+    pub fn read_runtime_gui_textures(&self) -> RuntimeGuiTextures {
+        let load = |key: &str| -> Option<RawRgbaImage> {
+            let bytes = self.read_asset_bytes(key)?;
+            let (width, height, rgba) = decode_png_rgba_bounded(&bytes, 2048)?;
+            Some(RawRgbaImage {
+                width,
+                height,
+                rgba,
+            })
+        };
+        let splashes = self
+            .read_asset_string("minecraft/texts/splashes.txt")
+            .map(|raw| {
+                raw.lines()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty() && s.is_ascii() && s.len() <= 40)
+                    .map(ToOwned::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        // Fallback crop from legacy widgets.png for older jars (< 1.20.2) if individual sprites are absent.
+        let legacy_widgets = load("minecraft/textures/gui/widgets.png");
+        let crop_legacy = |y: u32, w: u32, h: u32| -> Option<RawRgbaImage> {
+            let img = legacy_widgets.as_ref()?;
+            if img.width < 256 || img.height < y + h {
+                return None;
+            }
+            let mut out = vec![0u8; (w * h * 4) as usize];
+            for ry in 0..h {
+                let src_off = ((y + ry) * img.width * 4) as usize;
+                let dst_off = (ry * w * 4) as usize;
+                let len = (w * 4) as usize;
+                out[dst_off..dst_off + len].copy_from_slice(&img.rgba[src_off..src_off + len]);
+            }
+            Some(RawRgbaImage {
+                width: w,
+                height: h,
+                rgba: out,
+            })
+        };
+
+        RuntimeGuiTextures {
+            logo_minecraft: load("minecraft/textures/gui/title/minecraft.png"),
+            logo_edition: load("minecraft/textures/gui/title/edition.png"),
+            button_disabled: load("minecraft/textures/gui/sprites/widget/button_disabled.png")
+                .or_else(|| crop_legacy(46, 200, 20)),
+            button_normal: load("minecraft/textures/gui/sprites/widget/button.png")
+                .or_else(|| crop_legacy(66, 200, 20)),
+            button_hover: load("minecraft/textures/gui/sprites/widget/button_highlighted.png")
+                .or_else(|| crop_legacy(86, 200, 20)),
+            font_ascii: load("minecraft/textures/font/ascii.png"),
+            ping_bars: [
+                load("minecraft/textures/gui/sprites/server_list/ping_1.png"),
+                load("minecraft/textures/gui/sprites/server_list/ping_2.png"),
+                load("minecraft/textures/gui/sprites/server_list/ping_3.png"),
+                load("minecraft/textures/gui/sprites/server_list/ping_4.png"),
+                load("minecraft/textures/gui/sprites/server_list/ping_5.png"),
+            ],
+            ping_unreachable: load("minecraft/textures/gui/sprites/server_list/unreachable.png"),
+            hud_hotbar: load("minecraft/textures/gui/sprites/hud/hotbar.png")
+                .or_else(|| crop_legacy(0, 182, 22)),
+            hud_hotbar_sel: load("minecraft/textures/gui/sprites/hud/hotbar_selection.png"),
+            hud_crosshair: load("minecraft/textures/gui/sprites/hud/crosshair.png"),
+            hud_xp_bg: load("minecraft/textures/gui/sprites/hud/experience_bar_background.png"),
+            hud_xp_fill: load("minecraft/textures/gui/sprites/hud/experience_bar_progress.png"),
+            heart_container: load("minecraft/textures/gui/sprites/hud/heart/container.png"),
+            heart_full: load("minecraft/textures/gui/sprites/hud/heart/full.png"),
+            heart_half: load("minecraft/textures/gui/sprites/hud/heart/half.png"),
+            heart_hardcore_full: load("minecraft/textures/gui/sprites/hud/heart/hardcore_full.png"),
+            heart_hardcore_half: load("minecraft/textures/gui/sprites/hud/heart/hardcore_half.png"),
+            food_empty: load("minecraft/textures/gui/sprites/hud/food_empty.png"),
+            food_full: load("minecraft/textures/gui/sprites/hud/food_full.png"),
+            food_half: load("minecraft/textures/gui/sprites/hud/food_half.png"),
+            armor_empty: load("minecraft/textures/gui/sprites/hud/armor_empty.png"),
+            armor_full: load("minecraft/textures/gui/sprites/hud/armor_full.png"),
+            armor_half: load("minecraft/textures/gui/sprites/hud/armor_half.png"),
+            air_full: load("minecraft/textures/gui/sprites/hud/air.png"),
+            air_empty: load("minecraft/textures/gui/sprites/hud/air_empty.png"),
+            splashes,
+        }
+    }
+
     /// Reads the player's local `minecraft/textures/font/ascii.png` bitmap font into compact
     /// `8x8` bitmasks + proportional advance widths (zero Mojang font files redistributed).
     pub fn read_ascii_font_glyphs(&self) -> Option<Box<AsciiFontGlyphs>> {
@@ -1086,6 +1171,79 @@ pub fn parse_mcmeta_animation(raw_json: &str, frame_count: usize) -> Option<Mcme
 /// Compact `8x8` bitmask + proportional advance width table (`0x00..=0x7F`).
 pub type AsciiFontGlyphs = [([u8; 8], u8); 128];
 
+/// Decoded RGBA8 image loaded at runtime from the player's local assets or `.jar`.
+#[derive(Debug, Clone)]
+pub struct RawRgbaImage {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+/// Optional runtime-loaded Minecraft GUI sprites from the player's own local `.jar` / assets dir.
+/// Zero Mojang files are bundled or redistributed; every field is `None` when not installed locally.
+#[derive(Debug, Clone, Default)]
+pub struct RuntimeGuiTextures {
+    pub logo_minecraft: Option<RawRgbaImage>,
+    pub logo_edition: Option<RawRgbaImage>,
+    pub button_normal: Option<RawRgbaImage>,
+    pub button_hover: Option<RawRgbaImage>,
+    pub button_disabled: Option<RawRgbaImage>,
+    pub font_ascii: Option<RawRgbaImage>,
+    pub ping_bars: [Option<RawRgbaImage>; 5],
+    pub ping_unreachable: Option<RawRgbaImage>,
+    pub hud_hotbar: Option<RawRgbaImage>,
+    pub hud_hotbar_sel: Option<RawRgbaImage>,
+    pub hud_crosshair: Option<RawRgbaImage>,
+    pub hud_xp_bg: Option<RawRgbaImage>,
+    pub hud_xp_fill: Option<RawRgbaImage>,
+    pub heart_container: Option<RawRgbaImage>,
+    pub heart_full: Option<RawRgbaImage>,
+    pub heart_half: Option<RawRgbaImage>,
+    pub heart_hardcore_full: Option<RawRgbaImage>,
+    pub heart_hardcore_half: Option<RawRgbaImage>,
+    pub food_empty: Option<RawRgbaImage>,
+    pub food_full: Option<RawRgbaImage>,
+    pub food_half: Option<RawRgbaImage>,
+    pub armor_empty: Option<RawRgbaImage>,
+    pub armor_full: Option<RawRgbaImage>,
+    pub armor_half: Option<RawRgbaImage>,
+    pub air_full: Option<RawRgbaImage>,
+    pub air_empty: Option<RawRgbaImage>,
+    pub splashes: Vec<String>,
+}
+
+impl RuntimeGuiTextures {
+    pub fn loaded_sprite_count(&self) -> usize {
+        let opts = [
+            self.logo_minecraft.is_some(),
+            self.logo_edition.is_some(),
+            self.button_normal.is_some(),
+            self.button_hover.is_some(),
+            self.button_disabled.is_some(),
+            self.font_ascii.is_some(),
+            self.ping_unreachable.is_some(),
+            self.hud_hotbar.is_some(),
+            self.hud_hotbar_sel.is_some(),
+            self.hud_crosshair.is_some(),
+            self.hud_xp_bg.is_some(),
+            self.hud_xp_fill.is_some(),
+            self.heart_container.is_some(),
+            self.heart_full.is_some(),
+            self.heart_half.is_some(),
+            self.food_empty.is_some(),
+            self.food_full.is_some(),
+            self.food_half.is_some(),
+            self.armor_empty.is_some(),
+            self.armor_full.is_some(),
+            self.armor_half.is_some(),
+            self.air_full.is_some(),
+            self.air_empty.is_some(),
+        ];
+        opts.into_iter().filter(|&b| b).count()
+            + self.ping_bars.iter().filter(|p| p.is_some()).count()
+    }
+}
+
 /// Square RGBA8 cubemap faces loaded at runtime from `panorama_0..5.png`.
 #[derive(Debug, Clone)]
 pub struct PanoramaCubemap {
@@ -1188,9 +1346,26 @@ pub fn auto_discover_assets_dir(explicit: &Path) -> PathBuf {
     if let Some(appdata) = std::env::var_os("APPDATA") {
         let base = PathBuf::from(appdata);
         candidates.push(base.join(".minecraft/assets"));
+        candidates.push(base.join(".tlauncher/legacy/Minecraft/game/assets"));
+        candidates.push(base.join(".sklauncher/assets"));
         candidates.push(base.join("PrismLauncher/assets"));
         candidates.push(base.join("ModrinthApp/meta/assets"));
         candidates.push(base.join("MultiMC/assets"));
+        candidates.push(base.join("ATLauncher/assets"));
+        candidates.push(base.join(".feather/assets"));
+        candidates.push(base.join("solara/assets"));
+    }
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        let b = PathBuf::from(local);
+        candidates.push(b.join("ModrinthApp/meta/assets"));
+        candidates.push(b.join("Solara/assets"));
+        candidates.push(b.join("SolaraLauncher/assets"));
+    }
+    if let Some(profile) = std::env::var_os("USERPROFILE") {
+        let p = PathBuf::from(profile);
+        candidates.push(p.join("curseforge/minecraft/Install/assets"));
+        candidates.push(p.join("Documents/curseforge/minecraft/Install/assets"));
+        candidates.push(p.join(".lunarclient/offline/multiver/assets"));
     }
     if let Some(home) = std::env::var_os("HOME") {
         let h = PathBuf::from(home);
@@ -1210,6 +1385,34 @@ pub fn auto_discover_assets_dir(explicit: &Path) -> PathBuf {
     explicit.to_path_buf()
 }
 
+fn collect_jars_bounded(dir: &Path, depth: u8, out: &mut Vec<PathBuf>) {
+    if depth == 0 || !dir.is_dir() || out.len() >= 128 {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for ent in entries.flatten() {
+        let p = ent.path();
+        if p.is_dir() {
+            collect_jars_bounded(&p, depth - 1, out);
+        } else if p.extension().is_some_and(|e| e == "jar") && p.is_file() {
+            let name = p
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if !name.contains("server")
+                && !name.contains("installer")
+                && !name.contains("sources")
+                && !name.contains("javadoc")
+            {
+                out.push(p);
+            }
+        }
+    }
+}
+
 /// Automatically locates a player-owned Minecraft: Java Edition client `.jar` (preferring `26.3`).
 pub fn auto_discover_client_jar(explicit_jar: Option<&Path>, assets_dir: &Path) -> Option<PathBuf> {
     if let Some(p) = explicit_jar
@@ -1222,19 +1425,32 @@ pub fn auto_discover_client_jar(explicit_jar: Option<&Path>, assets_dir: &Path) 
     if let Some(parent) = assets_dir.parent() {
         roots.push(parent.join("versions"));
         roots.push(parent.join("libraries/com/mojang/minecraft"));
+        roots.push(parent.join("libraries/net/minecraft/client"));
     }
     if let Some(appdata) = std::env::var_os("APPDATA") {
         let b = PathBuf::from(appdata);
         roots.push(b.join(".minecraft/versions"));
+        roots.push(b.join(".tlauncher/legacy/Minecraft/game/versions"));
+        roots.push(b.join(".sklauncher/versions"));
         roots.push(b.join("PrismLauncher/libraries/com/mojang/minecraft"));
         roots.push(b.join("ModrinthApp/meta/versions"));
         roots.push(b.join("MultiMC/libraries/com/mojang/minecraft"));
         roots.push(b.join("ATLauncher/libraries/net/minecraft/client"));
+        roots.push(b.join(".feather/versions"));
+        roots.push(b.join("solara/versions"));
     }
     if let Some(local) = std::env::var_os("LOCALAPPDATA") {
         let b = PathBuf::from(local);
+        roots.push(b.join("ModrinthApp/meta/versions"));
         roots.push(b.join("Solara/versions"));
         roots.push(b.join("SolaraLauncher/versions"));
+    }
+    if let Some(profile) = std::env::var_os("USERPROFILE") {
+        let p = PathBuf::from(profile);
+        roots.push(p.join("curseforge/minecraft/Install/versions"));
+        roots.push(p.join("Documents/curseforge/minecraft/Install/versions"));
+        roots.push(p.join(".lunarclient/offline/multiver"));
+        roots.push(p.join(".minecraft/versions"));
     }
     if let Some(home) = std::env::var_os("HOME") {
         let h = PathBuf::from(home);
@@ -1252,41 +1468,14 @@ pub fn auto_discover_client_jar(explicit_jar: Option<&Path>, assets_dir: &Path) 
 
     let mut found: Vec<PathBuf> = Vec::new();
     for root in roots {
-        if !root.is_dir() {
-            continue;
-        }
-        let Ok(dirs) = fs::read_dir(&root) else {
-            continue;
-        };
-        for ent in dirs.flatten() {
-            let dir = ent.path();
-            if !dir.is_dir() {
-                continue;
-            }
-            let Ok(files) = fs::read_dir(&dir) else {
-                continue;
-            };
-            for f in files.flatten() {
-                let p = f.path();
-                if p.extension().is_some_and(|e| e == "jar") && p.is_file() {
-                    let name = p
-                        .file_name()
-                        .and_then(|n| n.to_str())
-                        .unwrap_or("")
-                        .to_ascii_lowercase();
-                    if !name.contains("server") {
-                        found.push(p);
-                    }
-                }
-            }
-        }
+        collect_jars_bounded(&root, 4, &mut found);
     }
-    // Prefer 26.3, otherwise newest lexicographical version jar that contains client assets.
     found.sort_by(|a, b| {
         let a_26 = a.to_string_lossy().contains("26.3");
         let b_26 = b.to_string_lossy().contains("26.3");
         b_26.cmp(&a_26).then_with(|| b.cmp(a))
     });
+    found.dedup();
     found.into_iter().find(|p| {
         LocalJarArchive::open(p)
             .ok()

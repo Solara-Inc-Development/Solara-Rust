@@ -2,6 +2,7 @@
 //! 3D players & mobs, target block selection outline, FPS mouse-look, and 2D Survival UI renderer
 //! for Solara-Client (Windows & Linux).
 
+pub mod gui_atlas;
 pub mod perf_opt;
 pub mod player_skin;
 
@@ -19,7 +20,8 @@ use client_ui::{
     is_inside_container_panel, is_inside_recipe_book_panel, menu_band_bounds_px, menu_gui_scale,
 };
 use client_world::assets::{
-    BlockTextureAtlas, PanoramaCubemap, TILE_BYTES, TILE_SIZE, procedural_block_color,
+    BlockTextureAtlas, PanoramaCubemap, RuntimeGuiTextures, TILE_BYTES, TILE_SIZE,
+    procedural_block_color,
 };
 use client_world::generated_blocks;
 use client_world::mesh::{PackedVoxelVertex, SectionMesh};
@@ -27,6 +29,7 @@ use client_world::skins::{
     CAPE_HEIGHT, CAPE_WIDTH, SKIN_HEIGHT, SKIN_WIDTH, SkinModel, procedural_default_skin_64x64,
 };
 use glam::{Mat4, Vec3, Vec4};
+use gui_atlas::GuiTexRenderer;
 use player_skin::{build_player_cape_mesh, build_textured_player_mesh, skin_vertex_layout};
 use solara_data::{generated_entities, generated_items, item_max_durability};
 use std::collections::{HashMap, HashSet};
@@ -4345,6 +4348,7 @@ pub struct VoxelRenderer {
     menu_bg_uniform_buf: wgpu::Buffer,
     menu_bg_bind_group: wgpu::BindGroup,
     menu_has_panorama: bool,
+    gui_tex: GuiTexRenderer,
     hud_pipeline: wgpu::RenderPipeline,
     camera_buf: wgpu::Buffer,
     voxel_global_bg: wgpu::BindGroup,
@@ -4989,6 +4993,12 @@ impl VoxelRenderer {
 
         let (menu_bg_pipeline, menu_bg_uniform_buf, menu_bg_bind_group, menu_has_panorama) =
             build_menu_bg_resources(&device, &queue, config.format, None, &[112u8; TILE_BYTES]);
+        let gui_tex = GuiTexRenderer::new(
+            &device,
+            &queue,
+            config.format,
+            &RuntimeGuiTextures::default(),
+        );
 
         let (tops, sides) = hotbar_icon_colors();
         let mut inv_slots = [UiSlotDisplay::default(); 36];
@@ -5062,6 +5072,9 @@ impl VoxelRenderer {
             creative_search: String::new(),
             chat_lines: Vec::new(),
             container: Default::default(),
+            has_real_hud_sprites: false,
+            has_real_buttons: false,
+            has_real_font: false,
         };
 
         let mut renderer = Self {
@@ -5097,6 +5110,7 @@ impl VoxelRenderer {
             menu_bg_uniform_buf,
             menu_bg_bind_group,
             menu_has_panorama,
+            gui_tex,
             hud_pipeline,
             camera_buf,
             voxel_global_bg,
@@ -5275,6 +5289,10 @@ impl VoxelRenderer {
         self.hud_model.width = self.config.width;
         self.hud_model.height = self.config.height;
         self.hud_model.entity_count = self.entities_cache.len();
+        let sw = self.config.width.max(1) as f32;
+        let sh = self.config.height.max(1) as f32;
+        self.gui_tex
+            .rebuild_hud_overlay(&self.device, sw, sh, &self.hud_model);
         let verts = build_full_ui_vertices(&self.hud_model);
         self.hud_vertex_count = verts.len() as u32;
         if verts.is_empty() {
@@ -6034,9 +6052,8 @@ impl VoxelRenderer {
             }
         }
 
-        if self.hud_vertex_count > 0
-            && let Some(hud_vbo) = &self.hud_vbo
-        {
+        let draw_gui_tex = self.gui_tex.nearest_count > 0 && self.gui_tex.nearest_vbo.is_some();
+        if (self.hud_vertex_count > 0 && self.hud_vbo.is_some()) || draw_gui_tex {
             let mut hpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("hud-2d-pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -6051,9 +6068,33 @@ impl VoxelRenderer {
                 timestamp_writes: None,
                 occlusion_query_set: None,
             });
-            hpass.set_pipeline(&self.hud_pipeline);
-            hpass.set_vertex_buffer(0, hud_vbo.slice(..));
-            hpass.draw(0..self.hud_vertex_count, 0..1);
+            // Active HUD sprites (hotbar/hearts/food/xp) sit beneath item icons & counts;
+            // Pause menu 9-slice buttons sit above the dimmed dark pause backdrop.
+            if !self.hud_model.paused
+                && draw_gui_tex
+                && let Some(gvbo) = &self.gui_tex.nearest_vbo
+            {
+                hpass.set_pipeline(&self.gui_tex.nearest_pipeline);
+                hpass.set_bind_group(0, &self.gui_tex.nearest_bg, &[]);
+                hpass.set_vertex_buffer(0, gvbo.slice(..));
+                hpass.draw(0..self.gui_tex.nearest_count, 0..1);
+            }
+            if self.hud_vertex_count > 0
+                && let Some(hud_vbo) = &self.hud_vbo
+            {
+                hpass.set_pipeline(&self.hud_pipeline);
+                hpass.set_vertex_buffer(0, hud_vbo.slice(..));
+                hpass.draw(0..self.hud_vertex_count, 0..1);
+            }
+            if self.hud_model.paused
+                && draw_gui_tex
+                && let Some(gvbo) = &self.gui_tex.nearest_vbo
+            {
+                hpass.set_pipeline(&self.gui_tex.nearest_pipeline);
+                hpass.set_bind_group(0, &self.gui_tex.nearest_bg, &[]);
+                hpass.set_vertex_buffer(0, gvbo.slice(..));
+                hpass.draw(0..self.gui_tex.nearest_count, 0..1);
+            }
         }
 
         self.queue.submit(std::iter::once(encoder.finish()));
@@ -6076,6 +6117,8 @@ impl VoxelRenderer {
     pub fn rebuild_menu_ui(&mut self, menu: &MenuState) {
         let sw = self.config.width.max(1) as f32;
         let sh = self.config.height.max(1) as f32;
+        self.gui_tex
+            .rebuild_menu_overlay(&self.device, sw, sh, menu);
         let verts = build_menu_ui_vertices(sw, sh, menu);
         self.hud_vertex_count = verts.len() as u32;
         if verts.is_empty() {
@@ -6089,6 +6132,13 @@ impl VoxelRenderer {
                 },
             ));
         }
+    }
+
+    pub fn set_gui_textures(&mut self, gui: &RuntimeGuiTextures) {
+        self.gui_tex = GuiTexRenderer::new(&self.device, &self.queue, self.config.format, gui);
+        self.hud_model.has_real_hud_sprites = self.gui_tex.atlas.has_real_hud_sprites();
+        self.hud_model.has_real_buttons = self.gui_tex.atlas.has_real_buttons();
+        self.hud_model.has_real_font = self.gui_tex.atlas.has_font();
     }
 
     pub fn set_menu_backdrop(
@@ -6167,6 +6217,22 @@ impl VoxelRenderer {
                 pass.set_pipeline(&self.hud_pipeline);
                 pass.set_vertex_buffer(0, hud_vbo.slice(..));
                 pass.draw(0..self.hud_vertex_count, 0..1);
+            }
+            if self.gui_tex.linear_count > 0
+                && let Some(lvbo) = &self.gui_tex.linear_vbo
+            {
+                pass.set_pipeline(&self.gui_tex.linear_pipeline);
+                pass.set_bind_group(0, &self.gui_tex.linear_bg, &[]);
+                pass.set_vertex_buffer(0, lvbo.slice(..));
+                pass.draw(0..self.gui_tex.linear_count, 0..1);
+            }
+            if self.gui_tex.nearest_count > 0
+                && let Some(nvbo) = &self.gui_tex.nearest_vbo
+            {
+                pass.set_pipeline(&self.gui_tex.nearest_pipeline);
+                pass.set_bind_group(0, &self.gui_tex.nearest_bg, &[]);
+                pass.set_vertex_buffer(0, nvbo.slice(..));
+                pass.draw(0..self.gui_tex.nearest_count, 0..1);
             }
         }
         self.queue.submit(std::iter::once(encoder.finish()));
@@ -6264,6 +6330,8 @@ pub struct WindowLaunchConfig {
     pub server_label: String,
     pub menu_panorama: Option<PanoramaCubemap>,
     pub menu_dirt_tile: [u8; TILE_BYTES],
+    pub menu_gui: RuntimeGuiTextures,
+    pub has_client_jar: bool,
 }
 
 struct VoxelApp {
@@ -6837,12 +6905,21 @@ impl ApplicationHandler for VoxelApp {
                 )) {
                     Ok(mut renderer) => {
                         renderer.set_menu_backdrop(cfg.menu_panorama.as_ref(), &cfg.menu_dirt_tile);
+                        renderer.set_gui_textures(&cfg.menu_gui);
+                        self.menu.has_real_logo = renderer.gui_tex.atlas.has_title_logo();
+                        self.menu.has_real_buttons = renderer.gui_tex.atlas.has_real_buttons();
+                        self.menu.has_real_font = renderer.gui_tex.atlas.has_font();
+                        self.menu.has_real_ping = renderer.gui_tex.atlas.has_real_ping();
+                        self.menu.has_client_jar = cfg.has_client_jar;
                         renderer.hud_mut().f3.server_label = server_label;
                         self.window = Some(win);
                         self.renderer = Some(renderer);
                         self.apply_options_live();
                         if self.menu.screen == AppScreen::InGame {
                             self.set_cursor_locked(true);
+                            if let Some(r) = &mut self.renderer {
+                                r.rebuild_hud();
+                            }
                         } else {
                             self.set_cursor_locked(false);
                             if let Some(r) = &mut self.renderer {

@@ -1048,6 +1048,9 @@ pub struct HudModel {
     pub creative_search: String,
     pub chat_lines: Vec<String>,
     pub container: ContainerWindowModel,
+    pub has_real_hud_sprites: bool,
+    pub has_real_buttons: bool,
+    pub has_real_font: bool,
 }
 
 impl Default for HudModel {
@@ -1108,6 +1111,9 @@ impl Default for HudModel {
             creative_search: String::new(),
             chat_lines: Vec::new(),
             container: ContainerWindowModel::default(),
+            has_real_hud_sprites: false,
+            has_real_buttons: false,
+            has_real_font: false,
         }
     }
 }
@@ -1765,34 +1771,36 @@ pub fn build_full_ui_vertices(m: &HudModel) -> Vec<UiVertex> {
     let modal_open =
         m.paused || m.inventory_open || m.container.open || m.chat_open || m.health <= 0.0;
     if !modal_open {
-        push_rect_px(
-            &mut out,
-            sw,
-            sh,
-            [cx - 9.0, cy - 2.0, 18.0, 4.0],
-            [20, 20, 24, 180],
-        );
-        push_rect_px(
-            &mut out,
-            sw,
-            sh,
-            [cx - 2.0, cy - 9.0, 4.0, 18.0],
-            [20, 20, 24, 180],
-        );
-        push_rect_px(
-            &mut out,
-            sw,
-            sh,
-            [cx - 8.0, cy - 1.0, 16.0, 2.0],
-            [245, 248, 255, 235],
-        );
-        push_rect_px(
-            &mut out,
-            sw,
-            sh,
-            [cx - 1.0, cy - 8.0, 2.0, 16.0],
-            [245, 248, 255, 235],
-        );
+        if !m.has_real_hud_sprites {
+            push_rect_px(
+                &mut out,
+                sw,
+                sh,
+                [cx - 9.0, cy - 2.0, 18.0, 4.0],
+                [20, 20, 24, 180],
+            );
+            push_rect_px(
+                &mut out,
+                sw,
+                sh,
+                [cx - 2.0, cy - 9.0, 4.0, 18.0],
+                [20, 20, 24, 180],
+            );
+            push_rect_px(
+                &mut out,
+                sw,
+                sh,
+                [cx - 8.0, cy - 1.0, 16.0, 2.0],
+                [245, 248, 255, 235],
+            );
+            push_rect_px(
+                &mut out,
+                sw,
+                sh,
+                [cx - 1.0, cy - 8.0, 2.0, 16.0],
+                [245, 248, 255, 235],
+            );
+        }
 
         // First-Person Right-Hand / Held Block-Item View (never clips into walls!)
         let swing_arc = (m.hand_swing * std::f32::consts::PI).sin();
@@ -1861,7 +1869,7 @@ pub fn build_full_ui_vertices(m: &HudModel) -> Vec<UiVertex> {
     let hearts_y = bar_y - 28.0;
 
     // 10 Authentic Pixel-Art Armor Chestplate Icons (when wearing armor!)
-    if m.armor_points > 0 {
+    if m.armor_points > 0 && !m.has_real_hud_sprites {
         let armor_y = hearts_y - 20.0;
         let ap = i32::from(m.armor_points.min(20));
         for a in 0..10i32 {
@@ -1906,36 +1914,38 @@ pub fn build_full_ui_vertices(m: &HudModel) -> Vec<UiVertex> {
             push_rect_px(&mut out, sw, sh, [bar_x, xp_bar_y, fill_w, 6.0], color);
         }
     } else {
-        push_rect_px(
-            &mut out,
-            sw,
-            sh,
-            [bar_x - 2.0, xp_bar_y - 2.0, total_w + 4.0, 10.0],
-            [0, 0, 0, 235],
-        );
-        push_rect_px(
-            &mut out,
-            sw,
-            sh,
-            [bar_x, xp_bar_y, total_w, 6.0],
-            [28, 42, 22, 230],
-        );
-        let fill_w = (total_w * m.xp_progress.clamp(0.0, 1.0)).floor();
-        if fill_w > 0.0 {
+        if !m.has_real_hud_sprites {
             push_rect_px(
                 &mut out,
                 sw,
                 sh,
-                [bar_x, xp_bar_y, fill_w, 4.0],
-                [128, 255, 64, 255],
+                [bar_x - 2.0, xp_bar_y - 2.0, total_w + 4.0, 10.0],
+                [0, 0, 0, 235],
             );
             push_rect_px(
                 &mut out,
                 sw,
                 sh,
-                [bar_x, xp_bar_y + 4.0, fill_w, 2.0],
-                [76, 178, 32, 255],
+                [bar_x, xp_bar_y, total_w, 6.0],
+                [28, 42, 22, 230],
             );
+            let fill_w = (total_w * m.xp_progress.clamp(0.0, 1.0)).floor();
+            if fill_w > 0.0 {
+                push_rect_px(
+                    &mut out,
+                    sw,
+                    sh,
+                    [bar_x, xp_bar_y, fill_w, 4.0],
+                    [128, 255, 64, 255],
+                );
+                push_rect_px(
+                    &mut out,
+                    sw,
+                    sh,
+                    [bar_x, xp_bar_y + 4.0, fill_w, 2.0],
+                    [76, 178, 32, 255],
+                );
+            }
         }
         if m.xp_level > 0 {
             let lvl_str = m.xp_level.to_string();
@@ -1975,40 +1985,42 @@ pub fn build_full_ui_vertices(m: &HudModel) -> Vec<UiVertex> {
         );
     }
     let hearts_y = xp_bar_y - 22.0;
-    for h in 0..10i32 {
-        let hx = bar_x + (h as f32) * 18.0;
-        let full_thresh = (h + 1) * 2;
-        let fill = if hp_half_units >= full_thresh {
-            2u8
-        } else if hp_half_units == full_thresh - 1 {
-            1u8
-        } else {
-            0u8
-        };
-        push_mc_heart_icon(&mut out, (sw, sh), hx, hearts_y, 2.0, fill, m.hardcore);
-    }
+    if !m.has_real_hud_sprites {
+        for h in 0..10i32 {
+            let hx = bar_x + (h as f32) * 18.0;
+            let full_thresh = (h + 1) * 2;
+            let fill = if hp_half_units >= full_thresh {
+                2u8
+            } else if hp_half_units == full_thresh - 1 {
+                1u8
+            } else {
+                0u8
+            };
+            push_mc_heart_icon(&mut out, (sw, sh), hx, hearts_y, 2.0, fill, m.hardcore);
+        }
 
-    let food_units = m.food.clamp(0, 20);
-    for f in 0..10i32 {
-        let fx = (bar_x + total_w - 18.0) - (f as f32) * 18.0;
-        let full_thresh = (f + 1) * 2;
-        let fill = if food_units >= full_thresh {
-            2u8
-        } else if food_units == full_thresh - 1 {
-            1u8
-        } else {
-            0u8
-        };
-        push_mc_food_icon(&mut out, (sw, sh), fx, hearts_y, 2.0, fill);
-    }
+        let food_units = m.food.clamp(0, 20);
+        for f in 0..10i32 {
+            let fx = (bar_x + total_w - 18.0) - (f as f32) * 18.0;
+            let full_thresh = (f + 1) * 2;
+            let fill = if food_units >= full_thresh {
+                2u8
+            } else if food_units == full_thresh - 1 {
+                1u8
+            } else {
+                0u8
+            };
+            push_mc_food_icon(&mut out, (sw, sh), fx, hearts_y, 2.0, fill);
+        }
 
-    // 10 Pixel-Art Oxygen Air Bubbles above Hunger Bar when submerged or recovering air
-    if m.head_in_water || m.air_supply < 300 {
-        let air_y = hearts_y - 20.0;
-        let bubbles = (m.air_supply.clamp(0, 300) * 10 + 299) / 300;
-        for b in 0..10i32 {
-            let bx = (bar_x + total_w - 18.0) - (b as f32) * 18.0;
-            push_mc_bubble_icon(&mut out, (sw, sh), bx, air_y, 2.0, b < bubbles);
+        // 10 Pixel-Art Oxygen Air Bubbles above Hunger Bar when submerged or recovering air
+        if m.head_in_water || m.air_supply < 300 {
+            let air_y = hearts_y - 20.0;
+            let bubbles = (m.air_supply.clamp(0, 300) * 10 + 299) / 300;
+            for b in 0..10i32 {
+                let bx = (bar_x + total_w - 18.0) - (b as f32) * 18.0;
+                push_mc_bubble_icon(&mut out, (sw, sh), bx, air_y, 2.0, b < bubbles);
+            }
         }
     }
 
@@ -2032,99 +2044,103 @@ pub fn build_full_ui_vertices(m: &HudModel) -> Vec<UiVertex> {
         );
     }
 
-    // Classic Minecraft beveled stone hotbar frame
-    push_rect_px(
-        &mut out,
-        sw,
-        sh,
-        [bar_x - 2.0, bar_y - 6.0, total_w + 4.0, slot_px + 12.0],
-        [0, 0, 0, 215],
-    );
-    push_rect_px(
-        &mut out,
-        sw,
-        sh,
-        [bar_x, bar_y - 4.0, total_w, slot_px + 8.0],
-        [72, 72, 76, 175],
-    );
+    // Classic Minecraft beveled stone hotbar frame (skipped when real hotbar.png sprite is active)
+    if !m.has_real_hud_sprites {
+        push_rect_px(
+            &mut out,
+            sw,
+            sh,
+            [bar_x - 2.0, bar_y - 6.0, total_w + 4.0, slot_px + 12.0],
+            [0, 0, 0, 215],
+        );
+        push_rect_px(
+            &mut out,
+            sw,
+            sh,
+            [bar_x, bar_y - 4.0, total_w, slot_px + 8.0],
+            [72, 72, 76, 175],
+        );
+    }
 
     for i in 0..9usize {
         let sx = bar_x + 6.0 + (i as f32) * (slot_px + gap_px);
         let sy = bar_y;
 
-        // Recessed MC slot border (dark top-left, light bottom-right)
-        push_rect_px(
-            &mut out,
-            sw,
-            sh,
-            [sx - 2.0, sy - 2.0, slot_px + 4.0, slot_px + 4.0],
-            [24, 24, 28, 225],
-        );
-        push_rect_px(
-            &mut out,
-            sw,
-            sh,
-            [sx, sy, slot_px, slot_px],
-            [42, 42, 46, 198],
-        );
-        push_rect_px(
-            &mut out,
-            sw,
-            sh,
-            [sx, sy + slot_px - 2.0, slot_px, 2.0],
-            [118, 118, 124, 150],
-        );
-        push_rect_px(
-            &mut out,
-            sw,
-            sh,
-            [sx + slot_px - 2.0, sy, 2.0, slot_px],
-            [118, 118, 124, 150],
-        );
-        if i == sel {
-            // Iconic crisp white/light-gray raised Minecraft hotbar selection ring
+        if !m.has_real_hud_sprites {
+            // Recessed MC slot border (dark top-left, light bottom-right)
             push_rect_px(
                 &mut out,
                 sw,
                 sh,
-                [sx - 4.0, sy - 4.0, slot_px + 8.0, 2.0],
-                [255, 255, 255, 255],
+                [sx - 2.0, sy - 2.0, slot_px + 4.0, slot_px + 4.0],
+                [24, 24, 28, 225],
             );
             push_rect_px(
                 &mut out,
                 sw,
                 sh,
-                [sx - 4.0, sy + slot_px + 2.0, slot_px + 8.0, 2.0],
-                [210, 210, 214, 255],
+                [sx, sy, slot_px, slot_px],
+                [42, 42, 46, 198],
             );
             push_rect_px(
                 &mut out,
                 sw,
                 sh,
-                [sx - 4.0, sy - 2.0, 2.0, slot_px + 4.0],
-                [255, 255, 255, 255],
+                [sx, sy + slot_px - 2.0, slot_px, 2.0],
+                [118, 118, 124, 150],
             );
             push_rect_px(
                 &mut out,
                 sw,
                 sh,
-                [sx + slot_px + 2.0, sy - 2.0, 2.0, slot_px + 4.0],
-                [210, 210, 214, 255],
+                [sx + slot_px - 2.0, sy, 2.0, slot_px],
+                [118, 118, 124, 150],
             );
-            push_rect_px(
-                &mut out,
-                sw,
-                sh,
-                [sx - 2.0, sy - 2.0, slot_px + 4.0, 2.0],
-                [160, 160, 166, 255],
-            );
-            push_rect_px(
-                &mut out,
-                sw,
-                sh,
-                [sx - 2.0, sy + slot_px, slot_px + 4.0, 2.0],
-                [110, 110, 116, 255],
-            );
+            if i == sel {
+                // Iconic crisp white/light-gray raised Minecraft hotbar selection ring
+                push_rect_px(
+                    &mut out,
+                    sw,
+                    sh,
+                    [sx - 4.0, sy - 4.0, slot_px + 8.0, 2.0],
+                    [255, 255, 255, 255],
+                );
+                push_rect_px(
+                    &mut out,
+                    sw,
+                    sh,
+                    [sx - 4.0, sy + slot_px + 2.0, slot_px + 8.0, 2.0],
+                    [210, 210, 214, 255],
+                );
+                push_rect_px(
+                    &mut out,
+                    sw,
+                    sh,
+                    [sx - 4.0, sy - 2.0, 2.0, slot_px + 4.0],
+                    [255, 255, 255, 255],
+                );
+                push_rect_px(
+                    &mut out,
+                    sw,
+                    sh,
+                    [sx + slot_px + 2.0, sy - 2.0, 2.0, slot_px + 4.0],
+                    [210, 210, 214, 255],
+                );
+                push_rect_px(
+                    &mut out,
+                    sw,
+                    sh,
+                    [sx - 2.0, sy - 2.0, slot_px + 4.0, 2.0],
+                    [160, 160, 166, 255],
+                );
+                push_rect_px(
+                    &mut out,
+                    sw,
+                    sh,
+                    [sx - 2.0, sy + slot_px, slot_px + 4.0, 2.0],
+                    [110, 110, 116, 255],
+                );
+            }
         }
 
         let slot_disp = m.inventory_slots[i];
@@ -3430,20 +3446,24 @@ pub fn build_full_ui_vertices(m: &HudModel) -> Vec<UiVertex> {
                 && cursor[0] <= rect[0] + rect[2]
                 && cursor[1] >= rect[1]
                 && cursor[1] <= rect[1] + rect[3];
-            push_mc_button_px(&mut out, (sw, sh), rect, u, true, hovered, false);
-            push_text_centered_px(
-                &mut out,
-                (sw, sh),
-                cx,
-                (iy + (bh - 7.0 * u) * 0.5).floor(),
-                u,
-                label,
-                if hovered {
-                    [255, 255, 160, 255]
-                } else {
-                    [224, 224, 224, 255]
-                },
-            );
+            if !m.has_real_buttons {
+                push_mc_button_px(&mut out, (sw, sh), rect, u, true, hovered, false);
+            }
+            if !(m.has_real_buttons && m.has_real_font) {
+                push_text_centered_px(
+                    &mut out,
+                    (sw, sh),
+                    cx,
+                    (iy + (bh - 7.0 * u) * 0.5).floor(),
+                    u,
+                    label,
+                    if hovered {
+                        [255, 255, 160, 255]
+                    } else {
+                        [224, 224, 224, 255]
+                    },
+                );
+            }
         }
     }
 

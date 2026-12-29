@@ -1,0 +1,1182 @@
+//! Runtime GPU GUI sprite atlas + textured 2D UI pipelines (`nearest` for pixel-crisp
+//! buttons, fonts, ping bars, and HUD sprites; `linear` for logo and smoothly rotated splash text).
+//! Zero Mojang assets are bundled; everything is packed at runtime from `RuntimeGuiTextures`.
+
+use bytemuck::{Pod, Zeroable};
+use client_ui::{
+    AppScreen, HudModel, MenuState, ServerPingState, collect_menu_buttons, menu_band_bounds_px,
+    menu_gui_scale,
+};
+use client_world::assets::{RawRgbaImage, RuntimeGuiTextures};
+use std::collections::HashMap;
+use wgpu::util::DeviceExt;
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Pod, Zeroable)]
+pub struct UiTexVertex {
+    pub pos_ndc: [f32; 2],
+    pub uv: [f32; 2],
+    pub color: [u8; 4],
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct UvRect {
+    pub u0: f32,
+    pub v0: f32,
+    pub u1: f32,
+    pub v1: f32,
+    pub px_w: u32,
+    pub px_h: u32,
+}
+
+#[derive(Debug)]
+pub struct GuiAtlasMap {
+    pub width: u32,
+    pub height: u32,
+    pub logo_minecraft: Option<UvRect>,
+    pub logo_edition: Option<UvRect>,
+    pub button_normal: Option<UvRect>,
+    pub button_hover: Option<UvRect>,
+    pub button_disabled: Option<UvRect>,
+    pub font_ascii: Option<UvRect>,
+    pub ascii_widths: [u8; 128],
+    pub ping_bars: [Option<UvRect>; 5],
+    pub ping_unreachable: Option<UvRect>,
+    pub hud_hotbar: Option<UvRect>,
+    pub hud_hotbar_sel: Option<UvRect>,
+    pub hud_crosshair: Option<UvRect>,
+    pub hud_xp_bg: Option<UvRect>,
+    pub hud_xp_fill: Option<UvRect>,
+    pub heart_container: Option<UvRect>,
+    pub heart_full: Option<UvRect>,
+    pub heart_half: Option<UvRect>,
+    pub heart_hardcore_full: Option<UvRect>,
+    pub heart_hardcore_half: Option<UvRect>,
+    pub food_empty: Option<UvRect>,
+    pub food_full: Option<UvRect>,
+    pub food_half: Option<UvRect>,
+    pub armor_empty: Option<UvRect>,
+    pub armor_full: Option<UvRect>,
+    pub armor_half: Option<UvRect>,
+    pub air_full: Option<UvRect>,
+    pub air_empty: Option<UvRect>,
+    pub splashes: Vec<String>,
+}
+
+impl Default for GuiAtlasMap {
+    fn default() -> Self {
+        Self {
+            width: 0,
+            height: 0,
+            logo_minecraft: None,
+            logo_edition: None,
+            button_normal: None,
+            button_hover: None,
+            button_disabled: None,
+            font_ascii: None,
+            ascii_widths: [4u8; 128],
+            ping_bars: [None; 5],
+            ping_unreachable: None,
+            hud_hotbar: None,
+            hud_hotbar_sel: None,
+            hud_crosshair: None,
+            hud_xp_bg: None,
+            hud_xp_fill: None,
+            heart_container: None,
+            heart_full: None,
+            heart_half: None,
+            heart_hardcore_full: None,
+            heart_hardcore_half: None,
+            food_empty: None,
+            food_full: None,
+            food_half: None,
+            armor_empty: None,
+            armor_full: None,
+            armor_half: None,
+            air_full: None,
+            air_empty: None,
+            splashes: Vec::new(),
+        }
+    }
+}
+
+impl GuiAtlasMap {
+    pub fn has_title_logo(&self) -> bool {
+        self.logo_minecraft.is_some()
+    }
+
+    pub fn has_real_buttons(&self) -> bool {
+        self.button_normal.is_some()
+            && self.button_hover.is_some()
+            && self.button_disabled.is_some()
+    }
+
+    pub fn has_font(&self) -> bool {
+        self.font_ascii.is_some()
+    }
+
+    pub fn has_real_ping(&self) -> bool {
+        self.ping_bars.iter().all(Option::is_some) && self.ping_unreachable.is_some()
+    }
+
+    pub fn has_real_hud_sprites(&self) -> bool {
+        self.hud_hotbar.is_some()
+            && self.hud_hotbar_sel.is_some()
+            && self.hud_crosshair.is_some()
+            && self.hud_xp_bg.is_some()
+            && self.hud_xp_fill.is_some()
+            && self.heart_container.is_some()
+            && self.heart_full.is_some()
+            && self.food_empty.is_some()
+            && self.food_full.is_some()
+    }
+}
+
+pub struct GuiTexRenderer {
+    pub nearest_pipeline: wgpu::RenderPipeline,
+    pub linear_pipeline: wgpu::RenderPipeline,
+    pub nearest_bg: wgpu::BindGroup,
+    pub linear_bg: wgpu::BindGroup,
+    pub atlas: GuiAtlasMap,
+    pub nearest_vbo: Option<wgpu::Buffer>,
+    pub nearest_count: u32,
+    pub linear_vbo: Option<wgpu::Buffer>,
+    pub linear_count: u32,
+}
+
+struct ShelfPacker {
+    w: u32,
+    h: u32,
+    x: u32,
+    y: u32,
+    row_h: u32,
+    rgba: Vec<u8>,
+}
+
+impl ShelfPacker {
+    fn new(w: u32, h: u32) -> Self {
+        Self {
+            w,
+            h,
+            x: 1,
+            y: 1,
+            row_h: 0,
+            rgba: vec![0u8; (w as usize) * (h as usize) * 4],
+        }
+    }
+
+    fn insert(&mut self, img: &RawRgbaImage) -> Option<UvRect> {
+        let pad = 2u32;
+        if img.width == 0 || img.height == 0 || img.width + 2 * pad > self.w {
+            return None;
+        }
+        if self.x + img.width + pad > self.w {
+            self.x = 1;
+            self.y += self.row_h + pad;
+            self.row_h = 0;
+        }
+        if self.y + img.height + pad > self.h {
+            return None;
+        }
+        let ox = self.x;
+        let oy = self.y;
+        let stride_dst = (self.w as usize) * 4;
+        let stride_src = (img.width as usize) * 4;
+        for ry in 0..img.height {
+            let src_s = (ry as usize) * stride_src;
+            let dst_s = ((oy + ry) as usize) * stride_dst + (ox as usize) * 4;
+            if src_s + stride_src <= img.rgba.len() && dst_s + stride_src <= self.rgba.len() {
+                self.rgba[dst_s..dst_s + stride_src]
+                    .copy_from_slice(&img.rgba[src_s..src_s + stride_src]);
+            }
+        }
+        self.x += img.width + pad;
+        self.row_h = self.row_h.max(img.height);
+        Some(UvRect {
+            u0: (ox as f32) / (self.w as f32),
+            v0: (oy as f32) / (self.h as f32),
+            u1: ((ox + img.width) as f32) / (self.w as f32),
+            v1: ((oy + img.height) as f32) / (self.h as f32),
+            px_w: img.width,
+            px_h: img.height,
+        })
+    }
+}
+
+fn compute_ascii_widths(img: &RawRgbaImage) -> [u8; 128] {
+    let mut widths = [4u8; 128];
+    if img.width < 128 || img.height < 128 {
+        return widths;
+    }
+    let cw = img.width / 16;
+    let ch = img.height / 16;
+    for (code, slot) in widths.iter_mut().enumerate().skip(0x20).take(0x7E - 0x1F) {
+        if code == 0x20 {
+            *slot = 3;
+            continue;
+        }
+        let gx = (code % 16) as u32;
+        let gy = (code / 16) as u32;
+        let mut max_col = -1i32;
+        for ry in 0..ch {
+            for rx in 0..cw {
+                let idx = (((gy * ch + ry) * img.width + gx * cw + rx) as usize) * 4;
+                if img.rgba.get(idx + 3).copied().unwrap_or(0) > 64 {
+                    let mapped = ((rx * 8) / cw) as i32;
+                    if mapped > max_col {
+                        max_col = mapped;
+                    }
+                }
+            }
+        }
+        *slot = if max_col < 0 { 3 } else { (max_col + 1) as u8 };
+    }
+    widths
+}
+
+impl GuiTexRenderer {
+    pub fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        format: wgpu::TextureFormat,
+        gui: &RuntimeGuiTextures,
+    ) -> Self {
+        // Pack runtime sprites into a 2048x1024 RGBA8 shelf atlas (logo + edition + font + buttons + HUD + ping).
+        let mut packer = ShelfPacker::new(2048, 1024);
+        let mut atlas = GuiAtlasMap {
+            width: 2048,
+            height: 1024,
+            ascii_widths: [4u8; 128],
+            splashes: gui.splashes.clone(),
+            ..Default::default()
+        };
+        let mut pack = |img: &Option<RawRgbaImage>| img.as_ref().and_then(|i| packer.insert(i));
+
+        atlas.logo_minecraft = pack(&gui.logo_minecraft);
+        atlas.logo_edition = pack(&gui.logo_edition);
+        if let Some(img) = &gui.font_ascii {
+            atlas.ascii_widths = compute_ascii_widths(img);
+        }
+        atlas.font_ascii = pack(&gui.font_ascii);
+        atlas.button_normal = pack(&gui.button_normal);
+        atlas.button_hover = pack(&gui.button_hover);
+        atlas.button_disabled = pack(&gui.button_disabled);
+        for (dst, src) in atlas.ping_bars.iter_mut().zip(&gui.ping_bars) {
+            *dst = pack(src);
+        }
+        atlas.ping_unreachable = pack(&gui.ping_unreachable);
+        atlas.hud_hotbar = pack(&gui.hud_hotbar);
+        atlas.hud_hotbar_sel = pack(&gui.hud_hotbar_sel);
+        atlas.hud_crosshair = pack(&gui.hud_crosshair);
+        atlas.hud_xp_bg = pack(&gui.hud_xp_bg);
+        atlas.hud_xp_fill = pack(&gui.hud_xp_fill);
+        atlas.heart_container = pack(&gui.heart_container);
+        atlas.heart_full = pack(&gui.heart_full);
+        atlas.heart_half = pack(&gui.heart_half);
+        atlas.heart_hardcore_full = pack(&gui.heart_hardcore_full);
+        atlas.heart_hardcore_half = pack(&gui.heart_hardcore_half);
+        atlas.food_empty = pack(&gui.food_empty);
+        atlas.food_full = pack(&gui.food_full);
+        atlas.food_half = pack(&gui.food_half);
+        atlas.armor_empty = pack(&gui.armor_empty);
+        atlas.armor_full = pack(&gui.armor_full);
+        atlas.armor_half = pack(&gui.armor_half);
+        atlas.air_full = pack(&gui.air_full);
+        atlas.air_empty = pack(&gui.air_empty);
+
+        let tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("runtime-gui-atlas"),
+            size: wgpu::Extent3d {
+                width: packer.w,
+                height: packer.h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &packer.rgba,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(4 * packer.w),
+                rows_per_image: Some(packer.h),
+            },
+            wgpu::Extent3d {
+                width: packer.w,
+                height: packer.h,
+                depth_or_array_layers: 1,
+            },
+        );
+        let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let nearest_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("gui-atlas-nearest"),
+            mag_filter: wgpu::FilterMode::Nearest,
+            min_filter: wgpu::FilterMode::Nearest,
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            ..Default::default()
+        });
+        let linear_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("gui-atlas-linear"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            ..Default::default()
+        });
+
+        let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("gui-tex-bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let nearest_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("gui-tex-nearest-bg"),
+            layout: &bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&nearest_sampler),
+                },
+            ],
+        });
+        let linear_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("gui-tex-linear-bg"),
+            layout: &bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&linear_sampler),
+                },
+            ],
+        });
+
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("ui-tex-wgsl"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("ui_tex.wgsl").into()),
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("gui-tex-pipeline-layout"),
+            bind_group_layouts: &[&bgl],
+            push_constant_ranges: &[],
+        });
+        let is_srgb_constants = HashMap::from([(
+            "IS_SRGB".to_owned(),
+            if format.is_srgb() { 1.0 } else { 0.0 },
+        )]);
+        let make_pipe = |label: &str| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_ui_tex"),
+                    buffers: &[wgpu::VertexBufferLayout {
+                        array_stride: std::mem::size_of::<UiTexVertex>() as u64,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &[
+                            wgpu::VertexAttribute {
+                                offset: 0,
+                                shader_location: 0,
+                                format: wgpu::VertexFormat::Float32x2,
+                            },
+                            wgpu::VertexAttribute {
+                                offset: 8,
+                                shader_location: 1,
+                                format: wgpu::VertexFormat::Float32x2,
+                            },
+                            wgpu::VertexAttribute {
+                                offset: 16,
+                                shader_location: 2,
+                                format: wgpu::VertexFormat::Unorm8x4,
+                            },
+                        ],
+                    }],
+                    compilation_options: wgpu::PipelineCompilationOptions {
+                        constants: &is_srgb_constants,
+                        ..Default::default()
+                    },
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fs_ui_tex"),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: wgpu::PipelineCompilationOptions {
+                        constants: &is_srgb_constants,
+                        ..Default::default()
+                    },
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    cull_mode: None,
+                    ..Default::default()
+                },
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                multiview: None,
+                cache: None,
+            })
+        };
+
+        let nearest_pipeline = make_pipe("gui-tex-nearest-pipeline");
+        let linear_pipeline = make_pipe("gui-tex-linear-pipeline");
+        Self {
+            nearest_pipeline,
+            linear_pipeline,
+            nearest_bg,
+            linear_bg,
+            atlas,
+            nearest_vbo: None,
+            nearest_count: 0,
+            linear_vbo: None,
+            linear_count: 0,
+        }
+    }
+
+    fn upload_batches(
+        &mut self,
+        device: &wgpu::Device,
+        nearest: &[UiTexVertex],
+        linear: &[UiTexVertex],
+    ) {
+        self.nearest_count = nearest.len() as u32;
+        self.nearest_vbo = (!nearest.is_empty()).then(|| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("gui-tex-nearest-vbo"),
+                contents: bytemuck::cast_slice(nearest),
+                usage: wgpu::BufferUsages::VERTEX,
+            })
+        });
+        self.linear_count = linear.len() as u32;
+        self.linear_vbo = (!linear.is_empty()).then(|| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("gui-tex-linear-vbo"),
+                contents: bytemuck::cast_slice(linear),
+                usage: wgpu::BufferUsages::VERTEX,
+            })
+        });
+    }
+
+    pub fn rebuild_menu_overlay(
+        &mut self,
+        device: &wgpu::Device,
+        sw: f32,
+        sh: f32,
+        menu: &MenuState,
+    ) {
+        let mut nearest = Vec::<UiTexVertex>::with_capacity(2048);
+        let mut linear = Vec::<UiTexVertex>::with_capacity(512);
+        let u = menu_gui_scale(sw, sh, menu.options.gui_scale);
+        let cx = (sw * 0.5).floor();
+        let white = [255, 255, 255, 255];
+
+        if menu.screen == AppScreen::Title {
+            // Real Vanilla Title logo (`minecraft.png` + `edition.png`) preserving aspect ratio
+            if let Some(logo) = self.atlas.logo_minecraft {
+                let lw = 256.0 * u;
+                let lh = lw * (logo.px_h.max(1) as f32) / (logo.px_w.max(1) as f32);
+                let lx = (cx - lw * 0.5).floor();
+                let ly = (sh * 0.08).floor().max(16.0 * u);
+                push_tex_rect(&mut linear, (sw, sh), [lx, ly, lw, lh], logo, white);
+                if let Some(ed) = self.atlas.logo_edition {
+                    let ew = 128.0 * u;
+                    let eh = ew * (ed.px_h.max(1) as f32) / (ed.px_w.max(1) as f32);
+                    push_tex_rect(
+                        &mut linear,
+                        (sw, sh),
+                        [(cx - ew * 0.5).floor(), ly + lh * 0.68, ew, eh],
+                        ed,
+                        white,
+                    );
+                }
+                // Smooth GPU-rotated splash text using bilinear-sampled ascii.png!
+                if let Some(font_uv) = self.atlas.font_ascii {
+                    let splash = pick_splash(&self.atlas.splashes, menu.anim_time);
+                    let pulse = 1.0 + (menu.anim_time * 4.2).sin().abs() * 0.08;
+                    let fit = (160.0 * u
+                        / measure_ascii(u, &self.atlas.ascii_widths, splash).max(1.0))
+                    .min(1.05);
+                    push_rotated_ascii_text(
+                        &mut linear,
+                        (sw, sh),
+                        (cx + 116.0 * u, ly + lh * 0.78),
+                        u * pulse * fit,
+                        -0.34,
+                        font_uv,
+                        &self.atlas.ascii_widths,
+                        splash,
+                        [255, 255, 0, 255],
+                    );
+                }
+            } else if let Some(font_uv) = self.atlas.font_ascii {
+                // Font loaded but no logo: render smooth splash over fallback emblem
+                let splash = pick_splash(&self.atlas.splashes, menu.anim_time);
+                let pulse = 1.0 + (menu.anim_time * 4.2).sin().abs() * 0.08;
+                let title_y = (sh * 0.12).floor().max(18.0 * u);
+                push_rotated_ascii_text(
+                    &mut linear,
+                    (sw, sh),
+                    ((cx + 95.0 * u).min(sw - 78.0 * u), title_y + 39.0 * u),
+                    u * pulse,
+                    -0.34,
+                    font_uv,
+                    &self.atlas.ascii_widths,
+                    splash,
+                    [255, 255, 0, 255],
+                );
+            }
+        }
+
+        // Real Vanilla 9-slice buttons + crisp ascii.png labels across ALL menu screens!
+        if self.atlas.has_real_buttons() {
+            for b in collect_menu_buttons(sw, sh, menu) {
+                if b.label.is_empty() {
+                    continue;
+                }
+                let hov = b.enabled
+                    && menu.cursor_px[0] >= b.rect[0]
+                    && menu.cursor_px[0] <= b.rect[0] + b.rect[2]
+                    && menu.cursor_px[1] >= b.rect[1]
+                    && menu.cursor_px[1] <= b.rect[1] + b.rect[3];
+                let maybe_sprite = if !b.enabled {
+                    self.atlas.button_disabled
+                } else if hov {
+                    self.atlas.button_hover
+                } else {
+                    self.atlas.button_normal
+                };
+                if let Some(sprite) = maybe_sprite {
+                    push_nine_slice(&mut nearest, (sw, sh), b.rect, sprite, 3.0 * u, white);
+                }
+                if let Some(font_uv) = self.atlas.font_ascii {
+                    let tw = measure_ascii(u, &self.atlas.ascii_widths, &b.label);
+                    let tx = (b.rect[0] + (b.rect[2] - tw) * 0.5).floor();
+                    let ty = (b.rect[1] + (b.rect[3] - 8.0 * u) * 0.5).floor();
+                    let col = if !b.enabled {
+                        [160, 160, 160, 255]
+                    } else if hov {
+                        [255, 255, 160, 255]
+                    } else {
+                        [255, 255, 255, 255]
+                    };
+                    push_ascii_text(
+                        &mut nearest,
+                        (sw, sh),
+                        (tx, ty),
+                        u,
+                        font_uv,
+                        &self.atlas.ascii_widths,
+                        &b.label,
+                        col,
+                    );
+                }
+            }
+        }
+
+        // Real Vanilla server_list ping bars on Multiplayer screen
+        if menu.screen == AppScreen::Multiplayer && self.atlas.has_real_ping() {
+            let (header_h, footer_y) = menu_band_bounds_px(sw, sh, menu);
+            let pw = (305.0 * u).min(sw - 16.0 * u);
+            let px = (cx - pw * 0.5).floor();
+            let row_h = 36.0 * u;
+            let list_y = header_h + 6.0 * u;
+            for (idx, s) in menu.servers.iter().take(7).enumerate() {
+                let ry = list_y + (idx as f32) * (row_h + 2.0 * u);
+                if ry + row_h > footer_y {
+                    break;
+                }
+                let sprite = match &s.ping {
+                    ServerPingState::Online { latency_ms, .. } => {
+                        let bar_idx = if *latency_ms < 150 {
+                            4
+                        } else if *latency_ms < 300 {
+                            3
+                        } else if *latency_ms < 600 {
+                            2
+                        } else if *latency_ms < 1000 {
+                            1
+                        } else {
+                            0
+                        };
+                        self.atlas.ping_bars[bar_idx]
+                    }
+                    ServerPingState::Offline(_) => self.atlas.ping_unreachable,
+                    ServerPingState::Unknown | ServerPingState::Pinging => None,
+                };
+                if let Some(uv) = sprite {
+                    push_tex_rect(
+                        &mut nearest,
+                        (sw, sh),
+                        [px + pw - 15.0 * u, ry + 3.0 * u, 10.0 * u, 8.0 * u],
+                        uv,
+                        white,
+                    );
+                }
+            }
+        }
+
+        self.upload_batches(device, &nearest, &linear);
+    }
+
+    pub fn rebuild_hud_overlay(&mut self, device: &wgpu::Device, sw: f32, sh: f32, hud: &HudModel) {
+        let mut nearest = Vec::<UiTexVertex>::with_capacity(1024);
+        let white = [255, 255, 255, 255];
+        let cx = (sw * 0.5).floor();
+        let cy = (sh * 0.5).floor();
+
+        let modal_open = hud.paused
+            || hud.inventory_open
+            || hud.container.open
+            || hud.chat_open
+            || hud.health <= 0.0;
+
+        if self.atlas.has_real_hud_sprites() {
+            // Exact alignment with `client_ui::hud_layout` hotbar geometry
+            let slot_px = 44.0f32;
+            let gap_px = 4.0f32;
+            let total_w = 9.0 * slot_px + 8.0 * gap_px + 12.0;
+            let bar_x = ((sw - total_w) * 0.5).floor();
+            let bar_y = (sh - slot_px - 22.0).max(64.0);
+            let xp_bar_y = bar_y - 16.0;
+            let hearts_y = xp_bar_y - 22.0;
+
+            if !modal_open && let Some(ch) = self.atlas.hud_crosshair {
+                let sz = 30.0f32;
+                let x = cx - sz * 0.5;
+                let y = cy - sz * 0.5;
+                push_tex_rect(
+                    &mut nearest,
+                    (sw, sh),
+                    [x + 1.0, y + 1.0, sz, sz],
+                    ch,
+                    [0, 0, 0, 128],
+                );
+                push_tex_rect(
+                    &mut nearest,
+                    (sw, sh),
+                    [x, y, sz, sz],
+                    ch,
+                    [255, 255, 255, 240],
+                );
+            }
+
+            if hud.mount_jump_charge.is_none()
+                && let (Some(xp_bg), Some(xp_fill)) = (self.atlas.hud_xp_bg, self.atlas.hud_xp_fill)
+            {
+                let x_rect = [bar_x + 2.0, xp_bar_y - 2.0, 436.8, 12.0];
+                push_tex_rect(&mut nearest, (sw, sh), x_rect, xp_bg, white);
+                let pct = hud.xp_progress.clamp(0.0, 1.0);
+                if pct > 0.002 {
+                    let uv_part = UvRect {
+                        u0: xp_fill.u0,
+                        v0: xp_fill.v0,
+                        u1: xp_fill.u0 + (xp_fill.u1 - xp_fill.u0) * pct,
+                        v1: xp_fill.v1,
+                        px_w: xp_fill.px_w,
+                        px_h: xp_fill.px_h,
+                    };
+                    push_tex_rect(
+                        &mut nearest,
+                        (sw, sh),
+                        [x_rect[0], x_rect[1], x_rect[2] * pct, x_rect[3]],
+                        uv_part,
+                        white,
+                    );
+                }
+            }
+
+            // Armor sprites
+            if hud.armor_points > 0
+                && let (Some(a_empty), Some(a_full)) =
+                    (self.atlas.armor_empty, self.atlas.armor_full)
+            {
+                let armor_y = hearts_y - 20.0;
+                let ap = i32::from(hud.armor_points.min(20));
+                for a in 0..10i32 {
+                    let ax = bar_x + (a as f32) * 18.0;
+                    let thresh = (a + 1) * 2;
+                    let sp = if ap >= thresh {
+                        a_full
+                    } else if ap == thresh - 1 {
+                        self.atlas.armor_half.unwrap_or(a_full)
+                    } else {
+                        a_empty
+                    };
+                    push_tex_rect(&mut nearest, (sw, sh), [ax, armor_y, 18.0, 18.0], sp, white);
+                }
+            }
+
+            // Hearts
+            if let Some(hc) = self.atlas.heart_container {
+                let hp_half = hud.health.clamp(0.0, 20.0).ceil() as i32;
+                let full_sp = if hud.hardcore {
+                    self.atlas.heart_hardcore_full.or(self.atlas.heart_full)
+                } else {
+                    self.atlas.heart_full
+                };
+                let half_sp = if hud.hardcore {
+                    self.atlas.heart_hardcore_half.or(self.atlas.heart_half)
+                } else {
+                    self.atlas.heart_half
+                };
+                for h in 0..10i32 {
+                    let hx = bar_x + (h as f32) * 18.0;
+                    push_tex_rect(
+                        &mut nearest,
+                        (sw, sh),
+                        [hx, hearts_y, 18.0, 18.0],
+                        hc,
+                        white,
+                    );
+                    let thresh = (h + 1) * 2;
+                    if hp_half >= thresh
+                        && let Some(sp) = full_sp
+                    {
+                        push_tex_rect(
+                            &mut nearest,
+                            (sw, sh),
+                            [hx, hearts_y, 18.0, 18.0],
+                            sp,
+                            white,
+                        );
+                    } else if hp_half == thresh - 1
+                        && let Some(sp) = half_sp
+                    {
+                        push_tex_rect(
+                            &mut nearest,
+                            (sw, sh),
+                            [hx, hearts_y, 18.0, 18.0],
+                            sp,
+                            white,
+                        );
+                    }
+                }
+            }
+
+            // Food
+            if let Some(fe) = self.atlas.food_empty {
+                let food = hud.food.clamp(0, 20);
+                for f in 0..10i32 {
+                    let fx = (bar_x + total_w - 18.0) - (f as f32) * 18.0;
+                    push_tex_rect(
+                        &mut nearest,
+                        (sw, sh),
+                        [fx, hearts_y, 18.0, 18.0],
+                        fe,
+                        white,
+                    );
+                    let thresh = (f + 1) * 2;
+                    if food >= thresh
+                        && let Some(sp) = self.atlas.food_full
+                    {
+                        push_tex_rect(
+                            &mut nearest,
+                            (sw, sh),
+                            [fx, hearts_y, 18.0, 18.0],
+                            sp,
+                            white,
+                        );
+                    } else if food == thresh - 1
+                        && let Some(sp) = self.atlas.food_half
+                    {
+                        push_tex_rect(
+                            &mut nearest,
+                            (sw, sh),
+                            [fx, hearts_y, 18.0, 18.0],
+                            sp,
+                            white,
+                        );
+                    }
+                }
+            }
+
+            // Air bubbles
+            if (hud.head_in_water || hud.air_supply < 300)
+                && let Some(air_full) = self.atlas.air_full
+            {
+                let air_y = hearts_y - 20.0;
+                let bubbles = (hud.air_supply.clamp(0, 300) * 10 + 299) / 300;
+                for b in 0..10i32 {
+                    let bx = (bar_x + total_w - 18.0) - (b as f32) * 18.0;
+                    if b < bubbles {
+                        push_tex_rect(
+                            &mut nearest,
+                            (sw, sh),
+                            [bx, air_y, 18.0, 18.0],
+                            air_full,
+                            white,
+                        );
+                    } else if let Some(air_empty) = self.atlas.air_empty {
+                        push_tex_rect(
+                            &mut nearest,
+                            (sw, sh),
+                            [bx, air_y, 18.0, 18.0],
+                            air_empty,
+                            white,
+                        );
+                    }
+                }
+            }
+
+            // Hotbar background + selection ring
+            if let Some(hb) = self.atlas.hud_hotbar {
+                push_tex_rect(
+                    &mut nearest,
+                    (sw, sh),
+                    [bar_x + 2.0, bar_y - 4.4, 436.8, 52.8],
+                    hb,
+                    white,
+                );
+            }
+            if let Some(sel_sp) = self.atlas.hud_hotbar_sel {
+                let sel = hud.selected_slot.min(8) as f32;
+                let sh_px = 2.4 * (sel_sp.px_h.max(22) as f32);
+                push_tex_rect(
+                    &mut nearest,
+                    (sw, sh),
+                    [bar_x - 0.8 + sel * 48.0, bar_y - 6.8, 57.6, sh_px],
+                    sel_sp,
+                    white,
+                );
+            }
+        }
+
+        // Real 9-slice Pause menu buttons when paused
+        if hud.paused && self.atlas.has_real_buttons() {
+            let u = menu_gui_scale(sw, sh, 0);
+            let bw = 204.0 * u;
+            let bh = 20.0 * u;
+            let gap = 4.0 * u;
+            let bx = (cx - bw * 0.5).floor();
+            let y0 = (cy - 48.0 * u).floor();
+            let cursor = hud.container.cursor_px;
+            let items = [
+                "Back to Game",
+                "Options...",
+                if hud.survival_physics {
+                    "Mode: Survival"
+                } else {
+                    "Mode: Creative Fly"
+                },
+                "Save and Quit to Title",
+                "Quit Game",
+            ];
+            for (idx, label) in items.iter().enumerate() {
+                let iy = y0 + (idx as f32) * (bh + gap);
+                let rect = [bx, iy, bw, bh];
+                let hov = cursor[0] >= rect[0]
+                    && cursor[0] <= rect[0] + rect[2]
+                    && cursor[1] >= rect[1]
+                    && cursor[1] <= rect[1] + rect[3];
+                let sp = if hov {
+                    self.atlas.button_hover
+                } else {
+                    self.atlas.button_normal
+                };
+                if let Some(sprite) = sp {
+                    push_nine_slice(&mut nearest, (sw, sh), rect, sprite, 3.0 * u, white);
+                }
+                if let Some(font_uv) = self.atlas.font_ascii {
+                    let tw = measure_ascii(u, &self.atlas.ascii_widths, label);
+                    let tx = (rect[0] + (rect[2] - tw) * 0.5).floor();
+                    let ty = (rect[1] + (rect[3] - 8.0 * u) * 0.5).floor();
+                    let col = if hov {
+                        [255, 255, 160, 255]
+                    } else {
+                        [255, 255, 255, 255]
+                    };
+                    push_ascii_text(
+                        &mut nearest,
+                        (sw, sh),
+                        (tx, ty),
+                        u,
+                        font_uv,
+                        &self.atlas.ascii_widths,
+                        label,
+                        col,
+                    );
+                }
+            }
+        }
+
+        self.upload_batches(device, &nearest, &[]);
+    }
+}
+
+fn pick_splash(list: &[String], anim: f32) -> &str {
+    const FALLBACK: &[&str] = &["Written in Rust!", "Zero JVM!", "Java 26.3!"];
+    if list.is_empty() {
+        FALLBACK[((anim / 18.0) as usize) % FALLBACK.len()]
+    } else {
+        let idx = ((anim / 18.0) as usize) % list.len();
+        &list[idx]
+    }
+}
+
+fn push_tex_rect(
+    out: &mut Vec<UiTexVertex>,
+    screen: (f32, f32),
+    rect: [f32; 4],
+    uv: UvRect,
+    color: [u8; 4],
+) {
+    let (sw, sh) = screen;
+    let [x, y, w, h] = rect;
+    let x0 = (x / sw) * 2.0 - 1.0;
+    let x1 = ((x + w) / sw) * 2.0 - 1.0;
+    let y0 = 1.0 - (y / sh) * 2.0;
+    let y1 = 1.0 - ((y + h) / sh) * 2.0;
+    out.extend_from_slice(&[
+        UiTexVertex {
+            pos_ndc: [x0, y1],
+            uv: [uv.u0, uv.v1],
+            color,
+        },
+        UiTexVertex {
+            pos_ndc: [x1, y1],
+            uv: [uv.u1, uv.v1],
+            color,
+        },
+        UiTexVertex {
+            pos_ndc: [x1, y0],
+            uv: [uv.u1, uv.v0],
+            color,
+        },
+        UiTexVertex {
+            pos_ndc: [x0, y1],
+            uv: [uv.u0, uv.v1],
+            color,
+        },
+        UiTexVertex {
+            pos_ndc: [x1, y0],
+            uv: [uv.u1, uv.v0],
+            color,
+        },
+        UiTexVertex {
+            pos_ndc: [x0, y0],
+            uv: [uv.u0, uv.v0],
+            color,
+        },
+    ]);
+}
+
+fn push_nine_slice(
+    out: &mut Vec<UiTexVertex>,
+    screen: (f32, f32),
+    rect: [f32; 4],
+    sp: UvRect,
+    border: f32,
+    color: [u8; 4],
+) {
+    let [x, y, w, h] = rect;
+    let b = border.min(w * 0.45).min(h * 0.45);
+    let su = (sp.u1 - sp.u0) * (3.0 / (sp.px_w.max(8) as f32));
+    let sv = (sp.v1 - sp.v0) * (3.0 / (sp.px_h.max(8) as f32));
+    let xs = [x, x + b, x + w - b, x + w];
+    let ys = [y, y + b, y + h - b, y + h];
+    let us = [sp.u0, sp.u0 + su, sp.u1 - su, sp.u1];
+    let vs = [sp.v0, sp.v0 + sv, sp.v1 - sv, sp.v1];
+    for r in 0..3 {
+        for c in 0..3 {
+            let uv = UvRect {
+                u0: us[c],
+                v0: vs[r],
+                u1: us[c + 1],
+                v1: vs[r + 1],
+                px_w: 1,
+                px_h: 1,
+            };
+            push_tex_rect(
+                out,
+                screen,
+                [xs[c], ys[r], xs[c + 1] - xs[c], ys[r + 1] - ys[r]],
+                uv,
+                color,
+            );
+        }
+    }
+}
+
+fn measure_ascii(scale: f32, widths: &[u8; 128], text: &str) -> f32 {
+    text.bytes()
+        .map(|b| (f32::from(widths.get(b as usize).copied().unwrap_or(4)) + 1.0) * scale)
+        .sum()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_ascii_text(
+    out: &mut Vec<UiTexVertex>,
+    screen: (f32, f32),
+    origin: (f32, f32),
+    scale: f32,
+    font_uv: UvRect,
+    widths: &[u8; 128],
+    text: &str,
+    color: [u8; 4],
+) {
+    let shadow = [color[0] / 4, color[1] / 4, color[2] / 4, color[3]];
+    let cell_u = (font_uv.u1 - font_uv.u0) / 16.0;
+    let cell_v = (font_uv.v1 - font_uv.v0) / 16.0;
+    let (mut cx, cy) = origin;
+    for b in text.bytes() {
+        let code = (b as usize).min(127);
+        let gw = f32::from(widths[code]);
+        if code > 0x20 {
+            let gx = (code % 16) as f32;
+            let gy = (code / 16) as f32;
+            let u0 = font_uv.u0 + gx * cell_u;
+            let v0 = font_uv.v0 + gy * cell_v;
+            let uv = UvRect {
+                u0,
+                v0,
+                u1: u0 + cell_u,
+                v1: v0 + cell_v,
+                px_w: 8,
+                px_h: 8,
+            };
+            push_tex_rect(
+                out,
+                screen,
+                [cx + scale, cy + scale, 8.0 * scale, 8.0 * scale],
+                uv,
+                shadow,
+            );
+            push_tex_rect(out, screen, [cx, cy, 8.0 * scale, 8.0 * scale], uv, color);
+        }
+        cx += (gw + 1.0) * scale;
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_rotated_ascii_text(
+    out: &mut Vec<UiTexVertex>,
+    screen: (f32, f32),
+    pivot: (f32, f32),
+    scale: f32,
+    angle_rad: f32,
+    font_uv: UvRect,
+    widths: &[u8; 128],
+    text: &str,
+    color: [u8; 4],
+) {
+    let (sw, sh) = screen;
+    let (px, py) = pivot;
+    let (sin_a, cos_a) = angle_rad.sin_cos();
+    let shadow = [color[0] / 4, color[1] / 4, color[2] / 4, color[3]];
+    let cell_u = (font_uv.u1 - font_uv.u0) / 16.0;
+    let cell_v = (font_uv.v1 - font_uv.v0) / 16.0;
+    let total_w = measure_ascii(scale, widths, text);
+    let mut lx = -total_w * 0.5;
+    let ly = -4.0 * scale;
+
+    let xf = |x: f32, y: f32| -> [f32; 2] {
+        let sx = px + x * cos_a - y * sin_a;
+        let sy = py + x * sin_a + y * cos_a;
+        [(sx / sw) * 2.0 - 1.0, 1.0 - (sy / sh) * 2.0]
+    };
+
+    let push_rot_quad = |out: &mut Vec<UiTexVertex>, rect: [f32; 4], uv: UvRect, col: [u8; 4]| {
+        let [qx, qy, qw, qh] = rect;
+        let p0 = xf(qx, qy + qh);
+        let p1 = xf(qx + qw, qy + qh);
+        let p2 = xf(qx + qw, qy);
+        let p3 = xf(qx, qy);
+        out.extend_from_slice(&[
+            UiTexVertex {
+                pos_ndc: p0,
+                uv: [uv.u0, uv.v1],
+                color: col,
+            },
+            UiTexVertex {
+                pos_ndc: p1,
+                uv: [uv.u1, uv.v1],
+                color: col,
+            },
+            UiTexVertex {
+                pos_ndc: p2,
+                uv: [uv.u1, uv.v0],
+                color: col,
+            },
+            UiTexVertex {
+                pos_ndc: p0,
+                uv: [uv.u0, uv.v1],
+                color: col,
+            },
+            UiTexVertex {
+                pos_ndc: p2,
+                uv: [uv.u1, uv.v0],
+                color: col,
+            },
+            UiTexVertex {
+                pos_ndc: p3,
+                uv: [uv.u0, uv.v0],
+                color: col,
+            },
+        ]);
+    };
+
+    for b in text.bytes() {
+        let code = (b as usize).min(127);
+        let gw = f32::from(widths[code]);
+        if code > 0x20 {
+            let gx = (code % 16) as f32;
+            let gy = (code / 16) as f32;
+            let u0 = font_uv.u0 + gx * cell_u;
+            let v0 = font_uv.v0 + gy * cell_v;
+            let uv = UvRect {
+                u0,
+                v0,
+                u1: u0 + cell_u,
+                v1: v0 + cell_v,
+                px_w: 8,
+                px_h: 8,
+            };
+            push_rot_quad(
+                out,
+                [lx + scale, ly + scale, 8.0 * scale, 8.0 * scale],
+                uv,
+                shadow,
+            );
+            push_rot_quad(out, [lx, ly, 8.0 * scale, 8.0 * scale], uv, color);
+        }
+        lx += (gw + 1.0) * scale;
+    }
+}

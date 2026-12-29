@@ -1,7 +1,7 @@
 // Authentic Minecraft-style menu backdrop shader (linear-correct for sRGB swapchains):
 //   mode == 0: Runtime-loaded player panorama_0..5.png cubemap (slow pan + classic soft blur)
-//   mode == 1: Clean-room GPU raymarched 3D sunlit voxel panorama fallback (rich daylight sky,
-//              broad plains & cliffs, lush oak forest, shimmering lake, drifting blocky clouds)
+//   mode == 1: Clean-room GPU raymarched eye-level 3D autumn forest panorama fallback (blurred
+//              like a real Minecraft title screen so buttons/logo pop cleanly with zero harsh rings)
 //   mode == 2: Classic darkened tiled 16x16 dirt/menu background with header/footer shadow bands
 
 override IS_SRGB: f32 = 1.0;
@@ -89,100 +89,114 @@ fn fbm(p: vec2<f32>) -> f32 {
     return v;
 }
 
-// Broad rolling Minecraft plains, cliffs, and a scenic calm lake near the camera.
+// Gentle asymmetric forested hillside with a winding dirt path — zero concentric rings.
 fn terrain_height(bx: i32, bz: i32) -> i32 {
     let p = vec2<f32>(f32(bx), f32(bz));
-    let dist_origin = length(p);
-    let macro_n = fbm(p * 0.014 + vec2<f32>(8.7, -3.2));
-    let detail = value_noise(p * 0.036 + vec2<f32>(-11.4, 5.1));
-    // Smooth terraces prevent noisy 1-block checkerboard hillsides
-    var h = 9.0 + pow(macro_n, 1.35) * 18.0 + detail * 2.5;
-    // Dramatic distant mountain rim for skyline silhouette
-    let rim = smoothstep(38.0, 82.0, dist_origin);
-    h += rim * (fbm(p * 0.022 + vec2<f32>(21.0, 14.0)) * 16.0);
-    // Open calm bay encircling the camera view
-    let bay = 1.0 - smoothstep(14.0, 38.0, dist_origin);
-    h -= bay * 9.0;
+    let base = fbm(p * 0.022 + vec2<f32>(3.4, -7.1));
+    let ridge = value_noise(p * 0.055 + vec2<f32>(-5.2, 9.8));
+    // Keep foreground clearing gently rolling around y=10..12, higher rocky/wooded slope behind
+    let slope = clamp((f32(bz) + 12.0) * 0.08, -1.5, 4.0);
+    let h = 9.0 + base * 5.0 + ridge * 1.4 + slope;
     return i32(floor(h));
 }
 
-fn block_grain(p: vec3<f32>) -> f32 {
-    let q = floor(p * 8.0);
-    return (hash21(q.xz + q.y * 19.3) - 0.5) * 0.08;
+// 16x16 voxel texel noise matching crisp Minecraft pixel-art block grain.
+fn texel_grain(hp: vec3<f32>, normal: vec3<f32>) -> f32 {
+    let q = floor(hp * 16.0);
+    let uv = select(
+        select(vec2<f32>(q.x, q.y), vec2<f32>(q.z, q.y), abs(normal.x) > 0.5),
+        vec2<f32>(q.x, q.z),
+        abs(normal.y) > 0.5,
+    );
+    return (hash21(uv) - 0.5) * 0.14;
 }
 
-fn sample_tree(bx: i32, by: i32, bz: i32, th: i32) -> vec4<f32> {
-    let water_lvl = 11;
-    if (th <= water_lvl + 1 || th >= 23) {
+// Autumn birch & dappled oak woodland trees (warm orange/amber/crimson foliage, birch bark bands).
+fn sample_tree(bx: i32, by: i32, bz: i32, hp: vec3<f32>, normal: vec3<f32>) -> vec4<f32> {
+    let cell_x = i32(floor(f32(bx) / 7.0));
+    let cell_z = i32(floor(f32(bz) / 7.0));
+    let hsh = hash21(vec2<f32>(f32(cell_x) * 4.7 + 1.3, f32(cell_z) * 7.9 - 2.1));
+    if (hsh < 0.24) {
         return vec4<f32>(0.0);
     }
-    let cell_x = i32(floor(f32(bx) / 9.0));
-    let cell_z = i32(floor(f32(bz) / 9.0));
-    let hsh = hash21(vec2<f32>(f32(cell_x) * 3.1, f32(cell_z) * 5.7));
-    if (hsh < 0.45) {
+    let ox = cell_x * 7 + 2 + i32(floor(fract(hsh * 13.7) * 3.0));
+    let oz = cell_z * 7 + 2 + i32(floor(fract(hsh * 29.3) * 3.0));
+    // Leave a small clearing directly around the camera eye position so trunks never block the lens.
+    if (ox * ox + oz * oz < 20) {
         return vec4<f32>(0.0);
     }
-    let ox = cell_x * 9 + 3 + i32(floor(fract(hsh * 13.7) * 3.0));
-    let oz = cell_z * 9 + 3 + i32(floor(fract(hsh * 29.3) * 3.0));
+    // Keep the winding path clear of trunks.
+    let path_center = sin(f32(oz) * 0.08) * 5.0;
+    if (abs(f32(ox) - path_center) < 2.2) {
+        return vec4<f32>(0.0);
+    }
     let base_h = terrain_height(ox, oz);
-    if (base_h <= water_lvl + 1 || base_h >= 23) {
+    if (by < base_h + 1 || by > base_h + 11) {
         return vec4<f32>(0.0);
     }
-    let trunk_h = 4 + i32(floor(fract(hsh * 7.1) * 2.0));
+    let is_birch = hsh > 0.62;
+    let trunk_h = 5 + i32(floor(fract(hsh * 17.3) * 3.0));
     let dx = abs(bx - ox);
     let dz = abs(bz - oz);
     let dy = by - base_h;
     if (dx == 0 && dz == 0 && dy >= 1 && dy <= trunk_h) {
-        return vec4<f32>(0.36, 0.24, 0.13, 1.0);
+        let g = texel_grain(hp, normal);
+        if (is_birch) {
+            let py = floor(hp.y * 16.0);
+            let px = floor((hp.x + hp.z) * 16.0);
+            let stripe = hash21(vec2<f32>(floor(px * 0.33), py)) > 0.78;
+            let bark = select(vec3<f32>(0.84, 0.83, 0.80), vec3<f32>(0.24, 0.23, 0.22), stripe);
+            return vec4<f32>(bark + g * 0.45, 1.0);
+        }
+        return vec4<f32>(vec3<f32>(0.30, 0.22, 0.14) + g * 0.6, 1.0);
     }
-    if (dy >= trunk_h - 1 && dy <= trunk_h + 2) {
+    if (dy >= trunk_h - 2 && dy <= trunk_h + 2) {
         let rad = select(1, 2, dy <= trunk_h);
-        if (dx <= rad && dz <= rad && !(dy == trunk_h + 2 && dx == 1 && dz == 1) && !(dy <= trunk_h && dx == 2 && dz == 2 && (hsh > 0.68))) {
-            let tint = 0.85 + 0.22 * hash21(vec2<f32>(f32(bx) * 2.3 + f32(by), f32(bz) * 1.9));
-            return vec4<f32>(0.22 * tint, 0.49 * tint, 0.14 * tint, 1.0);
+        if (dx <= rad && dz <= rad && !(dy == trunk_h + 2 && dx == 1 && dz == 1)) {
+            let corner_skip = (dy <= trunk_h && dx == 2 && dz == 2 && hash21(vec2<f32>(f32(bx), f32(bz) + f32(by))) > 0.42);
+            if (!corner_skip) {
+                let lf = hash21(vec2<f32>(f32(bx) * 3.1 + f32(by) * 1.7, f32(bz) * 2.3));
+                var leaf = vec3<f32>(0.76, 0.42, 0.12); // amber orange
+                if (hsh < 0.40) {
+                    leaf = vec3<f32>(0.68, 0.21, 0.15); // crimson maple
+                } else if (is_birch) {
+                    leaf = vec3<f32>(0.82, 0.58, 0.18); // golden birch
+                } else if (lf > 0.68) {
+                    leaf = vec3<f32>(0.54, 0.42, 0.16); // warm olive oak
+                }
+                let q = floor(hp * 16.0);
+                let dapple = hash21(q.xz + q.y * 7.3 + f32(bx) * 0.3);
+                let shade = 0.72 + dapple * 0.45;
+                return vec4<f32>(leaf * shade, 1.0);
+            }
         }
     }
     return vec4<f32>(0.0);
 }
 
-// Sky palette tuned in sRGB space (converted to linear before output) matching classic Minecraft daylight.
 fn sky_color_srgb(dir: vec3<f32>, sun_dir: vec3<f32>, time: f32) -> vec3<f32> {
     let elev = clamp(dir.y, -0.2, 1.0);
-    let horizon = vec3<f32>(0.75, 0.85, 1.00);
-    let zenith = vec3<f32>(0.42, 0.62, 0.99);
-    let warm = vec3<f32>(1.00, 0.90, 0.72);
-    var col = mix(horizon, zenith, pow(max(elev, 0.0), 0.48));
+    let horizon = vec3<f32>(0.74, 0.84, 1.00);
+    let zenith = vec3<f32>(0.42, 0.63, 0.99);
+    var col = mix(horizon, zenith, pow(max(elev, 0.0), 0.52));
 
     let sun_dot = max(dot(dir, sun_dir), 0.0);
-    col = mix(col, warm, pow(sun_dot, 8.0) * 0.35);
+    col = mix(col, vec3<f32>(1.00, 0.92, 0.76), pow(sun_dot, 10.0) * 0.32);
 
-    let u_axis = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), sun_dir));
-    let v_axis = cross(sun_dir, u_axis);
-    if (dot(dir, sun_dir) > 0.0) {
-        let sx = dot(dir, u_axis) / max(dot(dir, sun_dir), 0.001);
-        let sy = dot(dir, v_axis) / max(dot(dir, sun_dir), 0.001);
-        if (abs(sx) < 0.055 && abs(sy) < 0.055) {
-            col = vec3<f32>(1.0, 0.98, 0.84);
-        } else if (abs(sx) < 0.095 && abs(sy) < 0.095) {
-            col = mix(col, vec3<f32>(1.0, 0.95, 0.76), 0.38);
-        }
-    }
-
-    if (dir.y > 0.03) {
-        let cloud_t = 60.0 / dir.y;
-        let cp = dir.xz * cloud_t + vec2<f32>(time * 1.1, time * 0.25);
-        let cell = floor(cp / 12.0);
+    if (dir.y > 0.06) {
+        let cloud_t = 55.0 / dir.y;
+        let cp = dir.xz * cloud_t + vec2<f32>(time * 0.9, time * 0.2);
+        let cell = floor(cp / 10.0);
         let cl = fbm(cell * 0.22);
-        if (cl > 0.54 && cloud_t < 900.0) {
-            let fade = smoothstep(0.03, 0.16, dir.y) * (1.0 - smoothstep(260.0, 880.0, cloud_t));
-            col = mix(col, vec3<f32>(0.97, 0.98, 1.0), fade * 0.85);
+        if (cl > 0.55 && cloud_t < 750.0) {
+            let fade = smoothstep(0.06, 0.20, dir.y) * (1.0 - smoothstep(260.0, 740.0, cloud_t));
+            col = mix(col, vec3<f32>(0.97, 0.98, 1.0), fade * 0.80);
         }
     }
     return col;
 }
 
 fn trace_voxel_dir_srgb(dir: vec3<f32>, ro: vec3<f32>, sun_dir: vec3<f32>, time: f32) -> vec3<f32> {
-    let water_lvl = 11.0;
     var cell = floor(ro);
     let step_s = select(vec3<f32>(-1.0), vec3<f32>(1.0), dir >= vec3<f32>(0.0));
     let safe_dir = select(dir, step_s * 1e-5, abs(dir) < vec3<f32>(1e-5));
@@ -199,55 +213,50 @@ fn trace_voxel_dir_srgb(dir: vec3<f32>, ro: vec3<f32>, sun_dir: vec3<f32>, time:
     var hit = false;
     var normal = vec3<f32>(0.0, 1.0, 0.0);
 
-    for (var i = 0; i < 96; i++) {
+    for (var i = 0; i < 84; i++) {
         let bx = i32(cell.x);
         let by = i32(cell.y);
         let bz = i32(cell.z);
         let th = terrain_height(bx, bz);
         let cur_t = min(t_max.x, min(t_max.y, t_max.z));
 
-        if (f32(by) <= water_lvl && by > th) {
-            hit = true;
-            hit_dist = max(cur_t, 0.0);
-            let hp = ro + dir * hit_dist;
-            let refl_dir = normalize(vec3<f32>(dir.x, abs(dir.y), dir.z));
-            let refl = sky_color_srgb(refl_dir, sun_dir, time);
-            let ripple = sin(hp.x * 1.4 + time * 1.4) * cos(hp.z * 1.3 - time * 1.1) * 0.025;
-            let water_base = vec3<f32>(0.16, 0.42, 0.80) + ripple;
-            let fres = clamp(pow(1.0 - max(dot(-dir, vec3<f32>(0.0, 1.0, 0.0)), 0.0), 3.0), 0.16, 0.62);
-            hit_col = mix(water_base, refl, fres);
-            normal = vec3<f32>(0.0, 1.0, 0.0);
-            break;
-        }
-
         if (by <= th) {
             hit = true;
             hit_dist = max(cur_t, 0.0);
             let hp = ro + dir * hit_dist;
-            let g = block_grain(hp);
-            if (by == th && th <= 12) {
-                hit_col = vec3<f32>(0.84, 0.78, 0.56) + g;
-            } else if (by == th && th >= 26) {
-                hit_col = vec3<f32>(0.91, 0.94, 0.97) + g * 0.4;
-            } else if (by == th && normal.y > 0.5) {
-                hit_col = vec3<f32>(0.37, 0.62, 0.22) + g;
-            } else if (by >= th - 2 && th < 24) {
-                hit_col = vec3<f32>(0.48, 0.34, 0.22) + g;
+            let g = texel_grain(hp, normal);
+            let path_center = sin(f32(bz) * 0.08) * 5.0;
+            let on_path = abs(f32(bx) - path_center) < 1.9 + value_noise(vec2<f32>(f32(bx), f32(bz)) * 0.3) * 0.8;
+            let leaf_litter = hash21(vec2<f32>(f32(bx) * 1.7, f32(bz) * 2.9));
+            if (by == th && normal.y > 0.5) {
+                if (on_path) {
+                    // Warm ochre packed dirt path
+                    hit_col = vec3<f32>(0.59, 0.43, 0.25) + g;
+                } else if (leaf_litter > 0.52) {
+                    // Podzol / fallen autumn leaves
+                    hit_col = vec3<f32>(0.50, 0.30, 0.16) + g;
+                } else if (leaf_litter > 0.22) {
+                    // Warm moss/autumn grass
+                    hit_col = vec3<f32>(0.42, 0.44, 0.19) + g;
+                } else {
+                    // Coarse dirt
+                    hit_col = vec3<f32>(0.44, 0.31, 0.20) + g;
+                }
+            } else if (by >= th - 2) {
+                hit_col = vec3<f32>(0.44, 0.30, 0.19) + g;
             } else {
-                hit_col = vec3<f32>(0.46, 0.47, 0.49) + g;
-            }
-            if (by == th && normal.y < 0.5 && th > 12 && th < 26 && fract(hp.y) > 0.72) {
-                hit_col = vec3<f32>(0.34, 0.58, 0.20) + g;
+                hit_col = vec3<f32>(0.45, 0.44, 0.43) + g;
             }
             break;
         }
 
-        if (by > th && by <= th + 9) {
-            let tree = sample_tree(bx, by, bz, th);
+        if (by > th && by <= th + 11) {
+            let hp = ro + dir * max(cur_t, 0.0);
+            let tree = sample_tree(bx, by, bz, hp, normal);
             if (tree.a > 0.5) {
                 hit = true;
                 hit_dist = max(cur_t, 0.0);
-                hit_col = tree.rgb + block_grain(ro + dir * hit_dist) * 0.5;
+                hit_col = tree.rgb;
                 break;
             }
         }
@@ -265,7 +274,7 @@ fn trace_voxel_dir_srgb(dir: vec3<f32>, ro: vec3<f32>, sun_dir: vec3<f32>, time:
             t_max.z += t_delta.z;
             normal = vec3<f32>(0.0, 0.0, -step_s.z);
         }
-        if (cur_t > 108.0) {
+        if (cur_t > 64.0) {
             break;
         }
     }
@@ -277,59 +286,63 @@ fn trace_voxel_dir_srgb(dir: vec3<f32>, ro: vec3<f32>, sun_dir: vec3<f32>, time:
 
     var shade = 1.0;
     if (normal.y < -0.5) {
-        shade = 0.52;
+        shade = 0.55;
     } else if (abs(normal.x) > 0.5) {
-        shade = 0.70;
+        shade = 0.72;
     } else if (abs(normal.z) > 0.5) {
-        shade = 0.82;
+        shade = 0.84;
     }
     let lit = hit_col * shade;
-    let fog = smoothstep(38.0, 102.0, hit_dist);
-    return mix(lit, sky, fog);
+    let fog = smoothstep(18.0, 58.0, hit_dist);
+    return mix(lit, sky * vec3<f32>(0.96, 0.94, 0.90), fog);
 }
 
-fn voxel_pano_linear(uv: vec2<f32>, aspect: f32, time: f32) -> vec3<f32> {
-    let yaw = time * 0.06 + 0.55;
-    let pitch = -0.04 + sin(time * 0.14) * 0.025;
+fn dir_for_uv(uv: vec2<f32>, aspect: f32, yaw: f32, pitch: f32, focal: f32) -> vec3<f32> {
     let ndc = vec2<f32>((uv.x * 2.0 - 1.0) * aspect, 1.0 - uv.y * 2.0);
-    let focal = 1.45;
     let local_d = normalize(vec3<f32>(ndc.x, ndc.y, focal));
-
     let cp = cos(pitch);
     let sp = sin(pitch);
     let cy = cos(yaw);
     let sy = sin(yaw);
-    let rx = local_d.x;
     let ry = local_d.y * cp + local_d.z * sp;
     let rz = -local_d.y * sp + local_d.z * cp;
-    let dir = normalize(vec3<f32>(rx * cy + rz * sy, ry, -rx * sy + rz * cy));
+    return normalize(vec3<f32>(local_d.x * cy + rz * sy, ry, -local_d.x * sy + rz * cy));
+}
 
-    let sun_dir = normalize(vec3<f32>(-0.55, 0.44, 0.70));
-    let ro = vec3<f32>(sin(time * 0.03) * 2.5, 25.5, cos(time * 0.03) * 2.5);
-    let c_srgb = trace_voxel_dir_srgb(dir, ro, sun_dir, time);
+fn voxel_pano_linear(uv: vec2<f32>, aspect: f32, time: f32) -> vec3<f32> {
+    let yaw = time * 0.055 + 0.35;
+    let pitch = -0.02 + sin(time * 0.14) * 0.025;
+    let sun_dir = normalize(vec3<f32>(-0.55, 0.42, 0.72));
+    // Eye-level walk-in vantage inside the autumn woodland clearing.
+    let ro = vec3<f32>(0.5, f32(terrain_height(0, 0)) + 2.6, 0.5);
+
+    // Subtle 3-tap soft blur matching Vanilla's title screen dreamy panorama backdrop.
+    let d0 = dir_for_uv(uv, aspect, yaw, pitch, 1.25);
+    let d1 = dir_for_uv(uv + vec2<f32>(0.0025, 0.0025), aspect, yaw, pitch, 1.25);
+    let d2 = dir_for_uv(uv - vec2<f32>(0.0025, 0.0025), aspect, yaw, pitch, 1.25);
+    let c_srgb = trace_voxel_dir_srgb(d0, ro, sun_dir, time) * 0.50
+        + trace_voxel_dir_srgb(d1, ro, sun_dir, time) * 0.25
+        + trace_voxel_dir_srgb(d2, ro, sun_dir, time) * 0.25;
     return select(c_srgb, srgb_to_linear(c_srgb), IS_SRGB > 0.5);
 }
 
 fn sample_cubemap_pano(uv: vec2<f32>, aspect: f32, time: f32) -> vec3<f32> {
-    let yaw = time * 0.08;
-    let pitch = -0.05 + sin(time * 0.13) * 0.035;
-    let ndc = vec2<f32>((uv.x * 2.0 - 1.0) * aspect, 1.0 - uv.y * 2.0);
-    let local_d = normalize(vec3<f32>(ndc.x, ndc.y, 1.35));
-    let cp = cos(pitch);
-    let sp = sin(pitch);
-    let cy = cos(yaw);
-    let sy = sin(yaw);
-    let ry = local_d.y * cp + local_d.z * sp;
-    let rz = -local_d.y * sp + local_d.z * cp;
-    let dir = normalize(vec3<f32>(local_d.x * cy + rz * sy, ry, -local_d.x * sy + rz * cy));
+    let yaw = time * 0.075;
+    let pitch = -0.04 + sin(time * 0.12) * 0.03;
+    let dir = dir_for_uv(uv, aspect, yaw, pitch, 1.25);
 
-    // Soft classic Minecraft panorama 5-tap blur (t_pano is Rgba8UnormSrgb -> already linear!)
-    let e = 0.012;
-    var c = textureSample(t_pano, s_pano, dir).rgb * 0.40;
-    c += textureSample(t_pano, s_pano, normalize(dir + vec3<f32>(e, 0.0, 0.0))).rgb * 0.15;
-    c += textureSample(t_pano, s_pano, normalize(dir - vec3<f32>(e, 0.0, 0.0))).rgb * 0.15;
-    c += textureSample(t_pano, s_pano, normalize(dir + vec3<f32>(0.0, e, 0.0))).rgb * 0.15;
-    c += textureSample(t_pano, s_pano, normalize(dir - vec3<f32>(0.0, e, 0.0))).rgb * 0.15;
+    // Authentic Minecraft Java panorama soft 9-tap blur (t_pano is Rgba8UnormSrgb -> already linear).
+    let e = 0.011;
+    let d = e * 0.707;
+    var c = textureSample(t_pano, s_pano, dir).rgb * 0.28;
+    c += textureSample(t_pano, s_pano, normalize(dir + vec3<f32>(e, 0.0, 0.0))).rgb * 0.10;
+    c += textureSample(t_pano, s_pano, normalize(dir - vec3<f32>(e, 0.0, 0.0))).rgb * 0.10;
+    c += textureSample(t_pano, s_pano, normalize(dir + vec3<f32>(0.0, e, 0.0))).rgb * 0.10;
+    c += textureSample(t_pano, s_pano, normalize(dir - vec3<f32>(0.0, e, 0.0))).rgb * 0.10;
+    c += textureSample(t_pano, s_pano, normalize(dir + vec3<f32>(d, d, 0.0))).rgb * 0.08;
+    c += textureSample(t_pano, s_pano, normalize(dir + vec3<f32>(-d, d, 0.0))).rgb * 0.08;
+    c += textureSample(t_pano, s_pano, normalize(dir + vec3<f32>(d, -d, 0.0))).rgb * 0.08;
+    c += textureSample(t_pano, s_pano, normalize(dir + vec3<f32>(-d, -d, 0.0))).rgb * 0.08;
     return c;
 }
 
@@ -342,7 +355,7 @@ fn fs_bg(in: BgOut) -> @location(0) vec4<f32> {
     let aspect = sw / sh;
 
     if (mode == 2) {
-        // Authentic darkened tiled Minecraft dirt background (t_dirt is Rgba8UnormSrgb -> already linear!)
+        // Authentic darkened tiled Minecraft dirt background (t_dirt is Rgba8UnormSrgb -> already linear).
         let gui_scale = max(u_bg.extra.x, 1.0);
         let tile_px = 32.0 * gui_scale;
         let py = in.uv.y * sh;
@@ -351,7 +364,6 @@ fn fs_bg(in: BgOut) -> @location(0) vec4<f32> {
         let header_h = u_bg.extra.y;
         let footer_y = u_bg.extra.z;
         let in_band = (py < header_h) || (py > footer_y);
-        // Multiply in linear space (0.06 ≈ sRGB 0.28 list, 0.16 ≈ sRGB 0.44 header/footer)
         var bright = select(0.055, 0.15, in_band);
         if (py >= header_h && py < header_h + 6.0 * gui_scale) {
             let t = (py - header_h) / (6.0 * gui_scale);
@@ -376,7 +388,7 @@ fn fs_bg(in: BgOut) -> @location(0) vec4<f32> {
     }
 
     let dist_c = length((in.uv - vec2<f32>(0.5, 0.5)) * vec2<f32>(1.15, 1.0));
-    let vig = 1.0 - smoothstep(0.42, 1.12, dist_c) * 0.26;
+    let vig = 1.0 - smoothstep(0.45, 1.15, dist_c) * 0.24;
     col = col * vig;
     return vec4<f32>(col, 1.0);
 }
