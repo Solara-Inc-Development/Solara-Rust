@@ -1,47 +1,19 @@
-//! Horizon's design tokens, the one source of truth for the launcher (`launcher/src/theme.rs`),
-//! the game's on-screen keyboard (`horizon-client`'s `ui_theme`) and the website (`tokens.css` in this crate,
-//! generated from [`css`] by `cargo run -p xtask -- tokens`, which the site's build reads from main). Change a value here and all three
-//! follow. The system is described in `docs/design-system.md`.
+//! Solara-Rust's design tokens and icons, shared by the server panel and the game's
+//! pre-resource boot overlays. In-game menus and overlays use the player's own
+//! default vanilla Minecraft font (`fonts: None`); pre-resource screens and headless
+//! PNG chat rendering use the clean-room 5x7 [`bitmap_font`].
 //!
-//! Cool neutrals in two appearances and one violet accent; Geist and Geist Mono, bundled here
-//! under the SIL Open Font License (`fonts/OFL-Geist.txt`). The launcher's night look and its
-//! Bricolage Grotesque are in [`night`]. Colours are `0xRRGGBB`; sizes
-//! are in logical pixels.
+//! Colours are `0xRRGGBB`; sizes are in logical pixels.
 use std::fmt::Write as _;
 use std::time::Duration;
 
-pub const FONT: &str = "Geist";
-pub const MONO: &str = "Geist Mono";
+pub mod bitmap_font;
+pub const FONT: &str = "system-ui";
+pub const MONO: &str = "ui-monospace";
 pub mod glass;
 pub mod night;
 
-/// The launcher's and the website's display face (headings, navigation, buttons, badges only):
-/// Pixelify Sans, bundled under the SIL Open Font License (`fonts/OFL-PixelifySans.txt`).
-pub const PIXEL: &str = "Pixelify Sans";
-
-/// The bundled font files.
-pub mod fonts {
-    pub const GEIST_REGULAR: &[u8] = include_bytes!("../fonts/Geist-Regular.ttf");
-    pub const GEIST_MEDIUM: &[u8] = include_bytes!("../fonts/Geist-Medium.ttf");
-    pub const GEIST_SEMIBOLD: &[u8] = include_bytes!("../fonts/Geist-SemiBold.ttf");
-    pub const GEIST_MONO: &[u8] = include_bytes!("../fonts/GeistMono-Regular.ttf");
-    pub const PIXEL_MEDIUM: &[u8] = include_bytes!("../fonts/PixelifySans-Medium.ttf");
-    pub const PIXEL_SEMIBOLD: &[u8] = include_bytes!("../fonts/PixelifySans-SemiBold.ttf");
-    pub const PIXEL_BOLD: &[u8] = include_bytes!("../fonts/PixelifySans-Bold.ttf");
-    /// [`crate::night`]'s faces, cut from upstream's variable font by `tools/bake_bricolage.py`.
-    pub const BRICOLAGE_REGULAR: &[u8] = include_bytes!("../fonts/BricolageGrotesque-Regular.ttf");
-    pub const BRICOLAGE_MEDIUM: &[u8] = include_bytes!("../fonts/BricolageGrotesque-Medium.ttf");
-    pub const BRICOLAGE_SEMIBOLD: &[u8] =
-        include_bytes!("../fonts/BricolageGrotesque-SemiBold.ttf");
-    pub const BRICOLAGE_BOLD: &[u8] = include_bytes!("../fonts/BricolageGrotesque-Bold.ttf");
-    pub const BRICOLAGE_DISPLAY_BOLD: &[u8] =
-        include_bytes!("../fonts/BricolageGrotesqueDisplay-Bold.ttf");
-    /// The glass look's headings ([`crate::glass`]): SemiBold at optical sizes 56 and 28.
-    pub const BRICOLAGE_DISPLAY_SEMIBOLD: &[u8] =
-        include_bytes!("../fonts/BricolageGrotesqueDisplay-SemiBold.ttf");
-    pub const BRICOLAGE_HEADING_SEMIBOLD: &[u8] =
-        include_bytes!("../fonts/BricolageGrotesqueHeading-SemiBold.ttf");
-}
+pub const PIXEL: &str = "Solara Pixel";
 
 /// The glass look's icons: Hugeicons' free set (MIT, `icons/glass/LICENSE-hugeicons.txt`), the
 /// ones the mockup uses, 24 unit outlines stroked 1.6 in `currentColor`, by Hugeicons' name

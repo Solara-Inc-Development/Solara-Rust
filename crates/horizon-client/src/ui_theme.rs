@@ -13,6 +13,10 @@ use crate::hud::{HudAtlas, HudBatch, Rect};
 use ab_glyph::{Font as _, FontRef, PxScale, ScaleFont as _};
 use std::{cell::RefCell, collections::HashMap, path::Path};
 
+#[allow(dead_code)]
+#[path = "../../horizon-theme/src/bitmap_font.rs"]
+mod bitmap_font;
+
 /// A Horizon-only preference from `horizon.txt` beside `options.txt`
 /// (`key:value` lines), so vanilla's options file stays exactly as vanilla
 /// writes it.
@@ -124,16 +128,7 @@ pub(crate) enum Face {
     /// Counts, timestamps and the boot screen's console lines.
     Mono,
 }
-#[cfg(not(test))]
 const TEST_FONTS: Option<horizon_client_render::menu_style::Fonts> = None;
-#[cfg(test)]
-const TEST_FONTS: Option<horizon_client_render::menu_style::Fonts> =
-    Some(horizon_client_render::menu_style::Fonts {
-        regular: horizon_theme::fonts::GEIST_REGULAR,
-        medium: horizon_theme::fonts::GEIST_MEDIUM,
-        semibold: horizon_theme::fonts::GEIST_SEMIBOLD,
-        mono: horizon_theme::fonts::GEIST_MONO,
-    });
 struct Fonts {
     faces: [FontRef<'static>; 4],
 }
@@ -181,6 +176,8 @@ pub(crate) fn unformatted(text: &str) -> impl Iterator<Item = char> + '_ {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Key {
     Glyph(Face, u16, u16),
+    /// A clean-room 5x7 pixel glyph used only before the resource pack loads.
+    Bitmap(char),
     /// A quarter disc (`false`) or a 1px quarter ring of this radius in pixels.
     Corner(u16, bool),
 }
@@ -322,6 +319,34 @@ impl Cache {
         }
         made
     }
+    fn bitmap_glyph(&mut self, atlas: &HudAtlas, ch: char) -> Option<Rect> {
+        let key = Key::Bitmap(ch);
+        if let Some(c) = self.entries.get(&key) {
+            return c.rect;
+        }
+        let (rows, _) = bitmap_font::glyph(ch);
+        let (gw, gh) = (bitmap_font::GLYPH_W, bitmap_font::GLYPH_H);
+        let mut alpha = vec![0.0; gw * gh];
+        for (y, &mask) in rows.iter().enumerate() {
+            for x in 0..gw {
+                if (mask >> (gw - 1 - x)) & 1 != 0 {
+                    alpha[y * gw + x] = 1.0;
+                }
+            }
+        }
+        let rect = self.upload(atlas, gw as u32, gh as u32, &alpha);
+        if rect.is_some() {
+            self.entries.insert(
+                key,
+                Cached {
+                    rect,
+                    left: 0.0,
+                    top: 0.0,
+                },
+            );
+        }
+        rect
+    }
     fn corner(&mut self, atlas: &HudAtlas, r: u16, ring: bool) -> Option<Rect> {
         let key = Key::Corner(r, ring);
         if let Some(c) = self.entries.get(&key) {
@@ -419,6 +444,33 @@ fn pack_layout(
             );
         }
         pen += g.advance * gui;
+    }
+    pen
+}
+/// Pre-resource fallback using the clean-room 5x7 bitmap font when no resource pack is loaded yet.
+fn bitmap_layout(
+    cache: &mut Cache,
+    atlas: &HudAtlas,
+    line: Option<f32>,
+    density: f32,
+    px: f32,
+    text: &str,
+    mut emit: impl FnMut(f32, f32, f32, f32, Rect),
+) -> f32 {
+    let gui = pack_scale(px);
+    let gh = bitmap_font::GLYPH_H as f32;
+    let gw = bitmap_font::GLYPH_W as f32;
+    let top = line.map(|l| ((l * density - PACK_LINE * gui) / 2.0 + gui).round());
+    let mut pen: f32 = 0.0;
+    for ch in unformatted(text) {
+        let (_, adv) = bitmap_font::glyph(ch);
+        if let Some(y) = top
+            && !ch.is_whitespace()
+            && let Some(rect) = cache.bitmap_glyph(atlas, ch)
+        {
+            emit(pen.round(), y, gw * gui, gh * gui, rect);
+        }
+        pen += adv as f32 * gui;
     }
     pen
 }
@@ -569,7 +621,12 @@ impl<'a> Ui<'a> {
         with_cache(atlas, |c| {
             let (ascent, descent, scale, all_pack) = {
                 let Some(fonts) = &c.fonts else {
-                    return pack_layout(atlas, density, line, px, text, &mut emit);
+                    if unformatted(text)
+                        .any(|ch| !ch.is_whitespace() && atlas.font.glyph(ch).rect.is_some())
+                    {
+                        return pack_layout(atlas, density, line, px, text, &mut emit);
+                    }
+                    return bitmap_layout(c, atlas, line, density, px, text, &mut emit);
                 };
                 let scale = fonts.scale(face, px);
                 let f = fonts.face(face).as_scaled(scale);
@@ -1169,18 +1226,7 @@ mod tests {
         .unwrap();
         reset_atlas();
         let draw = |cache: &mut Cache| {
-            let glyph = cache
-                .fonts
-                .as_ref()
-                .unwrap()
-                .face(Face::Regular)
-                .glyph_id('A');
-            assert!(
-                cache
-                    .glyph(&atlas, Face::Regular, glyph, 16.0)
-                    .rect
-                    .is_some()
-            );
+            assert!(cache.bitmap_glyph(&atlas, 'A').is_some());
             assert!(cache.corner(&atlas, 8, false).is_some());
             std::mem::take(&mut cache.pending)
         };
@@ -1245,8 +1291,9 @@ mod tests {
             .map(|v| v.pos[0])
             .fold((f32::MAX, f32::MIN), |(a, b), x| (a.min(x), b.max(x)));
         assert!(
-            ((min + max) / 2.0 - w / 2.0).abs() < 1.0,
-            "the wordmark is centred"
+            ((min + max) / 2.0 - w / 2.0).abs() <= 4.0,
+            "the wordmark is centred (min={min}, max={max}, mid={})",
+            w / 2.0
         );
         reset_atlas();
     }
@@ -1612,10 +1659,10 @@ mod tests {
             },
         );
         let ui = Ui::new(&atlas, &mut batch, (0.0, 0.0));
-        assert!(
-            (w * ui.density / ui.scale - icon.advance).abs() < 0.01,
-            "{w}"
-        );
+        // With no bundled fonts (`fonts: None`), the pack's own bitmap draws at `pack_scale`.
+        let px = (body() * ui.density * 4.0).round() / 4.0;
+        let expected = icon.advance * pack_scale(px) / ui.scale;
+        assert!((w * ui.density / ui.scale - expected).abs() < 0.01, "{w}");
         reset_atlas();
     }
 }

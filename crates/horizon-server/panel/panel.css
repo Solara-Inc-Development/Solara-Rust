@@ -1,11 +1,4 @@
-/* The Horizon server panel, in the launcher's Glass look (docs/design-system.md, Glass). The colours are
-   horizon-theme's `--glass-*` and night-sky tokens (crates/horizon-theme/tokens.css); dark by default, the
-   dawn when the system asks for light. */
-@font-face { font-family: "Geist"; font-weight: 400; font-display: swap; src: local("Geist"), url("/fonts/Geist-Regular.ttf") format("truetype"); }
-@font-face { font-family: "Geist"; font-weight: 500; font-display: swap; src: local("Geist Medium"), url("/fonts/Geist-Medium.ttf") format("truetype"); }
-@font-face { font-family: "Geist"; font-weight: 600; font-display: swap; src: local("Geist SemiBold"), url("/fonts/Geist-SemiBold.ttf") format("truetype"); }
-@font-face { font-family: "Geist Mono"; font-weight: 400; font-display: swap; src: local("Geist Mono"), url("/fonts/GeistMono-Regular.ttf") format("truetype"); }
-@font-face { font-family: "Bricolage Grotesque Heading"; font-weight: 600; font-display: swap; src: url("/fonts/BricolageGrotesqueHeading-SemiBold.ttf") format("truetype"); }
+/* Solara-Rust server panel — crisp system UI fonts (zero bundled Horizon fonts). */
 
 :root {
   --accent: #6b4bff;
@@ -31,9 +24,9 @@
   --well: rgba(6, 5, 16, 0.82);
   --sky-0: #07061a; --sky-1: #140f38; --sky-2: #2a1656; --sky-3: #5b2a78; --sky-4: #b0477d; --sky-5: #f08a5d;
   --ridge-far: #2a1a55; --ridge-mid: #1c1240; --ridge-near: #110b2a;
-  --font: "Geist", ui-sans-serif, system-ui, sans-serif;
-  --mono: "Geist Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
-  --heading: "Bricolage Grotesque Heading", "Geist", ui-sans-serif, sans-serif;
+  --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --heading: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --blur: 24px;
   --r-panel: 20px;
   --r-menu: 16px;

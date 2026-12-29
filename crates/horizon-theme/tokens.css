@@ -60,10 +60,10 @@
   --glass-danger: #ff8a8a;
   --glass-plate: rgba(78, 76, 95, 0.267);
   --glass-blur: 24px;
-  --font: "Geist", ui-sans-serif, system-ui, sans-serif;
-  --mono: "Geist Mono", ui-monospace, monospace;
-  --pixel: "Pixelify Sans", "Geist", ui-sans-serif, sans-serif;
-  --night-font: "Bricolage Grotesque", "Geist", ui-sans-serif, sans-serif;
+  --font: "system-ui", ui-sans-serif, system-ui, sans-serif;
+  --mono: "ui-monospace", ui-monospace, monospace;
+  --pixel: "Solara Pixel", "system-ui", ui-sans-serif, sans-serif;
+  --night-font: "Bricolage Grotesque", "system-ui", ui-sans-serif, sans-serif;
   --night-display-font: "Bricolage Grotesque Display", "Bricolage Grotesque", ui-sans-serif, sans-serif;
   --block-outline: 2px;
   --block-bevel: 2px;

@@ -380,7 +380,7 @@ fn archive_fonts_keep_lazy_unihex_on_the_open_reload_snapshot() {
             ("assets/demo/font/nested/bitmap.json", br#"{"providers":[{"type":"bitmap","file":"demo:font/sheet.png","ascent":7,"chars":["a"]}]}"#),
             ("assets/demo/font/hex.json", br#"{"providers":[{"type":"unihex","hex_file":"demo:font/unifont.zip"}]}"#),
             ("assets/demo/font/type.json", br#"{"providers":[{"type":"ttf","file":"demo:mono.ttf","size":11}]}"#),
-            ("assets/demo/font/mono.ttf", horizon_theme::fonts::GEIST_MONO),
+            ("assets/demo/font/mono.ttf", include_bytes!("test_fixtures/space-grotesk-test.ttf")),
             ("assets/demo/font/unifont.zip", unifont.as_slice()),
             ("assets/demo/textures/font/sheet.png", image.as_slice()),
         ] {
@@ -442,7 +442,7 @@ fn server_metrics_preserve_bitmap_true_type_and_unihex_advances() {
             ("assets/minecraft/font/alt.json", ttf),
             (
                 "assets/minecraft/font/mono.ttf",
-                horizon_theme::fonts::GEIST_MONO,
+                include_bytes!("test_fixtures/space-grotesk-test.ttf"),
             ),
             ("assets/minecraft/textures/font/a.png", &sheet),
         ],
@@ -487,7 +487,7 @@ fn true_type_glyphs_are_rasterized_at_the_provider_size() {
             ("assets/minecraft/font/default.json", def),
             (
                 "assets/minecraft/font/mono.ttf",
-                horizon_theme::fonts::GEIST_MONO,
+                include_bytes!("test_fixtures/space-grotesk-test.ttf"),
             ),
         ],
     );
@@ -530,7 +530,7 @@ fn a_true_type_glyph_too_big_for_the_atlas_is_refused_before_it_is_drawn() {
             ("assets/minecraft/font/default.json", def),
             (
                 "assets/minecraft/font/mono.ttf",
-                horizon_theme::fonts::GEIST_MONO,
+                include_bytes!("test_fixtures/space-grotesk-test.ttf"),
             ),
         ],
     );
@@ -1519,8 +1519,8 @@ fn off_atlas_sheet_with_non_multiple_width_and_padding_extracts_exact_cells() {
 
 #[test]
 fn true_type_shared_glyph_keeps_first_codepoint_only() {
-    let raw = ab_glyph::FontVec::try_from_vec(horizon_theme::fonts::GEIST_MONO.to_vec()).unwrap();
-    // In GeistMono, U+00B5 ('µ') and U+03BC ('μ') share one GlyphId; `codepoint_ids()`
+    let raw = ab_glyph::FontVec::try_from_vec(include_bytes!("test_fixtures/space-grotesk-test.ttf").to_vec()).unwrap();
+    // In space-grotesk-test.ttf, U+00B5 ('µ') and U+03BC ('μ') share one GlyphId; `codepoint_ids()`
     // yields only the first codepoint per GlyphId (U+00B5).
     let shared = raw.glyph_id('\u{00b5}');
     assert_ne!(shared.0, 0);
@@ -1533,7 +1533,7 @@ fn true_type_shared_glyph_keeps_first_codepoint_only() {
             ("assets/minecraft/font/default.json", def),
             (
                 "assets/minecraft/font/mono.ttf",
-                horizon_theme::fonts::GEIST_MONO,
+                include_bytes!("test_fixtures/space-grotesk-test.ttf"),
             ),
         ],
     );
@@ -1558,7 +1558,7 @@ fn true_type_shared_glyph_keeps_first_codepoint_only() {
             ("assets/minecraft/font/default.json", skipped_def),
             (
                 "assets/minecraft/font/mono.ttf",
-                horizon_theme::fonts::GEIST_MONO,
+                include_bytes!("test_fixtures/space-grotesk-test.ttf"),
             ),
         ],
     );
@@ -1579,7 +1579,7 @@ fn oversized_true_type_glyph_falls_through_to_following_bitmap_provider() {
             ("assets/minecraft/font/default.json", oversized_def),
             (
                 "assets/minecraft/font/mono.ttf",
-                horizon_theme::fonts::GEIST_MONO,
+                include_bytes!("test_fixtures/space-grotesk-test.ttf"),
             ),
             ("assets/minecraft/textures/font/fallback.png", &sheet),
         ],
@@ -1645,7 +1645,7 @@ fn oversized_true_type_glyph_falls_through_to_following_bitmap_provider() {
             ("assets/minecraft/font/default.json", fitting_def),
             (
                 "assets/minecraft/font/mono.ttf",
-                horizon_theme::fonts::GEIST_MONO,
+                include_bytes!("test_fixtures/space-grotesk-test.ttf"),
             ),
             ("assets/minecraft/textures/font/fallback.png", &sheet),
         ],
@@ -1708,7 +1708,7 @@ fn oversized_true_type_glyph_falls_through_to_following_bitmap_provider() {
             ("assets/minecraft/font/default.json", fishy_def),
             (
                 "assets/minecraft/font/mono.ttf",
-                horizon_theme::fonts::GEIST_MONO,
+                include_bytes!("test_fixtures/space-grotesk-test.ttf"),
             ),
         ],
     );
@@ -1765,13 +1765,13 @@ fn true_type_canonical_table_matches_codepoint_ids_and_is_compact() {
     let cases: [(&str, &[u8], &str, &[char]); 2] = [
         (
             "ttf-compact-mono",
-            horizon_theme::fonts::GEIST_MONO,
+            include_bytes!("test_fixtures/space-grotesk-test.ttf"),
             r#"{"type":"ttf","file":"minecraft:font.ttf","size":11}"#,
             &[],
         ),
         (
             "ttf-compact-bricolage",
-            horizon_theme::fonts::BRICOLAGE_REGULAR,
+            include_bytes!("test_fixtures/dm-sans-test.ttf"),
             r#"{"type":"ttf","file":"minecraft:font.ttf","size":11,"skip":["A","z","\u00b5"]}"#,
             &['A', 'z', '\u{00b5}'],
         ),

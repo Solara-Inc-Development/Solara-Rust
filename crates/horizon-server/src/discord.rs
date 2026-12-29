@@ -1,10 +1,9 @@
 //! `[discord]`: the server's chat, joins, leaves and deaths posted to a Discord channel through a webhook
 //! (docs/hosting.md). Only outgoing HTTPS to Discord; nothing listens. Lines are batched for 2 s, drawn as
-//! one picture of the in-game chat's text (Pixelify Sans, SIL OFL, from horizon-theme: no Mojang asset), and
+//! one picture using Solara-Rust's clean-room 5x7 pixel bitmap font (`horizon-theme::bitmap_font`), and
 //! posted at most every 2 s. Nothing posted can ping: `allowed_mentions` is empty and every `@` is defused.
 
 use crate::api::Shared;
-use ab_glyph::{Font, FontRef, PxScale, ScaleFont, point};
 use horizon_server_launch::config::Discord;
 use serde_json::{Value, json};
 use std::{
@@ -39,7 +38,6 @@ fn forward(shared: &Shared, settings: &Discord) {
         .timeout(Duration::from_secs(20))
         .user_agent(concat!("horizon-server/", env!("CARGO_PKG_VERSION")))
         .build();
-    let font = FontRef::try_from_slice(FONT).expect("the bundled font parses");
     let mut glyphs = HashMap::new();
     let mut cursor = shared.events.lock().unwrap().after(u64::MAX, &wanted).0;
     let (mut pending, mut skipped, mut since) = (Vec::new(), 0, None::<Instant>);
@@ -75,7 +73,6 @@ fn forward(shared: &Shared, settings: &Discord) {
             &agent,
             settings.webhook.trim(),
             &pending,
-            &font,
             &mut glyphs,
             &mut limiter,
         ) {
@@ -250,11 +247,10 @@ fn post(
     agent: &ureq::Agent,
     webhook: &str,
     lines: &[Line],
-    font: &FontRef,
     glyphs: &mut HashMap<char, Glyph>,
     limiter: &mut Limiter,
 ) -> Result<(), Failure> {
-    let picture = render(lines, font, glyphs);
+    let picture = render(lines, glyphs);
     let payload = payload(lines, picture.is_some());
     let (content_type, body) = match &picture {
         Some(png) => {
@@ -347,16 +343,9 @@ fn truncate(text: &str, max: usize) -> String {
     }
 }
 
-// Drawing, in the picture's pixels: `U` per pixel of the game's GUI (GUI scale 2, like a 1080p window).
-static FONT: &[u8] = include_bytes!("../../horizon-theme/fonts/PixelifySans-Medium.ttf");
+// Drawing, in the picture's pixels: `U` per pixel of the clean-room 5x7 bitmap font.
 const U: usize = 2;
-/// Font units per pixel of Pixelify Sans's grid, which starts 60 units right of the origin and 12 below the
-/// baseline. Drawn at `U` picture pixels per grid square, so its half-square accents keep their shape.
-const GRID: f32 = 89.2;
-const FONT_PX: f32 = U as f32 * 1000.0 / GRID;
-/// Room for accents above capitals (vanilla squeezes them into 9 pixels).
-const LINE_H: usize = 12 * U;
-const BASELINE: f32 = (10 * U) as f32;
+const LINE_H: usize = (horizon_theme::bitmap_font::GLYPH_H + 3) * U;
 const PAD: usize = 2 * U;
 /// Vanilla's default chat width.
 const WIDTH: usize = 320 * U;
@@ -366,35 +355,30 @@ struct Glyph {
     pixels: Vec<(usize, usize)>,
 }
 
-fn glyph<'a>(font: &FontRef, glyphs: &'a mut HashMap<char, Glyph>, c: char) -> &'a Glyph {
+fn glyph<'a>(glyphs: &'a mut HashMap<char, Glyph>, c: char) -> &'a Glyph {
     glyphs.entry(c).or_insert_with(|| {
-        let id = font.glyph_id(c);
-        let advance = font.as_scaled(PxScale::from(FONT_PX)).h_advance(id).round() as usize;
+        let (rows, adv) = horizon_theme::bitmap_font::glyph(c);
         let mut pixels = Vec::new();
-        if let Some(outline) = font.outline_glyph(id.with_scale_and_position(
-            FONT_PX,
-            point(
-                U as f32 * (1.0 - 60.0 / GRID),
-                BASELINE - U as f32 * 12.0 / GRID,
-            ),
-        )) {
-            let at = outline.px_bounds().min;
-            outline.draw(|x, y, coverage| {
-                let (x, y) = (at.x as i32 + x as i32, at.y as i32 + y as i32);
-                if coverage >= 0.5 && x >= 0 && (0..LINE_H as i32).contains(&y) {
-                    pixels.push((x as usize, y as usize));
+        for (gy, &mask) in rows.iter().enumerate() {
+            for gx in 0..horizon_theme::bitmap_font::GLYPH_W {
+                if (mask >> (horizon_theme::bitmap_font::GLYPH_W - 1 - gx)) & 1 != 0 {
+                    for dy in 0..U {
+                        for dx in 0..U {
+                            pixels.push((gx * U + dx, (gy + 1) * U + dy));
+                        }
+                    }
                 }
-            });
+            }
         }
         Glyph {
-            advance: advance.max(1),
+            advance: adv * U,
             pixels,
         }
     })
 }
 
 /// The lines as an RGBA PNG on a transparent ground: wrapped at the chat's width, each glyph over its shadow.
-fn render(lines: &[Line], font: &FontRef, glyphs: &mut HashMap<char, Glyph>) -> Option<Vec<u8>> {
+fn render(lines: &[Line], glyphs: &mut HashMap<char, Glyph>) -> Option<Vec<u8>> {
     // Wrap into rows of (char, colour, bold, x), breaking at the last space when one fits.
     let mut rows: Vec<Vec<(char, u32, bool, usize)>> = Vec::new();
     for line in lines {
@@ -402,7 +386,7 @@ fn render(lines: &[Line], font: &FontRef, glyphs: &mut HashMap<char, Glyph>) -> 
         let mut x = 0;
         for run in &line.runs {
             for c in run.text.chars().filter(|c| !c.is_control()) {
-                let advance = glyph(font, glyphs, c).advance + U * usize::from(run.bold);
+                let advance = glyph(glyphs, c).advance + U * usize::from(run.bold);
                 if x + advance > WIDTH && !row.is_empty() {
                     let cut = row
                         .iter()
@@ -416,7 +400,7 @@ fn render(lines: &[Line], font: &FontRef, glyphs: &mut HashMap<char, Glyph>) -> 
                         .map(|(c, k, b, gx)| (c, k, b, gx - shift))
                         .collect();
                     x = row.last().map_or(0, |g| {
-                        g.3 + glyph(font, glyphs, g.0).advance + U * usize::from(g.2)
+                        g.3 + glyph(glyphs, g.0).advance + U * usize::from(g.2)
                     });
                 }
                 row.push((c, run.color, run.bold, x));
@@ -427,10 +411,7 @@ fn render(lines: &[Line], font: &FontRef, glyphs: &mut HashMap<char, Glyph>) -> 
     }
     let used = rows
         .iter()
-        .filter_map(|r| {
-            r.last()
-                .map(|g| g.3 + glyph(font, glyphs, g.0).advance + 2 * U)
-        })
+        .filter_map(|r| r.last().map(|g| g.3 + glyph(glyphs, g.0).advance + 2 * U))
         .max()
         .unwrap_or(1);
     let (w, h) = (used + 2 * PAD, rows.len() * LINE_H + 2 * PAD);
@@ -440,7 +421,7 @@ fn render(lines: &[Line], font: &FontRef, glyphs: &mut HashMap<char, Glyph>) -> 
         for &(c, color, bold, gx) in row {
             let shadow = (color & 0xFC_FC_FC) >> 2;
             for (offset, k) in [(U, shadow), (0, color)] {
-                for &(px, py) in &glyph(font, glyphs, c).pixels {
+                for &(px, py) in &glyph(glyphs, c).pixels {
                     for b in 0..=usize::from(bold) {
                         let (x, y) = (
                             PAD + gx + px + offset + b * U,
@@ -568,18 +549,17 @@ mod tests {
 
     #[test]
     fn the_picture_is_the_chat_box() {
-        let font = FontRef::try_from_slice(FONT).unwrap();
         let mut glyphs = HashMap::new();
         let line = |m: &str| {
             Line::from_event(&json!({"type": "chat", "name": "Kim0", "message": m})).unwrap()
         };
-        let png = render(&[line("hi"), line("§ahello there")], &font, &mut glyphs).unwrap();
+        let png = render(&[line("hi"), line("§ahello there")], &mut glyphs).unwrap();
         let decoder = png::Decoder::new(std::io::Cursor::new(&png));
         let info = decoder.read_info().unwrap().info().clone();
         assert_eq!(info.height as usize, 2 * LINE_H + 2 * PAD);
         assert!(info.width as usize > 20 * U && (info.width as usize) < WIDTH + 2 * PAD + 2 * U);
         // A long message wraps at the chat's width instead of making a wider picture.
-        let long = render(&[line(&"word ".repeat(80))], &font, &mut glyphs).unwrap();
+        let long = render(&[line(&"word ".repeat(80))], &mut glyphs).unwrap();
         let info = png::Decoder::new(std::io::Cursor::new(&long))
             .read_info()
             .unwrap()
@@ -588,7 +568,7 @@ mod tests {
         assert!(info.width as usize <= WIDTH + 2 * PAD + 2 * U);
         assert!(info.height as usize > 3 * LINE_H);
         // Glyphs are crisp pixels: an `l` is drawn, inside its line.
-        assert!(!glyph(&font, &mut glyphs, 'l').pixels.is_empty());
+        assert!(!glyph(&mut glyphs, 'l').pixels.is_empty());
     }
 
     #[test]
