@@ -34,12 +34,13 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: solara-rust-exporters
+          cache-on-failure: true
       - name: Build horizon-prepare
         run: cargo build --release --locked -p horizon-prepare --bin horizon-prepare
       - name: Fetch pinned 26.4.1 jars locally (never committed or uploaded)
         run: |
           python3 - <<'PY'
-          import hashlib, json, os, pathlib, urllib.request, zipfile
+          import hashlib, json, pathlib, urllib.request, zipfile
           from concurrent.futures import ThreadPoolExecutor
 
           lock = json.loads(pathlib.Path("research-lock.json").read_text())["minecraft"]
@@ -96,7 +97,6 @@ jobs:
               art = lib.get("downloads", {}).get("artifact")
               if not art:
                   return
-              # Skip platform-excluded libs if rules disallow linux
               out = dest / "libraries/client" / art["path"]
               if out.exists() and sha1(out.read_bytes()) == art["sha1"]:
                   return
@@ -139,6 +139,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: solara-rust-wasm-std
+          cache-on-failure: true
       - name: Build horizon-wasm-std.wasm
         run: |
           mkdir -p wasm-std
@@ -151,7 +152,7 @@ jobs:
           retention-days: 3
 
   build:
-    name: Build ${{ matrix.platform }}
+    name: Build ${{ matrix.product }} (${{ matrix.platform }})
     needs: [exporters, wasm-std]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
@@ -159,17 +160,31 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: linux-x86_64
+          - product: solara-client
+            platform: linux-x86_64
             os: ubuntu-24.04
             exe: ''
             archive_ext: tar.gz
-          - platform: windows-x86_64
+          - product: solara-client
+            platform: windows-x86_64
+            os: windows-latest
+            exe: '.exe'
+            archive_ext: zip
+          - product: solara-server
+            platform: linux-x86_64
+            os: ubuntu-24.04
+            exe: ''
+            archive_ext: tar.gz
+          - product: solara-server
+            platform: windows-x86_64
             os: windows-latest
             exe: '.exe'
             archive_ext: zip
     env:
       HORIZON_VERSION: ${{ github.event.inputs.tag || github.ref_name }}
       CARGO_BUILD_JOBS: '4'
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -177,10 +192,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: solara-rust-${{ matrix.platform }}
+          shared-key: solara-rust-${{ matrix.product }}-${{ matrix.platform }}
           cache-on-failure: true
       - name: Install Linux desktop dependencies
         if: matrix.platform == 'linux-x86_64'
+        env:
+          DEBIAN_FRONTEND: noninteractive
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
@@ -194,10 +211,16 @@ jobs:
         with:
           name: wasm-std
           path: target/release
-      - name: Build client, ctl, prepare, and server binaries
+      - name: Build and package solara-client
+        if: matrix.product == 'solara-client'
         shell: bash
         run: |
           set -euo pipefail
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          PLAT="${{ matrix.platform }}"
+          EXT="${{ matrix.archive_ext }}"
+          CLIENT_DIR="solara-client-${TAG}-${PLAT}"
+
           cargo build --release --locked \
             -p horizon-official --bin horizon-official \
             -p horizon-ctl --bin horizon-ctl \
@@ -206,37 +229,49 @@ jobs:
           cp -f "target/release/horizon-official${{ matrix.exe }}" "target/release/horizon-client${{ matrix.exe }}"
           "./target/release/horizon-client${{ matrix.exe }}" --launch-api
           "./target/release/horizon-prepare${{ matrix.exe }}" --launch-api
-      - name: Package solara-client & solara-server archives
-        shell: bash
-        run: |
-          set -euo pipefail
-          TAG="${{ github.event.inputs.tag || github.ref_name }}"
-          PLAT="${{ matrix.platform }}"
-          EXT="${{ matrix.archive_ext }}"
-          CLIENT_DIR="solara-client-${TAG}-${PLAT}"
-          SERVER_DIR="solara-server-${TAG}-${PLAT}"
 
           cargo run --locked -p xtask -- package "target/release/horizon-client${{ matrix.exe }}" "dist/${CLIENT_DIR}"
           if [[ "$PLAT" == "windows-x86_64" ]]; then
             python tools/ci/fetch_dxc.py "dist/${CLIENT_DIR}"
           fi
 
-          cargo build --release --locked -p horizon-game --no-default-features --bin horizon-client
+          mkdir -p out
+          cd dist
+          if [[ "$EXT" == "tar.gz" ]]; then
+            tar czf "../out/${CLIENT_DIR}.tar.gz" "${CLIENT_DIR}"
+          else
+            7z a -tzip "../out/${CLIENT_DIR}.zip" "${CLIENT_DIR}" > /dev/null
+          fi
+          ls -lh ../out
+      - name: Build and package solara-server
+        if: matrix.product == 'solara-server'
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          PLAT="${{ matrix.platform }}"
+          EXT="${{ matrix.archive_ext }}"
+          SERVER_DIR="solara-server-${TAG}-${PLAT}"
+
+          cargo build --release --locked \
+            -p horizon-game --no-default-features --bin horizon-client \
+            -p horizon-prepare --bin horizon-prepare \
+            -p horizon-server --bin horizon-server
+          "./target/release/horizon-prepare${{ matrix.exe }}" --launch-api
+
           cargo run --locked -p xtask -- package-server "target/release/horizon-client${{ matrix.exe }}" "dist/${SERVER_DIR}"
 
           mkdir -p out
           cd dist
           if [[ "$EXT" == "tar.gz" ]]; then
-            tar czf "../out/${CLIENT_DIR}.tar.gz" "${CLIENT_DIR}"
             tar czf "../out/${SERVER_DIR}.tar.gz" "${SERVER_DIR}"
           else
-            7z a -tzip "../out/${CLIENT_DIR}.zip" "${CLIENT_DIR}" > /dev/null
             7z a -tzip "../out/${SERVER_DIR}.zip" "${SERVER_DIR}" > /dev/null
           fi
           ls -lh ../out
       - uses: actions/upload-artifact@v4
         with:
-          name: dist-${{ matrix.platform }}
+          name: dist-${{ matrix.product }}-${{ matrix.platform }}
           path: out/
           if-no-files-found: error
           retention-days: 7
@@ -249,12 +284,22 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: dist-linux-x86_64
+          name: dist-solara-client-linux-x86_64
           path: release-assets
           merge-multiple: true
       - uses: actions/download-artifact@v4
         with:
-          name: dist-windows-x86_64
+          name: dist-solara-client-windows-x86_64
+          path: release-assets
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist-solara-server-linux-x86_64
+          path: release-assets
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist-solara-server-windows-x86_64
           path: release-assets
           merge-multiple: true
       - name: Generate SHA256SUMS.txt
