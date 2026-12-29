@@ -190,6 +190,7 @@ pub use horizon_server_files as server;
 pub mod controller_notice;
 pub mod server_packs;
 pub mod shadows;
+pub mod solara_splashes;
 pub mod spawn_chunk_order;
 pub mod spear;
 pub mod spectator_menu;

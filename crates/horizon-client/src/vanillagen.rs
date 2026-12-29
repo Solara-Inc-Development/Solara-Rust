@@ -1180,7 +1180,10 @@ pub fn shared_data_with(
     let started = std::time::Instant::now();
     let modified = biome_modifiers_over_packs(dir, overrides);
     let data = GeneratorData::load_with(dir, registry, modified.as_ref().unwrap_or(overrides))?;
-    log::info!("Solara-Rust: worldgen data loaded in {:?}", started.elapsed());
+    log::info!(
+        "Solara-Rust: worldgen data loaded in {:?}",
+        started.elapsed()
+    );
     for warning in data.warnings() {
         log::warn!("Solara-Rust: data pack worldgen: {warning}");
     }

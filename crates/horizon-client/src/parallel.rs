@@ -363,7 +363,9 @@ fn try_pool() -> Option<&'static rayon::ThreadPool> {
                     horizon_threads::release_if_asked();
                 })
                 .build()
-                .inspect_err(|e| log::warn!("Solara-Rust: the tick's helper threads didn't start: {e}"))
+                .inspect_err(|e| {
+                    log::warn!("Solara-Rust: the tick's helper threads didn't start: {e}")
+                })
                 .ok()
         })
         .as_ref();

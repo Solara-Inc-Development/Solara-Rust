@@ -412,7 +412,9 @@ pub fn horizon_records(root: &Tag) -> HorizonRecords {
         Some(tag) => match text(Some(tag)) {
             Some(commit) if !commit.is_empty() => Some(commit),
             _ => {
-                log::warn!("Solara-Rust: level.dat's {COMPOUND}.{BUILD_COMMIT} is malformed; ignored");
+                log::warn!(
+                    "Solara-Rust: level.dat's {COMPOUND}.{BUILD_COMMIT} is malformed; ignored"
+                );
                 None
             }
         },

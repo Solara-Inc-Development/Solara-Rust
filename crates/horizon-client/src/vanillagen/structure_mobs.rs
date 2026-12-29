@@ -331,7 +331,9 @@ impl StructureMobFinalizer {
             .get_or_init(|| {
                 let data = load(&self.root, self.item_data.defaults());
                 if data.is_none() {
-                    log::error!("Solara-Rust: no mob data, structure mobs are finalized when loaded");
+                    log::error!(
+                        "Solara-Rust: no mob data, structure mobs are finalized when loaded"
+                    );
                 }
                 data
             })
@@ -401,7 +403,9 @@ impl StructureMobFinalizer {
         } else if let Some(r) = any.downcast_mut::<XoroshiroRandom>() {
             run(&mut level, r, difficulty, &mut m, reason, group)
         } else {
-            log::error!("Solara-Rust: unknown region random, structure mobs are finalized when loaded");
+            log::error!(
+                "Solara-Rust: unknown region random, structure mobs are finalized when loaded"
+            );
             return None;
         };
         let mut mobs = vec![(m, raw)];

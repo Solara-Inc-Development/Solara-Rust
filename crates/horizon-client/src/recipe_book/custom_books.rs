@@ -107,7 +107,9 @@ impl CustomBooks {
             return Self::default();
         };
         let Tag::Compound(entries) = extension else {
-            log::warn!("Solara-Rust: {EXTENSION} is not a compound; mods' recipe books read as closed");
+            log::warn!(
+                "Solara-Rust: {EXTENSION} is not a compound; mods' recipe books read as closed"
+            );
             return Self::default();
         };
         if entries.len() > MAX_BOOKS

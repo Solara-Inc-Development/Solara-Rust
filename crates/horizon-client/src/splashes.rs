@@ -34,8 +34,13 @@ pub fn pool(stack: &ResourceSource, vanilla: &Path, skip_if_modified: bool) -> S
                     pool.push('\n');
                 }
             }
-            Err(error) => log::warn!("Solara-Rust: invalid texts/splashes.txt in {namespace}: {error}"),
+            Err(error) => {
+                log::warn!("Solara-Rust: invalid texts/splashes.txt in {namespace}: {error}")
+            }
         }
+    }
+    if from_vanilla(stack, vanilla) && !pool.is_empty() {
+        crate::solara_splashes::append_to(&mut pool);
     }
     pool
 }

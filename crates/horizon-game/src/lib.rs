@@ -19,7 +19,7 @@
 //! The platform's own parts register here, in [`main`], as they leave the engine (layer plan M6).
 #![forbid(unsafe_code)]
 
-mod look;
+mod solara_brand;
 
 /// Identifies an executable as the game for launcher imports, without an API version or build id.
 pub const GAME_IDENTITY: [u8; horizon_mod_package::game_identity::MARK.len()] =
@@ -41,11 +41,11 @@ pub fn set_launcher_download(page: &'static str) {
     let _ = page;
 }
 
-/// Gives the menus the platform's look (tokens and fonts of `horizon-theme`). [`main`] calls it;
-/// an executable that starts the game another way (the launcher's native-mod build) calls it
-/// before. A second call keeps the first look.
+/// Gives the menus Solara-Rust's default vanilla-native look (`Surfaces::Vanilla`,
+/// default vanilla Minecraft font). [`main`] calls it; an executable that starts the game
+/// another way calls it before. A second call keeps the first look.
 pub fn give_menu_look() {
-    look::give_menus();
+    solara_brand::install_menu_look();
 }
 
 /// Runs the game with the hooks registered so far, and returns when it ends. Register hooks
