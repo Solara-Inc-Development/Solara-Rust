@@ -147,35 +147,99 @@ fn output() -> SyncSender<Voice> {
             let _ = std::thread::Builder::new()
                 .name("solara-audio".into())
                 .spawn(move || {
-                    use miniaudio::{Device, DeviceConfig, DeviceType, Format};
-                    let mut config = DeviceConfig::new(DeviceType::Playback);
-                    config.playback_mut().set_format(Format::S16);
-                    config.playback_mut().set_channels(2);
-                    config.set_sample_rate(SAMPLE_RATE_HZ);
-                    let Ok(mut device) = Device::new(None, &config) else {
-                        eprintln!("Audio device unavailable");
-                        return;
-                    };
-                    let mut mixer = AudioMixer::default();
-                    device.set_data_callback(move |_, out, _| {
-                        for _ in 0..AudioMixer::MAX_VOICES {
-                            let Ok((clip, pitch, left, right)) = rx.try_recv() else {
-                                break;
-                            };
-                            mixer.push_voice(clip, pitch, left, right);
-                        }
-                        mixer.mix_into(out.as_samples_mut::<i16>());
-                    });
-                    if device.start().is_ok() {
-                        // Keep the endpoint on its owning thread for the process lifetime.
-                        loop {
-                            std::thread::park();
-                        }
+                    if let Err(err) = play_stream(rx) {
+                        eprintln!("Audio device unavailable: {err}");
                     }
                 });
             tx
         })
         .clone()
+}
+
+fn drain(mixer: &mut AudioMixer, rx: &mpsc::Receiver<Voice>, rate: f32) {
+    for _ in 0..AudioMixer::MAX_VOICES {
+        let Ok((clip, pitch, left, right)) = rx.try_recv() else {
+            break;
+        };
+        mixer.push_at_rate(clip, pitch, left, right, rate);
+    }
+}
+
+#[cfg(not(windows))]
+fn play_stream(rx: mpsc::Receiver<Voice>) -> Result<(), miniaudio::Error> {
+    use miniaudio::{Device, DeviceConfig, DeviceType, Format};
+    let mut config = DeviceConfig::new(DeviceType::Playback);
+    config.playback_mut().set_format(Format::S16);
+    config.playback_mut().set_channels(2);
+    config.set_sample_rate(SAMPLE_RATE_HZ);
+    let mut device = Device::new(None, &config)?;
+    let mut mixer = AudioMixer::default();
+    device.set_data_callback(move |_, out, _| {
+        drain(&mut mixer, &rx, 1.);
+        mixer.mix_into(out.as_samples_mut::<i16>());
+    });
+    device.start()?;
+    loop {
+        std::thread::park();
+    }
+}
+
+#[cfg(windows)]
+fn play_stream(rx: mpsc::Receiver<Voice>) -> Result<(), Box<dyn std::error::Error>> {
+    use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+    let device = cpal::default_host()
+        .default_output_device()
+        .ok_or("No output device")?;
+    let output = device.default_output_config()?;
+    let config = output.config();
+    let stream = match output.sample_format() {
+        cpal::SampleFormat::F32 => windows_stream::<f32>(&device, &config, rx)?,
+        cpal::SampleFormat::I16 => windows_stream::<i16>(&device, &config, rx)?,
+        cpal::SampleFormat::U16 => windows_stream::<u16>(&device, &config, rx)?,
+        cpal::SampleFormat::I32 => windows_stream::<i32>(&device, &config, rx)?,
+        _ => return Err("Unsupported output format".into()),
+    };
+    stream.play()?;
+    loop {
+        std::thread::park();
+    }
+}
+
+#[cfg(windows)]
+fn windows_stream<T: cpal::SizedSample + cpal::FromSample<i16>>(
+    device: &cpal::Device,
+    config: &cpal::StreamConfig,
+    rx: mpsc::Receiver<Voice>,
+) -> Result<cpal::Stream, cpal::BuildStreamError> {
+    use cpal::traits::DeviceTrait;
+    let rate = SAMPLE_RATE_HZ as f32 / config.sample_rate.0 as f32;
+    let channels = usize::from(config.channels).max(1);
+    let mut mixer = AudioMixer::default();
+    device.build_output_stream(
+        config,
+        move |out: &mut [T], _| {
+            drain(&mut mixer, &rx, rate);
+            let mut scratch = [0i16; 1024];
+            for chunk in out.chunks_mut(512 * channels) {
+                let stereo = &mut scratch[..chunk.len() / channels * 2];
+                mixer.mix_into(stereo);
+                chunk.fill(T::EQUILIBRIUM);
+                for (frame, pair) in chunk
+                    .chunks_exact_mut(channels)
+                    .zip(stereo.as_chunks::<2>().0)
+                {
+                    if channels == 1 {
+                        frame[0] = T::from_sample(pair[0] / 2 + pair[1] / 2);
+                    } else {
+                        frame[0] = T::from_sample(pair[0]);
+                        frame[1] = T::from_sample(pair[1]);
+                    }
+                }
+            }
+        },
+        |_| eprintln!("Audio stream interrupted"),
+        None,
+    )
 }
 
 pub fn menu_click(master: f32, ui: f32) {

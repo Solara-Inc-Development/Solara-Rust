@@ -9,4 +9,9 @@ solara-data.workspace = true
 lewton.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+cpal = "0.15.3"
+
+[target.'cfg(not(windows))'.dependencies]
 miniaudio = { package = "om-fork-miniaudio", version = "0.12.2", default-features = false }

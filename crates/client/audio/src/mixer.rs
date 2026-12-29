@@ -53,6 +53,17 @@ impl AudioMixer {
         gain_left: f32,
         gain_right: f32,
     ) {
+        self.push_at_rate(samples, pitch, gain_left, gain_right, 1.);
+    }
+
+    pub(crate) fn push_at_rate(
+        &mut self,
+        samples: Arc<Vec<f32>>,
+        pitch: f32,
+        gain_left: f32,
+        gain_right: f32,
+        rate: f32,
+    ) {
         if samples.is_empty() || (gain_left <= 0.001 && gain_right <= 0.001) {
             return;
         }
@@ -62,7 +73,7 @@ impl AudioMixer {
         self.voices.push(ActiveVoice {
             samples,
             cursor: 0.0,
-            pitch_step: pitch.clamp(0.25, 4.0),
+            pitch_step: pitch.clamp(0.25, 4.0) * rate,
             gain_left,
             gain_right,
         });
