@@ -605,7 +605,7 @@
   "horizon.pages.split_settings": "Подешавања подељеног екрана",
   "horizon.pages.split_setup": "Подешавање подељеног екрана",
   "horizon.pages.split_setup.tooltip": "Прозори и монитори, и ко где игра.",
-  "horizon.plain.official": "Званични Horizon са покретачем, модовима и ажурирањима: playhorizon.dev",
+  "horizon.plain.official": "Званични Horizon са покретачем, модовима и ажурирањима: rust.solara-inc.in",
   "horizon.pvp.chat_compact": "Збијено ћаскање",
   "horizon.pvp.chat_compact.tooltip": "Порука поновљена узастопно приказује се једном, са бројем понављања: (x3).",
   "horizon.pvp.chat_copy": "Копирај кликом",

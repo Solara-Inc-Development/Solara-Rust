@@ -220,7 +220,7 @@ function route() {
   }
   $("page-title").textContent = PAGES[page][0];
   $("page-lead").textContent = PAGES[page][1];
-  document.title = `${PAGES[page][0]} · ${state.config ? state.config.server.motd : "Horizon server"}`;
+  document.title = `${PAGES[page][0]} · ${state.config ? state.config.server.motd : "Solara-Rust server"}`;
   if (page === "console") scrollLog(true);
   if (state.status) renderUpdate(state.status.update);
   renderCharts();
@@ -327,7 +327,7 @@ function renderUpdate(update) {
   const offer = update && !update.busy && update.available;
   let text = "";
   if (update && update.busy) text = `Updating: ${update.busy}…`;
-  else if (offer) text = `Horizon ${update.available} is out. This server runs ${update.installed}.`;
+  else if (offer) text = `Solara-Rust ${update.available} is out. This server runs ${update.installed}.`;
   else if (update && update.last && !update.ok) text = update.last;
   $("update").hidden = !text || page !== "overview";
   $("update").classList.toggle("failed", Boolean(update && update.last && !update.ok && !update.busy && !offer));
@@ -435,7 +435,7 @@ function renderOnline() {
 function renderFacts() {
   const c = state.config, s = state.status;
   if (!c || !s) return;
-  $("server-name").textContent = c.server.motd || "Horizon server";
+  $("server-name").textContent = c.server.motd || "Solara-Rust server";
   $("server-address").textContent = c.server.bind ? `${c.server.bind}:${c.server.port}` : `port ${c.server.port}`;
   const last = state.backups.map((b) => backupParts(b.name).when).filter(Boolean).sort((a, b) => b - a)[0];
   const facts = [

@@ -21,14 +21,14 @@ use std::sync::Arc;
 /// The Minecraft version this game is: the registry's `game`.
 pub const GAME: &str = horizon_core::version::VERSION_ID;
 /// The registry's pages on the website, `<SITE>/<id>`.
-pub const SITE: &str = "https://playhorizon.dev/mods";
+pub const SITE: &str = "https://rust.solara-inc.in/mods";
 /// What the launcher's browser installed (`installed::MANIFEST`).
 pub const MANIFEST: &str = "mod-browser.json";
 /// Where a download waits for its checks.
 const DOWNLOADS: &str = "mod-browser/downloads";
 /// The game asks the registry by this name.
 const AGENT: &str = concat!(
-    "horizon-rust/horizon/",
+    "Solara-Inc-Development/Solara-Rust/",
     env!("CARGO_PKG_VERSION"),
     " (in-game mod browser)"
 );

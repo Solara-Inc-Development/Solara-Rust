@@ -901,7 +901,7 @@ fn draw_boot_at(atlas: &HudAtlas, batch: &mut HudBatch, t: f32) {
     let mut ui = Ui::new(atlas, batch, (0.0, 0.0));
     let (size, small, block) = boot_wordmark_sizes(&ui);
     let top = (ui.h - block) / 2.0;
-    let word = "Horizon";
+    let word = "Solara";
     let left = (ui.w - ui.measure(Face::SemiBold, size, word)) / 2.0;
     let d = ui.density;
     let fill = |ui: &mut Ui, x: f32, y: f32, w: f32, h: f32, c: u32| {

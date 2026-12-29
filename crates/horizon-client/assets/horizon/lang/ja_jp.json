@@ -605,7 +605,7 @@
   "horizon.pages.split_settings": "分割画面設定",
   "horizon.pages.split_setup": "分割画面のセットアップ",
   "horizon.pages.split_setup.tooltip": "窓やモニター、そして誰がどこでプレイするか。",
-  "horizon.plain.official": "ランチャー、Mod、アップデート付きの公式 Horizon: playhorizon.dev",
+  "horizon.plain.official": "ランチャー、Mod、アップデート付きの公式 Horizon: rust.solara-inc.in",
   "horizon.pvp.chat_compact": "コンパクトチャット",
   "horizon.pvp.chat_compact.tooltip": "連続して繰り返されたメッセージは 1 回だけ表示し、回数 (x3) を付けます。",
   "horizon.pvp.chat_copy": "クリックでコピー",

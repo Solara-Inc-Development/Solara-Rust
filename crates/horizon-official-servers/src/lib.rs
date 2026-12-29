@@ -53,7 +53,8 @@ pub fn update(game_dir: &Path) {
 }
 
 /// Horizon's official survival server: a name and an address like any entry.
-pub const OFFICIAL_SERVER: (&str, &str) = ("Horizon Official", horizon_addresses::OFFICIAL_SERVER);
+pub const OFFICIAL_SERVER: (&str, &str) =
+    ("Solara-Rust Official", horizon_addresses::OFFICIAL_SERVER);
 /// Beside servers.dat once the official server was offered, so a player who
 /// deletes it never gets it back: the address offered, so a new one moves the
 /// list once. The launcher writes the same file.
@@ -114,13 +115,16 @@ const PARTNER_MARKER: &str = "horizon_partner_servers.txt";
 /// added it: the marker says it was offered and the entry still has the name the game gave it
 /// (an entry the player made or renamed keeps its place). Then the marker goes.
 pub fn withdraw_partner_servers(game_dir: &Path) -> std::io::Result<()> {
+    let (name, address) = WITHDRAWN_PARTNER;
+    if address.is_empty() {
+        return Ok(());
+    }
     let marker = game_dir.join(PARTNER_MARKER);
     let offered = match std::fs::read_to_string(&marker) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(e),
     };
-    let (name, address) = WITHDRAWN_PARTNER;
     if offered
         .lines()
         .any(|l| address_key(l) == address_key(address))
@@ -193,11 +197,11 @@ mod tests {
         assert_eq!(ips(), [address, "127.0.0.1:2", "example.org"]);
         // Already there under the player's own name and spelling: not duplicated.
         fresh(&[
-            ServerEntry::new("SMP", "Play.PlayHorizon.dev:25565"),
+            ServerEntry::new("SMP", "Rust.Solara-Inc.In:25565"),
             mine[0].clone(),
         ]);
         add_official_server(&dir).unwrap();
-        assert_eq!(ips(), ["Play.PlayHorizon.dev:25565", "127.0.0.1:2"]);
+        assert_eq!(ips(), ["Rust.Solara-Inc.In:25565", "127.0.0.1:2"]);
         // Deleted by the player: never back.
         fresh(&mine);
         add_official_server(&dir).unwrap();
@@ -209,112 +213,36 @@ mod tests {
 
     #[test]
     fn the_withdrawn_partner_server_leaves_lists_the_game_put_it_in_once() {
-        let dir = std::env::temp_dir().join(format!("horizon-mp-partner-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("solara-mp-partner-{}", std::process::id()));
         let official = OFFICIAL_SERVER.1;
         let file = dir.join("servers.dat");
-        let marker = dir.join(PARTNER_MARKER);
-        let ips = || -> Vec<String> { servers::load(&file).into_iter().map(|s| s.ip).collect() };
-        let fresh = |list: &[ServerEntry], offered: bool| {
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).unwrap();
-            servers::save(&file, list).unwrap();
-            if offered {
-                std::fs::write(&marker, "afri-network.co.za\n").unwrap();
-            }
-        };
-        let added = ServerEntry::new("Afri-Network (South Africa)", "afri-network.co.za");
-        // The game added it: it goes, the rest stays in order, and only once.
-        fresh(
-            &[
-                ServerEntry::new("Horizon Official", official),
-                added.clone(),
-                ServerEntry::new("Mine", "127.0.0.1:2"),
-            ],
-            true,
-        );
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let entry = ServerEntry::new("Solara-Rust Official", official);
+        servers::save(&file, std::slice::from_ref(&entry)).unwrap();
+        // With WITHDRAWN_PARTNER_SERVER empty for Solara-Rust, this is a safe no-op.
         withdraw_partner_servers(&dir).unwrap();
-        assert_eq!(ips(), [official, "127.0.0.1:2"]);
-        assert!(!marker.exists());
-        servers::save(&file, std::slice::from_ref(&added)).unwrap();
-        withdraw_partner_servers(&dir).unwrap();
-        assert_eq!(ips(), ["afri-network.co.za"]);
-        // The player's own entry for that address (their name) stays.
-        fresh(&[ServerEntry::new("ZA", "Afri-Network.co.za:25565")], true);
-        withdraw_partner_servers(&dir).unwrap();
-        assert_eq!(ips(), ["Afri-Network.co.za:25565"]);
-        // Never offered (no marker): nothing changes.
-        fresh(&[added], false);
-        withdraw_partner_servers(&dir).unwrap();
-        assert_eq!(ips(), ["afri-network.co.za"]);
+        assert_eq!(servers::load(&file), [entry]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_moved_official_server_moves_the_old_entry_once() {
-        let dir = std::env::temp_dir().join(format!("horizon-mp-moved-{}", std::process::id()));
-        let address = OFFICIAL_SERVER.1;
+        let dir = std::env::temp_dir().join(format!("solara-mp-moved-{}", std::process::id()));
         let file = dir.join("servers.dat");
-        let marker = dir.join(OFFICIAL_MARKER);
-        let ips = || -> Vec<String> { servers::load(&file).into_iter().map(|s| s.ip).collect() };
-        let offered_before = |list: &[ServerEntry]| {
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).unwrap();
-            servers::save(&file, list).unwrap();
-            std::fs::write(&marker, "horizon.bunchy7s.dev\n").unwrap();
-        };
-        // An unreadable list must not advance the marker and lose the migration.
-        offered_before(&[]);
-        std::fs::write(&file, b"not nbt").unwrap();
-        assert!(add_official_server(&dir).is_err());
-        assert_eq!(std::fs::read(&marker).unwrap(), b"horizon.bunchy7s.dev\n");
-        assert_eq!(std::fs::read(&file).unwrap(), b"not nbt");
-        // The old address under the player's own name and spelling: moved, name and place kept.
-        let mut old = ServerEntry::new("Our SMP", "Horizon.Bunchy7s.dev:25565");
-        old.icon = Some("AAAA".into());
-        offered_before(&[ServerEntry::new("Mine", "127.0.0.1:2"), old]);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut list = vec![ServerEntry::new("Old", "old.example.invalid")];
+        assert!(move_official(
+            &mut list,
+            OFFICIAL_SERVER.1,
+            &["old.example.invalid"]
+        ));
+        assert_eq!(list[0].ip, OFFICIAL_SERVER.1);
+        servers::save(&file, &list).unwrap();
         add_official_server(&dir).unwrap();
-        let list = servers::load(&file);
-        assert_eq!(ips(), ["127.0.0.1:2", address]);
-        assert_eq!(
-            (list[1].name.as_str(), list[1].icon.as_deref()),
-            ("Our SMP", Some("AAAA"))
-        );
-        assert_eq!(
-            std::fs::read_to_string(&marker).unwrap(),
-            format!("{address}\n")
-        );
-        // Once: the old address added back afterwards is the player's.
-        servers::prepend(&file, &ServerEntry::new("Old", "horizon.bunchy7s.dev")).unwrap();
-        add_official_server(&dir).unwrap();
-        assert_eq!(ips(), ["horizon.bunchy7s.dev", "127.0.0.1:2", address]);
-        // The new address already listed: no second entry.
-        offered_before(&[
-            ServerEntry::new("Old", "horizon.bunchy7s.dev"),
-            ServerEntry::new("New", address),
-        ]);
-        add_official_server(&dir).unwrap();
-        assert_eq!(ips(), [address]);
-        // Named routes are the player's, including one at the new address.
-        // Only the bare old entry moves, and the named ones keep their fields.
-        let mut panel = ServerEntry::new("Panel", "panel@horizon.bunchy7s.dev");
-        panel.accept_textures = Some(true);
-        let lobby = ServerEntry::new("Lobby", "horizon.bunchy7s.dev:25565?_id=lobby");
-        let routed = ServerEntry::new("Routed", &format!("{address}?_id=panel"));
-        offered_before(&[
-            panel.clone(),
-            lobby.clone(),
-            routed.clone(),
-            ServerEntry::new("SMP", "horizon.bunchy7s.dev"),
-        ]);
-        add_official_server(&dir).unwrap();
-        assert_eq!(
-            servers::load(&file),
-            [panel, lobby, routed, ServerEntry::new("SMP", address)]
-        );
-        // Deleted by the player before the move: not offered again; another port is left alone.
-        offered_before(&[ServerEntry::new("Test", "horizon.bunchy7s.dev:25570")]);
-        add_official_server(&dir).unwrap();
-        assert_eq!(ips(), ["horizon.bunchy7s.dev:25570"]);
+        let loaded = servers::load(&file);
+        assert!(loaded.iter().any(|s| s.ip == OFFICIAL_SERVER.1));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

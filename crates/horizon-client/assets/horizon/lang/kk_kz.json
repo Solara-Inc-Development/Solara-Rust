@@ -605,7 +605,7 @@
   "horizon.pages.split_settings": "Бөлінген экран параметрлері",
   "horizon.pages.split_setup": "Бөлінген экранды орнату",
   "horizon.pages.split_setup.tooltip": "Терезелер мен мониторлар және кім қайда ойнайды.",
-  "horizon.plain.official": "Іске қосқышы, модтары және жаңартулары бар ресми Horizon: playhorizon.dev",
+  "horizon.plain.official": "Іске қосқышы, модтары және жаңартулары бар ресми Horizon: rust.solara-inc.in",
   "horizon.pvp.chat_compact": "Ықшам чат",
   "horizon.pvp.chat_compact.tooltip": "Қатарынан қайталанған хабарлама бір рет көрінеді, қанша рет келгенімен: (x3).",
   "horizon.pvp.chat_copy": "Басу арқылы көшіру",

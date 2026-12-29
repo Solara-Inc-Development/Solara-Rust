@@ -39,7 +39,7 @@ pub fn set_notice(notice: Notice) {
 pub(crate) fn failure_shown(error: &str) -> bool {
     NOTICE.get().is_some_and(|notice| {
         notice(
-            "Horizon",
+            "Solara-Rust",
             error,
             &horizon_client::lang::get("horizon.no_resources.quit"),
         )
@@ -75,7 +75,7 @@ pub fn prepare() -> Startup {
         Ok((launch, options))
     })();
     let (launch, options) = result.unwrap_or_else(|error| {
-        eprintln!("Horizon: {error}");
+        eprintln!("Solara-Rust: {error}");
         std::process::exit(game::exit_code::USAGE);
     });
     let Some(options) = options else {
@@ -311,7 +311,7 @@ pub fn start<G>(
         let missing_mods = game::dedicated::is_missing_mods_refusal(error.as_ref());
         let usage = error.is::<game::UsageError>() || missing_mods;
         if is_convert {
-            eprintln!("Horizon: {error}");
+            eprintln!("Solara-Rust: {error}");
         } else if !missing_mods {
             log::error!("Horizon: {error}");
         }

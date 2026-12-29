@@ -158,11 +158,13 @@ fn create_window(
     offscreen: bool,
 ) -> Result<Arc<Window>> {
     let attributes =
-        horizon_client::window::with_icon(Window::default_attributes().with_title("Horizon"));
-    // Wayland names the window by its app id, which the horizon.desktop entry matches.
+        horizon_client::window::with_icon(Window::default_attributes().with_title("Solara-Rust"));
+    // Wayland names the window by its app id.
     #[cfg(target_os = "linux")]
     let attributes = winit::platform::wayland::WindowAttributesExtWayland::with_name(
-        attributes, "horizon", "horizon",
+        attributes,
+        "solara-rust",
+        "solara-rust",
     );
     // `--offscreen` renders into a texture: its window would only show white.
     // iOS: the window is the screen; a requested size larger than it (in points) gives a
@@ -910,14 +912,14 @@ pub(super) fn missing_resources(
     if !root.join("horizon-resources.json").is_file() {
         let launcher = get.map_or(String::new(), |get| {
             format!(
-                "Horizon is started from its launcher: download it at {} (Download). It needs \
+                "Solara-Rust is started from Solara Launcher: download it at {} (Download). It needs \
                  your own Minecraft: Java Edition; the launcher signs you in and prepares the \
                  game files.\nDevelopers: ",
                 get.address
             )
         });
         return Some(format!(
-            "Horizon's prepared game files are missing: no horizon-resources.json in {}\n\
+            "Solara-Rust's prepared game files are missing: no horizon-resources.json in {}\n\
              {launcher}{}, or pass --resources <folder>",
             shown.display(),
             horizon_protocol::registry::PREPARE_COMMAND,
@@ -925,7 +927,7 @@ pub(super) fn missing_resources(
     }
     damaged_prepared(root).map(|problem| {
         format!(
-            "Horizon's prepared game files are damaged: {problem} in {}\n\
+            "Solara-Rust's prepared game files are damaged: {problem} in {}\n\
              Prepare them again with the launcher, or run: {}",
             shown.display(),
             horizon_protocol::registry::PREPARE_COMMAND,
