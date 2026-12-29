@@ -76,12 +76,12 @@ fn the_list_has_the_built_in_entries_and_follows_the_search_and_the_sort() {
     let atlas = atlas();
     let m = Measure(&atlas.font);
     let mut screen = ModsScreen::new(427, 240, false, &mods(&[installed("zoom", "Zoom", None)]));
-    assert_eq!(names(&screen), ["Horizon", "Minecraft", "Zoom"]);
+    assert_eq!(names(&screen), ["Minecraft", "Solara-Rust", "Zoom"]);
     // The sort button reverses the order.
     let (action, sound) =
         screen.click(&m, centre(screen.geo().sort).0, centre(screen.geo().sort).1);
     assert_eq!((action, sound), (Action::None, true));
-    assert_eq!(names(&screen), ["Zoom", "Minecraft", "Horizon"]);
+    assert_eq!(names(&screen), ["Zoom", "Solara-Rust", "Minecraft"]);
     // The search keeps the names that contain it, in any case.
     let (x, y) = centre(screen.geo().search);
     screen.click(&m, x, y);
@@ -338,16 +338,22 @@ fn the_arrow_keys_walk_the_list_and_scroll_it() {
         .collect();
     let mut screen = ModsScreen::new(427, 240, false, &mods(&list));
     screen.step(1);
-    assert_eq!(screen.current().map(|e| e.name.as_str()), Some("Horizon"));
+    assert_eq!(screen.current().map(|e| e.name.as_str()), Some("Minecraft"));
     for _ in 0..21 {
         screen.step(1);
     }
-    assert_eq!(screen.current().map(|e| e.name.as_str()), Some("Mod 19"));
+    assert_eq!(
+        screen.current().map(|e| e.name.as_str()),
+        Some("Solara-Rust")
+    );
     assert!(screen.list.amount > 0.0);
     screen.step(1);
-    assert_eq!(screen.current().map(|e| e.name.as_str()), Some("Mod 19"));
+    assert_eq!(
+        screen.current().map(|e| e.name.as_str()),
+        Some("Solara-Rust")
+    );
     screen.step(-30);
-    assert_eq!(screen.current().map(|e| e.name.as_str()), Some("Horizon"));
+    assert_eq!(screen.current().map(|e| e.name.as_str()), Some("Minecraft"));
     assert_eq!(screen.list.amount, 0.0);
 }
 
@@ -384,12 +390,12 @@ fn a_controller_focuses_the_rows_in_view_and_the_focus_selects_one() {
     // Six 28 px rows have their middle in the 169 px the list shows at this size.
     let rows = drawn_rows(&screen, &m, 1);
     let first_six = [
-        "Horizon",
         "Minecraft",
         "Mod 00",
         "Mod 01",
         "Mod 02",
         "Mod 03",
+        "Mod 04",
     ];
     assert_eq!(row_names(&rows), first_six);
     // A step off them scrolls the list first: it can go down, not up.
@@ -403,31 +409,31 @@ fn a_controller_focuses_the_rows_in_view_and_the_focus_selects_one() {
     let [x, y, w, h] = rows[2].1;
     let middle = (f64::from(x + w / 2.0), f64::from(y + h / 2.0));
     assert!(screen.focus_row(middle.0, middle.1, 0.0));
-    assert_eq!(screen.current().map(|e| e.name.as_str()), Some("Mod 00"));
+    assert_eq!(screen.current().map(|e| e.name.as_str()), Some("Mod 01"));
     assert!(screen.list_focused && !screen.search_focused());
     // The search box above the list is no row.
     let search = centre(screen.geo().search);
     assert!(!screen.focus_row(search.0, search.1, 0.0));
-    assert_eq!(screen.current().map(|e| e.name.as_str()), Some("Mod 00"));
+    assert_eq!(screen.current().map(|e| e.name.as_str()), Some("Mod 01"));
 
     // Scrolled two rows and a half on, the six in view start at the third, half hidden, and
     // each is found where it is drawn.
     screen.scroll(middle.0, middle.1, -f64::from(ROW_H) * 2.5 / WHEEL_STEP);
     let rows = drawn_rows(&screen, &m, 2);
-    assert_eq!(rows.first().map(|(name, _)| name.as_str()), Some("Mod 00"));
+    assert_eq!(rows.first().map(|(name, _)| name.as_str()), Some("Mod 01"));
     assert_eq!(rows.len(), 6);
     let [x, y, w, h] = rows[0].1;
     let drawn = screen.list.amount;
     assert!(screen.focus_row((x + w / 2.0).into(), (y + h / 2.0).into(), drawn));
-    assert_eq!(screen.current().map(|e| e.name.as_str()), Some("Mod 00"));
+    assert_eq!(screen.current().map(|e| e.name.as_str()), Some("Mod 01"));
     let [x, y, w, h] = rows[5].1;
     let at = (f64::from(x + w / 2.0), f64::from(y + h / 2.0));
     assert!(screen.focus_row(at.0, at.1, drawn));
-    assert_eq!(screen.current().map(|e| e.name.as_str()), Some("Mod 05"));
+    assert_eq!(screen.current().map(|e| e.name.as_str()), Some("Mod 06"));
     // A scroll not drawn yet doesn't change which mod the drawn row is.
     screen.scroll(at.0, at.1, -f64::from(ROW_H) * 2.0 / WHEEL_STEP);
     assert!(screen.focus_row(at.0, at.1, drawn));
-    assert_eq!(screen.current().map(|e| e.name.as_str()), Some("Mod 05"));
+    assert_eq!(screen.current().map(|e| e.name.as_str()), Some("Mod 06"));
     assert!(crate::widgets::last_scroll_areas()[0].up);
 }
 
@@ -437,7 +443,7 @@ fn a_list_that_fits_registers_its_rows_and_nothing_to_scroll() {
     let m = Measure(&atlas.font);
     let screen = ModsScreen::new(427, 240, false, &ModList::default());
     let rows = drawn_rows(&screen, &m, 1);
-    assert_eq!(row_names(&rows), ["Horizon", "Minecraft"]);
+    assert_eq!(row_names(&rows), ["Minecraft", "Solara-Rust"]);
     assert!(crate::widgets::last_scroll_areas().is_empty());
 }
 
@@ -715,8 +721,8 @@ fn every_row_has_an_icon_and_the_names_stay_in_line() {
         .collect();
     let x = icons[0].1;
     let unknown = ("textures/misc/unknown_pack.png", x);
-    assert_eq!(icons, [unknown, ("mod/minecraft/icon", x), unknown]);
-    for name in ["Horizon", "Minecraft", "Zoom"] {
+    assert_eq!(icons, [("mod/minecraft/icon", x), unknown, unknown]);
+    for name in ["Solara-Rust", "Minecraft", "Zoom"] {
         let in_line = |call: &Draw| {
             matches!(call, Draw::Text { text, x: at, .. }
                 if text.plain() == name && *at == x + 30)

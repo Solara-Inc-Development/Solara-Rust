@@ -47,7 +47,7 @@ fn look_is_the_packs_and_greyed_while_a_pack_runs() {
     assert_eq!(item.blocked(&s, &out.with_pack(false)), None);
     assert_eq!(
         item.label(&s, &out.with_pack(false)).plain(),
-        "Look: Horizon"
+        "Look: Solara-Rust"
     );
     let mut ui = ui();
     ui.screen.output = out.with_pack(false);

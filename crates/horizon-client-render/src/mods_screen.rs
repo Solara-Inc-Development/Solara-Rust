@@ -102,10 +102,10 @@ impl Entry {
     fn horizon() -> Self {
         Self {
             id: "horizon".into(),
-            name: "Horizon".into(),
+            name: "Solara-Rust".into(),
             version: horizon_core::release::VERSION.into(),
-            authors: "Ludovic Marie and the Horizon contributors".into(),
-            license: "MIT".into(),
+            authors: "Solara-Inc-Development (based on Horizon)".into(),
+            license: "LGPL-3.0-or-later".into(),
             description: crate::lang::get("horizon.mods.screen.horizon.description"),
             ..Self::default()
         }

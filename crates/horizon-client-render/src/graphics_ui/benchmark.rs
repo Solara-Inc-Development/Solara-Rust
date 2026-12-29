@@ -270,7 +270,7 @@ pub(super) fn sheet(view: &Arc<BenchmarkView>) -> Sheet<Page, Item> {
                 .map(|c| lang::tr("%s: %s → %s", &[&lang::get(c.setting), &c.before, &c.after]))
                 .collect();
             lang::tr(
-                "Changes only %s. A different graphics API takes effect the next time you start Horizon.",
+                "Changes only %s. A different graphics API takes effect the next time you start Solara-Rust.",
                 &[&list.join(", ")],
             )
         };

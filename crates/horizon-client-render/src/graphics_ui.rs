@@ -98,7 +98,7 @@ impl Page {
             Page::Display => "Frame timing, the resolution and the HUD.",
             Page::Quality => "The sky, lighting, plants, water, textures and effects.",
             Page::Performance => "Power use, distant terrain, chunk loading and culling.",
-            Page::Shaders => "Shader packs, Horizon's and shaders/ folder ones, and their options.",
+            Page::Shaders => "Shader packs (Solara-Rust and shaders/ folder), and their options.",
             Page::Advanced => "The graphics API, how terrain is drawn and block entity caches.",
             Page::Hdr => "Brighter-than-white output on an HDR display.",
             Page::Benchmark => benchmark::ABOUT,
@@ -610,7 +610,7 @@ pub fn rows() -> Vec<(Page, Vec<(&'static str, Vec<Setting>)>)> {
                     h(
                         H::ShaderPacks,
                         High,
-                        "Picks a shader pack, Horizon's or a shaders/ folder one, and sets its options.",
+                        "Picks a shader pack (Solara-Rust or shaders/ folder) and sets its options.",
                     ),
                     h(
                         H::ShadowCache,
@@ -739,7 +739,7 @@ pub fn rows() -> Vec<(Page, Vec<(&'static str, Vec<Setting>)>)> {
                         h(
                             H::HdrLook,
                             None,
-                            "Horizon: light sources and the sun shine past white. Vanilla: just as SDR.",
+                            "Solara-Rust: light sources and the sun shine past white. Vanilla: just as SDR.",
                         ),
                     ],
                 ),
@@ -1166,7 +1166,7 @@ impl H {
                     _ if out.pack_lights => (s.running_pack.as_deref())
                         .unwrap_or_else(|| crate::shader_ui::pack_name(s))
                         .to_owned(),
-                    HdrLook::Horizon => lang::get_or("horizon.hdr.look.horizon", "Horizon"),
+                    HdrLook::Horizon => lang::get_or("horizon.hdr.look.horizon", "Solara-Rust"),
                     HdrLook::Vanilla => lang::get_or("horizon.hdr.look.vanilla", "Vanilla"),
                 }),
             ),
@@ -1572,7 +1572,7 @@ impl Item {
     /// picture, the HUD in it, at paper white.
     pub(crate) fn blocked(self, s: &Settings, out: &EffectiveOutput) -> Option<&'static str> {
         if !self.available() {
-            return Some("This feature is not yet available in Horizon.");
+            return Some("This feature is not yet available in Solara-Rust.");
         }
         match self {
             Item::Horizon(H::GreedyMeshing) if s.smooth_lighting || s.biome_blend != 0 => {
@@ -2661,7 +2661,7 @@ mod tests {
         lang::scoped(lang::Language::load(&[], "en_us"), || {
             assert_eq!(
                 super::row(setting, &s, &output).chosen.as_deref(),
-                Some("Horizon switched to OpenGL after graphics crashes.")
+                Some("Solara-Rust switched to OpenGL after graphics crashes.")
             );
             set_graphics_api(&mut s, GraphicsApi::Auto);
             assert!(super::row(setting, &s, &output).chosen.is_none());
