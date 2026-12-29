@@ -12,7 +12,7 @@ use std::time::Duration;
 
 /// Modrinth asks every client to name itself.
 const AGENT: &str = concat!(
-    "horizon-rust/horizon/",
+    "Solara-Inc-Development/Solara-Rust/",
     env!("CARGO_PKG_VERSION"),
     " (in-game resource pack browser)"
 );

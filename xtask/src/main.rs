@@ -642,7 +642,7 @@ mod tests {
     #[test]
     fn play_txt_names_the_version_this_build_plays() {
         let text = play_text(include_str!("../../packaging/PLAY.txt"));
-        assert!(text.starts_with("Horizon: Minecraft Java Edition 26.4.1, rewritten in Rust\n"));
+        assert!(text.starts_with("Solara-Rust: Minecraft: Java Edition 26.4.1, powered by Rust\n"));
         assert!(text.contains("versions/26.4.1/26.4.1.json"));
         assert!(!text.contains('{'));
     }

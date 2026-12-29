@@ -624,7 +624,7 @@
   "horizon.pages.split_settings": "Налаштування розділеного екрана",
   "horizon.pages.split_setup": "Розміщення вікон і гравців",
   "horizon.pages.split_setup.tooltip": "Розмістіть вікна на моніторах і виберіть, хто де гратиме.",
-  "horizon.plain.official": "Офіційний Horizon із лаунчером, модами та оновленнями: playhorizon.dev",
+  "horizon.plain.official": "Офіційний Horizon із лаунчером, модами та оновленнями: rust.solara-inc.in",
   "horizon.pvp.chat_compact": "Компактний чат",
   "horizon.pvp.chat_compact.tooltip": "Однакові повідомлення поспіль об’єднуються в одне із зазначенням кількості повторень: (x3).",
   "horizon.pvp.chat_copy": "Копіювання кліком",

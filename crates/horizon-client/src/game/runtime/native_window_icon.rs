@@ -46,14 +46,14 @@ impl Game<'_> {
     }
 }
 
-/// The window's name before anything splitscreen adds: a mod's, else "Horizon". One for the
+/// The window's name before anything splitscreen adds: a mod's, else "Solara-Rust". One for the
 /// process, as vanilla's one window is: splitscreen's players share it.
 pub(super) fn window_title() -> String {
     MOD_TITLE
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .clone()
-        .unwrap_or_else(|| "Horizon".to_owned())
+        .unwrap_or_else(|| "Solara-Rust".to_owned())
 }
 
 #[cfg(test)]

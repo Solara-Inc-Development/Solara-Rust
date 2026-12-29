@@ -109,7 +109,8 @@ impl Config {
         let app = github::AppCredentials::from_vars(|name| std::env::var(name).ok())?;
         let mut github = GitHub::new(
             github::Endpoints::default(),
-            std::env::var("REGISTRY_REPO").unwrap_or_else(|_| "horizon-rust/horizon-mods".into()),
+            std::env::var("REGISTRY_REPO")
+                .unwrap_or_else(|_| "Solara-Inc-Development/Solara-Rust".into()),
             var("GITHUB_CLIENT_ID")?,
             var("GITHUB_CLIENT_SECRET")?,
             // The App writes when it is set: the token can stay for switching back.

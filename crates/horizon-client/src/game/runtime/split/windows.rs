@@ -554,7 +554,7 @@ impl<'a> Split<'a> {
                 // Its own title for a moment: `above_menu_bar` finds it by it.
                 Some((at, size)) => {
                     let attributes = attributes
-                        .with_title(format!("Horizon {key}"))
+                        .with_title(format!("Solara-Rust {key}"))
                         .with_decorations(false)
                         .with_position(at)
                         .with_inner_size(size);
@@ -582,7 +582,7 @@ impl<'a> Split<'a> {
                             }
                         }
                     }
-                    .with_title("Horizon")
+                    .with_title("Solara-Rust")
                 }
             };
             let made = event_loop
@@ -756,7 +756,7 @@ mod title_tests {
 
     #[test]
     fn splitscreen_adds_its_names_to_the_game_windows_name() {
-        assert_eq!(surface_title("Horizon", "", ""), "Horizon");
+        assert_eq!(surface_title("Solara-Rust", "", ""), "Solara-Rust");
         assert_eq!(
             surface_title("My Pack", " - Window 2", "Alex, Steve"),
             "My Pack - Window 2 · Alex, Steve"

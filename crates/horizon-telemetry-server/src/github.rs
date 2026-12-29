@@ -136,7 +136,7 @@ pub fn issue(fields: &Map<String, Value>) -> Issue {
         .map(|n| format!(" by **{n}**"))
         .unwrap_or_default();
     let body = format!(
-        "{}\n\nReported on playhorizon.dev{by}\n\n<sub>Opened by the bug form on playhorizon.dev/hub. The reporter has this issue's link; they don't get GitHub notifications.</sub>",
+        "{}\n\nReported on rust.solara-inc.in{by}\n\n<sub>Opened by the bug form on rust.solara-inc.in/hub. The reporter has this issue's link; they don't get GitHub notifications.</sub>",
         quote(&text)
     );
     Issue {
