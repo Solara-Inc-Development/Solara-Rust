@@ -109,7 +109,7 @@ impl FacePickers {
             by_state[id as usize] = slot;
         }
         for block in by_block.keys().filter(|b| !found.contains(*b)) {
-            log::warn!("Horizon: a face sprite picker names {block}, which no block is");
+            log::warn!("Solara-Rust: a face sprite picker names {block}, which no block is");
         }
         Self { by_state, slots }
     }
@@ -156,7 +156,7 @@ impl FacePickers {
             Ok(_) => return None,
             Err(_) => {
                 if slot.picker.mark_failed() {
-                    log::warn!("Horizon: a face sprite picker panicked; it is asked no more");
+                    log::warn!("Solara-Rust: a face sprite picker panicked; it is asked no more");
                 }
                 return None;
             }
@@ -176,7 +176,7 @@ impl FacePickers {
             _ => {
                 if slot.picker.mark_refused() {
                     log::warn!(
-                        "Horizon: a face sprite picker picked sprite {sprite} at {uv:?}, which its \
+                        "Solara-Rust: a face sprite picker picked sprite {sprite} at {uv:?}, which its \
                          {} sprites lack; the face keeps its own",
                         slot.targets.len()
                     );

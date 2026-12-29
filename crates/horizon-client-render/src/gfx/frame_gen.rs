@@ -280,7 +280,7 @@ impl FrameGen {
         if let Some(mut presenter) = self.presenter.take() {
             self.stalled = presenter.thread.take();
             log::warn!(
-                "Horizon renderer: frame generation presenter stopped responding, disabling frame generation for this session"
+                "Solara-Rust renderer: frame generation presenter stopped responding, disabling frame generation for this session"
             );
         }
     }

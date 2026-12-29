@@ -45,7 +45,7 @@ pub(crate) fn allows(node: &PermissionNode, answer: Result<bool, PermissionError
         Ok(allowed) => allowed,
         Err(error) => {
             log::warn!(
-                "Horizon: permission node `{}` failed ({error:?}); it is taken as not granted",
+                "Solara-Rust: permission node `{}` failed ({error:?}); it is taken as not granted",
                 node.name
             );
             false

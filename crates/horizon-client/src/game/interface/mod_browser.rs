@@ -121,7 +121,7 @@ impl Jobs {
             }
             // The launcher may have withdrawn the index: what it listed goes.
             Finished::Index(Err(why)) => {
-                log::warn!("Horizon: the mod registry wasn't read: {why}");
+                log::warn!("Solara-Rust: the mod registry wasn't read: {why}");
                 self.index = None;
                 ui.listings.clear();
                 ui.status = Status::Failed(why);
@@ -134,7 +134,7 @@ impl Jobs {
                 match done {
                     Ok(done) => {
                         log::info!(
-                            "Horizon: installed the mod {} {} from the registry ({})",
+                            "Solara-Rust: installed the mod {} {} from the registry ({})",
                             done.id,
                             done.version,
                             if done.verified { "signed" } else { "unsigned" }
@@ -149,7 +149,7 @@ impl Jobs {
                         true
                     }
                     Err(why) => {
-                        log::warn!("Horizon: a registry mod wasn't installed: {why}");
+                        log::warn!("Solara-Rust: a registry mod wasn't installed: {why}");
                         let text = lang::tr("horizon.mods.browse.install_failed", &[&why]);
                         ui.message = Some((text, false));
                         false
@@ -170,7 +170,7 @@ impl Jobs {
 
 fn spawn(name: &str, work: impl FnOnce() + Send + 'static) {
     if let Err(e) = std::thread::Builder::new().name(name.into()).spawn(work) {
-        log::warn!("Horizon: {name} did not start: {e}");
+        log::warn!("Solara-Rust: {name} did not start: {e}");
     }
 }
 

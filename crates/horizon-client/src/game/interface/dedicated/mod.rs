@@ -800,7 +800,7 @@ fn load_chat_filter() -> Option<Box<dyn horizon_server_files::chat_guard::ChatGu
 fn take_dedicated_worker_limit() -> Option<horizon_threads::server_core::WorkerQuota> {
     let quota = horizon_threads::server_core::take_worker_quota()?;
     log::info!(
-        "Horizon: dedicated region workers are constrained to CPUs {:?}",
+        "Solara-Rust: dedicated region workers are constrained to CPUs {:?}",
         quota.cpus()
     );
     Some(quota)
@@ -2395,13 +2395,13 @@ impl EmergencyStop {
         {
             return true;
         }
-        log::warn!("Horizon: saving the world before the crash");
+        log::warn!("Solara-Rust: saving the world before the crash");
         self.stop.store(true, Ordering::Relaxed);
         let started = Instant::now();
         while !self.finished.load(Ordering::Acquire) {
             let Some(left) = timeout.checked_sub(started.elapsed()) else {
                 log::warn!(
-                    "Horizon: the world did not save within {} s",
+                    "Solara-Rust: the world did not save within {} s",
                     timeout.as_secs()
                 );
                 return false;
@@ -3544,7 +3544,7 @@ impl Game<'_> {
         let mut still_loading = || {
             if told.elapsed() >= Duration::from_secs(60) {
                 told = Instant::now();
-                log::warn!("Horizon: the spawn area is still loading");
+                log::warn!("Solara-Rust: the spawn area is still loading");
             }
         };
         if self.is_dedicated_server() {
@@ -4728,14 +4728,14 @@ impl Game<'_> {
         let integrated = self.serving.is_some();
         let warn = |message: &str| {
             if integrated {
-                log::warn!("Horizon: {message}");
+                log::warn!("Solara-Rust: {message}");
             } else {
                 log("WARN", message);
             }
         };
         if integrated {
             // `message` already says whether the tick panicked or failed.
-            log::error!("Horizon: {message}");
+            log::error!("Solara-Rust: {message}");
         } else {
             log("ERROR", &format!("The server thread panicked: {message}"));
         }

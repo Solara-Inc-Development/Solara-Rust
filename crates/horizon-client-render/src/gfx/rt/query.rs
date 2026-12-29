@@ -65,7 +65,7 @@ pub(in crate::gfx) fn quad_indices(device: &wgpu::Device, quads: u32) -> Option<
     match error {
         None => buffer,
         Some(e) => {
-            log::warn!("Horizon renderer: no {QUAD_INDICES} buffer ({e})");
+            log::warn!("Solara-Rust renderer: no {QUAD_INDICES} buffer ({e})");
             None
         }
     }
@@ -202,21 +202,21 @@ pub(in crate::gfx) fn features(
     if wanted {
         if features.is_empty() && offered.contains(RAY_QUERY) {
             log::warn!(
-                "Horizon renderer: ray tracing asked for, but {} on {:?} is a CPU software adapter; \
+                "Solara-Rust renderer: ray tracing asked for, but {} on {:?} is a CPU software adapter; \
                  it stays off under Auto (set Ray Tracing to On or HORIZON_RAY_TRACING=1 to force)",
                 info.name,
                 info.backend
             );
         } else if features.is_empty() {
             log::warn!(
-                "Horizon renderer: ray tracing asked for, but {} on {:?} has no hardware ray \
+                "Solara-Rust renderer: ray tracing asked for, but {} on {:?} has no hardware ray \
                  queries; it stays off",
                 info.name,
                 info.backend
             );
         } else {
             log::info!(
-                "Horizon renderer: ray queries on ({} on {:?})",
+                "Solara-Rust renderer: ray queries on ({} on {:?})",
                 info.name,
                 info.backend
             );

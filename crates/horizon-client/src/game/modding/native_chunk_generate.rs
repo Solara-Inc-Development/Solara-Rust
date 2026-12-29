@@ -30,7 +30,7 @@ impl Game<'_> {
         let sections = terrain.generate_scratch(chunk, seed).map_err(|e| match e {
             ScratchError::SeedUnsupported => GenerateRefusal::SeedUnsupported,
             ScratchError::Failed(message) => {
-                log::warn!("Horizon: level.generate_chunk {chunk:?}: {message}");
+                log::warn!("Solara-Rust: level.generate_chunk {chunk:?}: {message}");
                 GenerateRefusal::Failed
             }
         })?;

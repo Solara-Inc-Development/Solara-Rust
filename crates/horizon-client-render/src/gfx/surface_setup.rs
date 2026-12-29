@@ -123,7 +123,7 @@ pub(super) fn log_configured(config: &wgpu::SurfaceConfiguration, start: Option<
     );
     match start {
         Some(lead) => startup_step(format_args!("{lead}{line}")),
-        None => log::info!("Horizon renderer: {line}"),
+        None => log::info!("Solara-Rust renderer: {line}"),
     }
 }
 /// What `pick_adapter` knows of one of a backend's adapters.
@@ -341,7 +341,7 @@ fn device_loss(
         return;
     }
     crate::crash::record_device_loss(driver, reason, message);
-    log::warn!("Horizon renderer: the graphics device was lost ({reason:?}: {message})");
+    log::warn!("Solara-Rust renderer: the graphics device was lost ({reason:?}: {message})");
     lost.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
@@ -350,11 +350,11 @@ fn device_loss(
 pub(super) fn log_sprite_split(info: &wgpu::AdapterInfo, split: u32, layers: u32) {
     if info.backend == wgpu::Backend::Metal && split > 512 {
         log::warn!(
-            "Horizon: {split}-layer Metal sprite arrays for {layers} on {}",
+            "Solara-Rust: {split}-layer Metal sprite arrays for {layers} on {}",
             info.name
         );
     } else if split < super::sprite_split() {
-        log::info!("Horizon: {split} block textures per array (the GPU's limit)");
+        log::info!("Solara-Rust: {split} block textures per array (the GPU's limit)");
     }
 }
 #[cfg(test)]

@@ -78,7 +78,7 @@ impl SafeMode {
                     log_from(
                         "main",
                         "WARN",
-                        &format!("Horizon: couldn't remove {}: {e}", saved.display()),
+                        &format!("Solara-Rust: couldn't remove {}: {e}", saved.display()),
                     );
                 }
                 game.record_safe_mode_selection();
@@ -90,7 +90,7 @@ impl SafeMode {
                 log_from(
                     "main",
                     "WARN",
-                    &format!("Horizon: couldn't save the safe-mode data pack selection: {e}"),
+                    &format!("Solara-Rust: couldn't save the safe-mode data pack selection: {e}"),
                 );
             }
         }
@@ -108,7 +108,7 @@ impl Drop for SafeMode {
             log_from(
                 "main",
                 "ERROR",
-                &format!("Horizon: couldn't restore datapacks.json after safe mode: {e}"),
+                &format!("Solara-Rust: couldn't restore datapacks.json after safe mode: {e}"),
             );
         }
     }

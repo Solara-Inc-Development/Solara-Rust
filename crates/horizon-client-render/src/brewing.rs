@@ -496,7 +496,7 @@ pub struct Brewing {
 impl Brewing {
     pub fn load(root: &Path, items: &Items, overlay: &PackOverlay) -> Self {
         let sources = horizon_items::recipe_sources::sources(root, overlay).unwrap_or_else(|e| {
-            log::warn!("Horizon: brewing recipes not loaded: {e}");
+            log::warn!("Solara-Rust: brewing recipes not loaded: {e}");
             Vec::new()
         });
         Self::from_sources(sources, items)

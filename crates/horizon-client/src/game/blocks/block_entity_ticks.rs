@@ -577,7 +577,7 @@ impl Game<'_> {
                         .state(state)
                         .map_or("?", |definition| &*definition.name);
                     log::warn!(
-                        "Horizon: Block entity {kind_name} @ ({}, {}, {}) state {state_name} invalid for ticking:",
+                        "Solara-Rust: Block entity {kind_name} @ ({}, {}, {}) state {state_name} invalid for ticking:",
                         pos.0,
                         pos.1,
                         pos.2

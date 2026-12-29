@@ -768,14 +768,14 @@ pub fn resource_root_with_conditions(
     }
     if let Err(why) = &found {
         log::warn!(
-            "Horizon: the mod content cache {} is damaged ({why}); building it again",
+            "Solara-Rust: the mod content cache {} is damaged ({why}); building it again",
             out.display()
         );
     }
     if found == Ok(true) {
         // A reused root warns as the build did.
         let warnings = fs::read_to_string(out.join(WARNINGS)).unwrap_or_default();
-        warnings.lines().for_each(|w| log::warn!("Horizon: {w}"));
+        warnings.lines().for_each(|w| log::warn!("Solara-Rust: {w}"));
         // Used again: kept another day. Marked beside the root, not in it: the pack overlay
         // laid over the root reads its files, and a rewritten one would rebuild it (#12403).
         super::root_lifetime::renew_root(&out);
@@ -787,7 +787,7 @@ pub fn resource_root_with_conditions(
             for warning in
                 build_with_conditions(base, jar_store, mods, into, inventory, conditions)?
             {
-                log::warn!("Horizon: {warning}");
+                log::warn!("Solara-Rust: {warning}");
             }
         } else {
             // Code-only packages still own an inventory generation, but need no
@@ -821,7 +821,7 @@ pub fn resource_root_with_conditions(
         .name("mod-content-prune".into())
         .spawn(move || prune_roots(&roots, &current, KEEP_ROOTS));
     if spawned.is_err() {
-        log::warn!("Horizon: old mod content roots are left for the next start");
+        log::warn!("Solara-Rust: old mod content roots are left for the next start");
     }
     Ok(out)
 }

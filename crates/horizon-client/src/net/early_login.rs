@@ -163,7 +163,7 @@ impl EarlyLogin {
                 drop(_step);
                 shared.finish((result, guess), held_for);
             })
-            .inspect_err(|e| log::warn!("Horizon: no early login: {e}"))
+            .inspect_err(|e| log::warn!("Solara-Rust: no early login: {e}"))
             .ok()?;
         Some(early)
     }

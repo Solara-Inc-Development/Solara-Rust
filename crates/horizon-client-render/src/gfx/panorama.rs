@@ -40,7 +40,7 @@ impl Faces {
     pub fn load(root: &ResourceSource, defaults: &ResourceSource) -> Self {
         Self::try_load(root, defaults).unwrap_or_else(|error| {
             log::warn!(
-                "Horizon: no title panorama ({error}); prepare the game again in the launcher \
+                "Solara-Rust: no title panorama ({error}); prepare the game again in the launcher \
                  (or run horizon-prepare panorama)"
             );
             Self::colour([96, 110, 111, 255])
@@ -365,7 +365,7 @@ impl Panorama {
             self.faces.texels()
         } else {
             log::warn!(
-                "Horizon: panorama face {}px exceeds device limit {max_2d}px; using 1x1 fallback",
+                "Solara-Rust: panorama face {}px exceeds device limit {max_2d}px; using 1x1 fallback",
                 self.faces.size
             );
             if let Ok(mut decoded) = self.faces.decoded.lock() {

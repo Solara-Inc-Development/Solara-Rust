@@ -300,7 +300,7 @@ impl PipelineUpdates<'_> {
         for (slot, result) in self.slots {
             match result {
                 Ok(()) => self.set.revalidate(slot),
-                Err(reason) if self.set.invalidate(slot) => log::warn!("Horizon: {reason}"),
+                Err(reason) if self.set.invalidate(slot) => log::warn!("Solara-Rust: {reason}"),
                 Err(_) => {}
             }
         }

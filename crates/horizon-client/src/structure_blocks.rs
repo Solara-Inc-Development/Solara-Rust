@@ -139,7 +139,7 @@ fn load_loot(
     let data = match build() {
         Ok(data) => Some(Arc::new(data)),
         Err(e) => {
-            log::warn!("Horizon: loot tables unavailable, structure containers stay empty: {e}");
+            log::warn!("Solara-Rust: loot tables unavailable, structure containers stay empty: {e}");
             None
         }
     };

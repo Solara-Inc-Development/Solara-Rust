@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
-Name=Horizon
-Comment=Minecraft: Java Edition, rewritten in Rust
+Name=Solara-Rust
+Comment=Native Rust client for Minecraft: Java Edition
 Exec=horizon-client
 Icon=horizon
 Terminal=false

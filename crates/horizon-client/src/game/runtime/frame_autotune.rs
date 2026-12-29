@@ -38,7 +38,7 @@ pub(super) fn observe(
         && let Some(on) = culling.observe(cpu_ms, gpu_ms, frame_ms)
     {
         log::info!(
-            "Horizon: GPU Culling Auto turns it {} ({})",
+            "Solara-Rust: GPU Culling Auto turns it {} ({})",
             if on { "on" } else { "off" },
             culling.state()
         );
@@ -58,7 +58,7 @@ pub(super) fn observe(
             dynamic.observe(gpu_ms, frame_ms, g.resolution_scale, g.target_fps, pace)
         {
             // Debug only: it changes as often as the scene does, which would flood the log.
-            log::debug!("Horizon: Dynamic Resolution sets the world to {scale}%");
+            log::debug!("Solara-Rust: Dynamic Resolution sets the world to {scale}%");
             apply_world_post(r, g, scale);
         }
     }
@@ -215,7 +215,7 @@ impl SlowdownWatch {
         let times = [Some(cpu_ms), r.gpu_times.last().copied(), Some(wait_ms)];
         if let Some(slowdown) = self.observe(times, frame_ms) {
             log::warn!(
-                "Horizon: {}",
+                "Solara-Rust: {}",
                 slowdown_line(slowdown, r, limit, g.gpu_culling, auto)
             );
         }

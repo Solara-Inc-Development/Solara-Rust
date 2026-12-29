@@ -194,7 +194,7 @@ impl ServerPacks {
         generation
     }
     fn report(&mut self, id: u128, status: i32) {
-        log::debug!("Horizon: server pack {id:032x} changed status to {status}");
+        log::debug!("Solara-Rust: server pack {id:032x} changed status to {status}");
         if self.reporting {
             self.replies.push((id, status));
         }

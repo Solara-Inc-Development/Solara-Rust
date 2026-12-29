@@ -950,7 +950,7 @@ impl Screen {
         let (servers, save_error) = match servers::ServerList::load_for_update(&file) {
             Ok(list) => (list.shown, false),
             Err(error) => {
-                log::warn!("Horizon: could not read {}: {error}", file.display());
+                log::warn!("Solara-Rust: could not read {}: {error}", file.display());
                 // ServerList.load tolerates individual unreadable rows. Keep its
                 // readable rows visible while retaining the error so the player
                 // knows that a later save still needs attention.

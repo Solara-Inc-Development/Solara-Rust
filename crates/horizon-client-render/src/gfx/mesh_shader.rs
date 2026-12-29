@@ -338,14 +338,14 @@ pub(super) fn features_for(
         let info = adapter.get_info();
         if picked.is_empty() {
             log::warn!(
-                "Horizon renderer: mesh shaders requested ({mode:?}), but {} on {:?} cannot use \
+                "Solara-Rust renderer: mesh shaders requested ({mode:?}), but {} on {:?} cannot use \
                  EXPERIMENTAL_MESH_SHADER ({offer:?}); staying on MDI",
                 info.name,
                 info.backend
             );
         } else {
             log::info!(
-                "Horizon renderer: hardware mesh shaders enabled ({mode:?}, {} on {:?})",
+                "Solara-Rust renderer: hardware mesh shaders enabled ({mode:?}, {} on {:?})",
                 info.name,
                 info.backend
             );
@@ -1181,7 +1181,7 @@ impl MeshSectionStore {
                 });
                 if pollster::block_on(oom.pop()).is_some() {
                     log::warn!(
-                        "Horizon renderer: out of GPU memory allocating mesh buffers for page \
+                        "Solara-Rust renderer: out of GPU memory allocating mesh buffers for page \
                          {page} ({res_cap} meshlets, {slice_cap} slices); retrying next frame"
                     );
                     return false;
@@ -1235,7 +1235,7 @@ impl MeshSectionStore {
             std::collections::btree_map::Entry::Occupied(mut slot) => {
                 if pollster::block_on(oom.pop()).is_some() {
                     log::warn!(
-                        "Horizon renderer: out of GPU memory growing mesh buffers for page \
+                        "Solara-Rust renderer: out of GPU memory growing mesh buffers for page \
                          {page} ({res_cap} meshlets, {slice_cap} slices); keeping previous \
                          capacity and retrying next frame"
                     );

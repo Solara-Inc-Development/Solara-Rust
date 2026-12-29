@@ -53,7 +53,7 @@ impl UploadRetries {
         );
         if attempts == 1 {
             log::warn!(
-                "Horizon: no room in the terrain arena for a section of {quads} quads: \
+                "Solara-Rust: no room in the terrain arena for a section of {quads} quads: \
                  video and system memory are both full, so it is meshed again in {:.1} s",
                 wait.as_secs_f64()
             );

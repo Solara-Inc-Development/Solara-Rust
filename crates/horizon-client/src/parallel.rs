@@ -114,9 +114,9 @@ pub fn after_tick(ms: f32, cpu_ms: Option<f32>) {
     if shared != was {
         let ms = auto.last_median;
         if shared {
-            log::info!("Horizon: the tick takes {ms:.1} ms, sharing it among threads");
+            log::info!("Solara-Rust: the tick takes {ms:.1} ms, sharing it among threads");
         } else {
-            log::info!("Horizon: the tick takes {ms:.1} ms, back on one thread");
+            log::info!("Solara-Rust: the tick takes {ms:.1} ms, back on one thread");
         }
         SHARED.store(u8::from(shared), Ordering::Relaxed);
         drop(auto);
@@ -341,7 +341,7 @@ fn try_pool() -> Option<&'static rayon::ThreadPool> {
     let pool = POOL
         .get_or_init(|| {
             made = true;
-            log::info!("Horizon: starting the tick's helper threads");
+            log::info!("Solara-Rust: starting the tick's helper threads");
             rayon::ThreadPoolBuilder::new()
                 .num_threads(horizon_threads::sizing::for_pool(
                     horizon_threads::sizing::Pool::TickHelper,
@@ -363,7 +363,7 @@ fn try_pool() -> Option<&'static rayon::ThreadPool> {
                     horizon_threads::release_if_asked();
                 })
                 .build()
-                .inspect_err(|e| log::warn!("Horizon: the tick's helper threads didn't start: {e}"))
+                .inspect_err(|e| log::warn!("Solara-Rust: the tick's helper threads didn't start: {e}"))
                 .ok()
         })
         .as_ref();

@@ -283,7 +283,7 @@ impl Tree {
                 Ok(v) => {
                     json.insert(id.to_owned(), v);
                 }
-                Err(e) => log::warn!("Horizon: pack advancement {id} not loaded: {e}"),
+                Err(e) => log::warn!("Solara-Rust: pack advancement {id} not loaded: {e}"),
             }
         }
         // `items.json` and the item tags are the root's, beside its `data` folder.

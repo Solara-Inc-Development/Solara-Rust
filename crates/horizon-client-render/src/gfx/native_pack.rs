@@ -317,7 +317,7 @@ pub(in crate::gfx) fn install_kept(
     let runs = old.is_none_or(|old| {
         let made = old.reload_kept(device);
         if let Err(e) = &made {
-            log::warn!("Horizon shader pack: the running pack stops: {e}");
+            log::warn!("Solara-Rust shader pack: the running pack stops: {e}");
         }
         made.is_ok()
     });

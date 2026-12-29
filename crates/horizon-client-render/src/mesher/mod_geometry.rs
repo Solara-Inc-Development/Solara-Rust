@@ -270,7 +270,7 @@ pub(super) fn add(mesher: &Mesher<'_>, tints: &mut Tints<'_>, out: &mut SectionM
         if asked.is_err() {
             batch.refuse(String::new());
             if renderer.mark_failed() {
-                log::warn!("Horizon: a section geometry renderer panicked; it is asked no more");
+                log::warn!("Solara-Rust: a section geometry renderer panicked; it is asked no more");
             }
             continue;
         }
@@ -284,7 +284,7 @@ pub(super) fn add(mesher: &Mesher<'_>, tints: &mut Tints<'_>, out: &mut SectionM
             Some(why) => {
                 if renderer.mark_refused() {
                     log::warn!(
-                        "Horizon: section geometry for the section at {origin:?} was refused: {why}"
+                        "Solara-Rust: section geometry for the section at {origin:?} was refused: {why}"
                     );
                 }
             }

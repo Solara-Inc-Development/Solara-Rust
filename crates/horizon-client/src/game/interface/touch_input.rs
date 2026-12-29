@@ -226,7 +226,7 @@ impl Game<'_> {
         match button {
             MenuButton::Close => {
                 if let Err(e) = self.pad_back() {
-                    log::warn!("Horizon: touch close: {e}");
+                    log::warn!("Solara-Rust: touch close: {e}");
                 }
             }
             MenuButton::Keyboard => {
@@ -305,7 +305,7 @@ impl Game<'_> {
             self.pad_action(action, down)
         };
         if let Err(e) = result {
-            log::warn!("Horizon: touch {action}: {e}");
+            log::warn!("Solara-Rust: touch {action}: {e}");
         }
     }
 

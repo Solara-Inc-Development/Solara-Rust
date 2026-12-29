@@ -190,10 +190,10 @@ pub(crate) fn flush_display_log() {
 pub(crate) fn log_os_reported(reported: Option<crate::graphics::Reported>) {
     log_display(match reported {
         Some(r) => format!(
-            "Horizon renderer: the system reports SDR white at {} nits and a peak of {} nits",
+            "Solara-Rust renderer: the system reports SDR white at {} nits and a peak of {} nits",
             r.paper_white, r.peak
         ),
-        None => "Horizon renderer: the system doesn't report the display's luminance".into(),
+        None => "Solara-Rust renderer: the system doesn't report the display's luminance".into(),
     });
 }
 /// What the OS reports in absolute nits, HDR output's scale (Windows: DXGI's SDR white level,
@@ -245,7 +245,7 @@ fn wayland_reading(now: Option<horizon_hdr::wayland::Luminances>) -> DisplayRead
 fn reported(l: horizon_hdr::wayland::Luminances) -> crate::graphics::Reported {
     let peak = (l.target_max * 203.0 / l.reference.max(1.0)).round() as u32;
     log_display(format!(
-        "Horizon renderer: the compositor shows this window with reference white {} nits, \
+        "Solara-Rust renderer: the compositor shows this window with reference white {} nits, \
          {}..{} nits: peak {peak} nits in HDR output's scale",
         l.reference, l.target_min, l.target_max,
     ));

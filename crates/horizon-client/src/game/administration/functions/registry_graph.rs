@@ -358,7 +358,7 @@ pub(super) fn warning_lines(warnings: &BTreeSet<String>) -> Vec<String> {
     const NAMED: usize = 20;
     let mut lines: Vec<String> = warnings.iter().take(NAMED).cloned().collect();
     if warnings.len() > NAMED {
-        lines.push(format!("Horizon: and {} more", warnings.len() - NAMED));
+        lines.push(format!("Solara-Rust: and {} more", warnings.len() - NAMED));
     }
     lines
 }
@@ -814,7 +814,7 @@ impl Graph {
             for (at, problem) in warnings {
                 let (ns, name) = key.id.split_once(':').expect("canonical resource id");
                 self.warnings.insert(format!(
-                    "Horizon: data pack {}: data/{ns}/{}/{name}.json{at}: {problem}; vanilla refuses to load this",
+                    "Solara-Rust: data pack {}: data/{ns}/{}/{name}.json{at}: {problem}; vanilla refuses to load this",
                     self.from.get(key).map_or("vanilla", String::as_str),
                     key.registry.directory(),
                 ));

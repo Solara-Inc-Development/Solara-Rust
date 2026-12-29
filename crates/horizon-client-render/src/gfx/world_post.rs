@@ -495,7 +495,7 @@ impl Post {
                     })
                 }
                 Err(e) => {
-                    log::warn!("Horizon renderer: temporal anti-aliasing unavailable ({e})");
+                    log::warn!("Solara-Rust renderer: temporal anti-aliasing unavailable ({e})");
                     None
                 }
             }
@@ -779,7 +779,7 @@ impl Post {
             drop(target);
             if self.scale <= MIN_SCALE {
                 log::warn!(
-                    "Horizon renderer: no video memory for the scaled world at {size:?} ({}); drawing at the window's size",
+                    "Solara-Rust renderer: no video memory for the scaled world at {size:?} ({}); drawing at the window's size",
                     error.map_or_else(String::new, |e| e.to_string())
                 );
                 self.scale = 1.0;
@@ -788,7 +788,7 @@ impl Post {
             }
             let reduced = (self.scale * 0.75).max(MIN_SCALE);
             log::warn!(
-                "Horizon renderer: out of video memory for the scaled world at {size:?}; resolution scale {:.2} -> {reduced:.2} ({})",
+                "Solara-Rust renderer: out of video memory for the scaled world at {size:?}; resolution scale {:.2} -> {reduced:.2} ({})",
                 self.scale,
                 error.map_or_else(String::new, |e| e.to_string())
             );
@@ -939,7 +939,7 @@ impl Post {
             let error = pollster::block_on(memory.pop()).or(pollster::block_on(validation.pop()));
             if let Some(error) = error {
                 log::warn!(
-                    "Horizon renderer: no video memory for the shader pack's FXAA or sharpening at {size:?}; drawing it without ({error})"
+                    "Solara-Rust renderer: no video memory for the shader pack's FXAA or sharpening at {size:?}; drawing it without ({error})"
                 );
                 return None;
             }

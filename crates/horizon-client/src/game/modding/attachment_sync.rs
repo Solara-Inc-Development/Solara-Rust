@@ -440,7 +440,7 @@ impl Game<'_> {
                 .is_none_or(|epoch| epoch.first_engine_refusal())
             {
                 log::warn!(
-                    "Horizon: attachment sync for {:?} not sent: {error:?}",
+                    "Solara-Rust: attachment sync for {:?} not sent: {error:?}",
                     message.holder
                 );
             }
@@ -517,7 +517,7 @@ impl Game<'_> {
     pub(super) fn remote_attachment_sync(&mut self, data: &[u8]) {
         let message = match attachment_sync::decode(data) {
             Ok(message) => message,
-            Err(e) => return log::debug!("Horizon: a bad attachment sync: {e}"),
+            Err(e) => return log::debug!("Solara-Rust: a bad attachment sync: {e}"),
         };
         let Some(remote) = self.remote.as_mut() else {
             return;

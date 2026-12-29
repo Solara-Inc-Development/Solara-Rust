@@ -829,7 +829,7 @@ impl Pipelines {
                             pipeline.owner()
                         );
                         if pipeline.optional {
-                            log::warn!("Horizon: {refusal}");
+                            log::warn!("Solara-Rust: {refusal}");
                         } else {
                             required.push(format!("required {refusal}"));
                         }
@@ -920,7 +920,7 @@ impl Pipelines {
                 let built = self.built.get(slot)?.as_ref()?;
                 let Some(text) = &built.hand_text else {
                     log::warn!(
-                        "Horizon: render pipeline {} from mod {} cannot shade the hand: it must \
+                        "Solara-Rust: render pipeline {} from mod {} cannot shade the hand: it must \
                          be a WGSL pipeline with no texture, scene depth, buffers or depth writes",
                         built.id,
                         built.owner
@@ -931,7 +931,7 @@ impl Pipelines {
                     .map(Into::into)
                     .map_err(|reason| {
                         log::warn!(
-                            "Horizon: render pipeline {} from mod {} cannot shade the hand: {reason}",
+                            "Solara-Rust: render pipeline {} from mod {} cannot shade the hand: {reason}",
                             built.id,
                             built.owner
                         );

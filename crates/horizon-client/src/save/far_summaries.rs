@@ -215,7 +215,7 @@ impl FarSummaries {
             .region(&mut regions, (x >> 5, z >> 5), true)
             .map(|region| region.write(ChunkPos::new(x, z), &record));
         if let Some(Err(e)) = written {
-            log::debug!("Horizon: far summary of chunk {x} {z} not written: {e}");
+            log::debug!("Solara-Rust: far summary of chunk {x} {z} not written: {e}");
         }
     }
 

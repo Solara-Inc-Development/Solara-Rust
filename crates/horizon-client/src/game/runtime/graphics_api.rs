@@ -19,7 +19,7 @@ pub(crate) fn try_chosen(dir: &std::path::Path, settings: &mut Settings) {
     let start = api_trial::start(dir, settings.horizon.api, last_finished);
     if let Start::Reverted(Trial { tried, previous }) = start {
         log::warn!(
-            "Horizon renderer: {} was not confirmed to show a picture last time; going back to {}",
+            "Solara-Rust renderer: {} was not confirmed to show a picture last time; going back to {}",
             tried.label(),
             previous.label()
         );
@@ -87,7 +87,7 @@ impl Game<'_> {
         };
         if !keep {
             log::warn!(
-                "Horizon renderer: the player turned down the picture {} shows",
+                "Solara-Rust renderer: the player turned down the picture {} shows",
                 self.settings.horizon.api.label()
             );
         }

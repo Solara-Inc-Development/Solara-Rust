@@ -1,7 +1,7 @@
 #!/bin/sh
 # Installs horizon-server (docs/server.md) on Linux or macOS: the newest Horizon Nightly for this computer that
 # Horizon's signed releases list offers (docs/security.md, "Signed lists"), downloaded from the hosts the list names
-# and checked against the SHA-256 it pins. The list must carry a signature by a Horizon release key, checked with
+# and checked against the SHA-256 it pins. The list must carry a signature by a Solara-Rust release key, checked with
 # OpenSSL 3; without it nothing is installed. On Linux that is the server build (horizon-server-linux-x86_64.tar.gz),
 # which needs neither ALSA nor udev.
 #
@@ -22,7 +22,7 @@ DIST="https://dl.playhorizon.dev/{tag}/{file}"
 DIR="${XDG_DATA_HOME:-$HOME/.local/share}/horizon"
 BIN="$HOME/.local/bin"
 ARCHIVE=
-# The keys that sign Horizon's releases list, base64, space-separated: copy of
+# The keys that sign Solara-Rust's releases list, base64, space-separated: copy of
 # packaging/server/releases-list-keys.txt, the roles' `releases` keys (keep them in step).
 RELEASE_KEYS="m++JJAsVOqwwVfOArWR4yvwctB7mxJbeapvFs2ZcUfw="
 
@@ -101,7 +101,7 @@ else
   ( ulimit -S -f $((4194304 / 512 + 1)) && exec curl -fsSL --proto =https --proto-redir =https --max-filesize 4194304 \
     -o "$TMP/list" "$(printf '%s' "$DIST" | sed 's/{tag}/dist/; s/{file}/releases.json/')" ) 2>/dev/null \
     && [ "$(wc -c < "$TMP/list" | tr -d ' ')" -le 4194304 ] \
-    || die "could not download Horizon's releases list (or it is larger than 4 MiB)"
+    || die "could not download Solara-Rust's releases list (or it is larger than 4 MiB)"
   sed -n 's/^  "payload": "\([A-Za-z0-9+/=]*\)",*$/\1/p' "$TMP/list" | openssl base64 -d -A > "$TMP/payload" 2>/dev/null || true
   { printf 'horizon dist v2 releases\n'; cat "$TMP/payload"; } > "$TMP/message"
   SIGNED=
@@ -113,9 +113,9 @@ else
       if openssl pkeyutl -verify -rawin -pubin -keyform DER -inkey "$TMP/key.der" -in "$TMP/message" -sigfile "$TMP/signature" >/dev/null 2>&1; then SIGNED=yes; fi
     done
   done
-  [ -n "$SIGNED" ] || die "Horizon's releases list isn't signed by a Horizon release key: not installed. The download may have been tampered with; please report it on Discord or GitHub."
+  [ -n "$SIGNED" ] || die "Solara-Rust's releases list isn't signed by a Solara-Rust release key: not installed. The download may have been tampered with; please report it on Discord or GitHub."
   grep -Eq '^  "format": 2,?$' "$TMP/payload" && grep -Eq '^  "role": "releases",?$' "$TMP/payload" \
-    || die "Horizon's releases list isn't a format 2 releases list: not installed"
+    || die "Solara-Rust's releases list isn't a format 2 releases list: not installed"
 
   # The payload's offered files, one "<tag> <file> <sha256> <size>" line each, read from the pretty-printed JSON by
   # indentation, so the order of the fields doesn't matter. Only what a tag's "files" hold is offered.
@@ -140,22 +140,22 @@ else
     latest|nightly) TAG=$(awk -v assets=" $ASSETS " 'index(assets, " " $2 " ") && $1 ~ /^nightly-[0-9-]+-[0-9a-f]+$/ && substr($1, 9, 10) >= best { best = substr($1, 9, 10); tag = $1 } END { print tag }' "$TMP/files") ;;
     *) TAG=$VERSION ;;
   esac
-  [ -n "$TAG" ] || die "Horizon's releases list offers no Nightly for this computer"
+  [ -n "$TAG" ] || die "Solara-Rust's releases list offers no Nightly for this computer"
   case "$TAG" in ''|.*|*[!A-Za-z0-9._@+-]*) die "the list names a tag that isn't one: $TAG" ;; esac
   EXPECT=
   for ASSET in $ASSETS; do
     LINE=$(awk -v t="$TAG" -v a="$ASSET" '$1 == t && $2 == a { print $3, $4; exit }' "$TMP/files")
     [ -z "$LINE" ] || break
   done
-  [ -n "$LINE" ] || die "$TAG isn't in Horizon's releases list for this computer: only listed builds install (--archive takes one you have)"
+  [ -n "$LINE" ] || die "$TAG isn't in Solara-Rust's releases list for this computer: only listed builds install (--archive takes one you have)"
   EXPECT=${LINE% *}; SIZE=${LINE#* }
   # Only a copy matching the pinned SHA-256 and size is unpacked: both must be there, well formed, first.
   case "$EXPECT" in *[!0-9a-f]*|'') EXPECT= ;; esac
   case "$SIZE" in *[!0-9]*|'') SIZE= ;; esac
-  [ ${#EXPECT} -eq 64 ] && [ -n "$SIZE" ] && [ ${#SIZE} -le 15 ] || die "Horizon's releases list gives $ASSET no SHA-256 and size: not installed"
+  [ ${#EXPECT} -eq 64 ] && [ -n "$SIZE" ] && [ ${#SIZE} -le 15 ] || die "Solara-Rust's releases list gives $ASSET no SHA-256 and size: not installed"
 
-  echo "Release list signature OK (Horizon release key)."
-  echo "Downloading Horizon $TAG ($ASSET)..."
+  echo "Release list signature OK (Solara-Rust release key)."
+  echo "Downloading Solara-Rust $TAG ($ASSET)..."
   GOT=
   VERIFIED=
   for BASE in $BASES; do
@@ -243,7 +243,7 @@ for tool in horizon-server horizon-prepare; do
 done
 [ -z "$BACKUP" ] || rm -rf "$BACKUP" || echo "horizon install: the previous $TAG is still in $BACKUP" >&2
 
-echo "Installed Horizon $TAG in $RELEASE; horizon-server and horizon-prepare are in $BIN."
+echo "Installed Solara-Rust $TAG in $RELEASE; horizon-server and horizon-prepare are in $BIN."
 # The full game (releases before the server build) links ALSA and udev; minimal Linux images often lack them.
 if [ "$(uname -s)" = Linux ] && [ ! -e "$RELEASE/horizon-engine" ] && command -v ldd >/dev/null; then
   MISSING=$(ldd "$RELEASE/horizon-client" 2>/dev/null | awk '/not found/ { printf "%s ", $1 }')

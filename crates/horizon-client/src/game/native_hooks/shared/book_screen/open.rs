@@ -55,7 +55,7 @@ pub(super) fn resolve_screen_slot_icons_in<V>(
             Some(id) => {
                 let Some(resolved) = resolve_gui_sprite_key_in(sprites, id) else {
                     log::warn!(
-                        "Horizon: refusing screen for {menu}: slot {slot_index} icon {id:?} was not found in the GUI atlas"
+                        "Solara-Rust: refusing screen for {menu}: slot {slot_index} icon {id:?} was not found in the GUI atlas"
                     );
                     return None;
                 };
@@ -143,7 +143,7 @@ impl Game<'_> {
                 .all(f32::is_finite)
         {
             log::warn!(
-                "Horizon: menu_screen for {menu} must have finite geometry and place all {} container slots",
+                "Solara-Rust: menu_screen for {menu} must have finite geometry and place all {} container slots",
                 menu_type.slots
             );
             return None;
@@ -193,7 +193,7 @@ impl Game<'_> {
                 .all(|at| at.is_finite())
             {
                 log::warn!(
-                    "Horizon: screen for {menu} must have finite armor and offhand coordinates"
+                    "Solara-Rust: screen for {menu} must have finite armor and offhand coordinates"
                 );
                 return Ok(());
             }

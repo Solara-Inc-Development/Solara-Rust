@@ -118,7 +118,7 @@ impl Game<'_> {
         // tick's, so the tag built below and any synchronous write cannot be overtaken.
         // An earlier failure is logged rather than blocking this newer save from replacing it.
         if let Err(error) = self.world_writes.flush() {
-            log::warn!("Horizon: an earlier autosave's level.dat did not reach the disk: {error}");
+            log::warn!("Solara-Rust: an earlier autosave's level.dat did not reach the disk: {error}");
         }
         self.save_maps();
         self.save_random_sequences();
@@ -143,7 +143,7 @@ impl Game<'_> {
         self.pending_autosave_notification = false;
         let previous = self.finish_player_autosaves(true);
         if let Err(error) = previous {
-            log::warn!("Horizon: previous player save failed: {error}");
+            log::warn!("Solara-Rust: previous player save failed: {error}");
         }
         // A stop's player phase saved the owner before the world, or could not
         // (`save_leaving_guests`): level.dat keeps that, and no player file follows it. An

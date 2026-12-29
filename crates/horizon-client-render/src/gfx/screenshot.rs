@@ -157,7 +157,7 @@ impl PendingScreenshot {
                         Some(path)
                     }
                     Err(e) => {
-                        log::warn!("Horizon renderer: HDR screenshot {}: {e}", path.display());
+                        log::warn!("Solara-Rust renderer: HDR screenshot {}: {e}", path.display());
                         None
                     }
                 }
@@ -186,7 +186,7 @@ impl PendingScreenshot {
                     return Err(e);
                 }
                 log::warn!(
-                    "Horizon renderer: HDR screenshot {}: {e}",
+                    "Solara-Rust renderer: HDR screenshot {}: {e}",
                     hdr_path.display()
                 );
                 skip_hdr = true;
@@ -204,7 +204,7 @@ impl PendingScreenshot {
                     hdr_path = Some(path);
                 }
                 Err(e) => {
-                    log::warn!("Horizon renderer: HDR screenshot {}: {e}", path.display())
+                    log::warn!("Solara-Rust renderer: HDR screenshot {}: {e}", path.display())
                 }
             }
         }
@@ -297,7 +297,7 @@ pub(super) fn publish_new(path: &Path, write: impl FnOnce(&Path) -> Result<()>) 
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
             log::warn!(
-                "Horizon renderer: a mod's screenshot was not saved: {} already exists and was kept",
+                "Solara-Rust renderer: a mod's screenshot was not saved: {} already exists and was kept",
                 path.display()
             );
             Err(format!("{} already exists", path.display()).into())
@@ -306,7 +306,7 @@ pub(super) fn publish_new(path: &Path, write: impl FnOnce(&Path) -> Result<()>) 
     });
     if let Err(e) = std::fs::remove_file(&temp) {
         log::warn!(
-            "Horizon renderer: couldn't remove the temporary screenshot {}: {e}",
+            "Solara-Rust renderer: couldn't remove the temporary screenshot {}: {e}",
             temp.display()
         );
     }

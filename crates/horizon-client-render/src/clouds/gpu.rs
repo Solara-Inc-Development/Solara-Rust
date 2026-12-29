@@ -86,7 +86,7 @@ impl Pipelines {
             });
             let internal = pollster::block_on(internal.pop());
             if let Some(error) = internal.or(pollster::block_on(validation.pop())) {
-                log::warn!("Horizon renderer: building clouds on the CPU ({error})");
+                log::warn!("Solara-Rust renderer: building clouds on the CPU ({error})");
                 return None;
             }
             Some(Self { bindings, passes })

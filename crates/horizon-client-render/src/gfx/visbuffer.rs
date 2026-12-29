@@ -229,7 +229,7 @@ impl Visbuffer {
             .chain(super::linear_blend::frame_constants(color, linear))
             .collect();
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Horizon visibility buffer"),
+            label: Some("Solara-Rust visibility buffer"),
             source: wgpu::ShaderSource::Wgsl(
                 (super::terrain_shader() + include_str!("../visbuffer.wgsl")).into(),
             ),
@@ -480,7 +480,7 @@ impl Visbuffer {
             "Visibility IDs after culling"
         };
         let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("Horizon visibility buffer"),
+            label: Some("Solara-Rust visibility buffer"),
             timestamp_writes: timing.as_deref_mut().and_then(|t| t.writes(name)),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: ids,
@@ -665,7 +665,7 @@ impl Visbuffer {
             );
         }
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("Horizon visibility buffer resolve"),
+            label: Some("Solara-Rust visibility buffer resolve"),
             timestamp_writes: timing.and_then(|t| t.writes("Visibility resolve")),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: target,

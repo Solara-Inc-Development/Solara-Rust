@@ -1422,7 +1422,7 @@ impl Occlusion {
                 Err(mpsc::SendError(job)) => {
                     graph = job.graph;
                     log::warn!(
-                        "Horizon: the occlusion worker stopped; culling on the render thread"
+                        "Solara-Rust: the occlusion worker stopped; culling on the render thread"
                     );
                     self.worker = None;
                 }

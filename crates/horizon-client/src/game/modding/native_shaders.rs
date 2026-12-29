@@ -781,7 +781,7 @@ impl Game<'_> {
             if self.rest_loader.is_none() && self.pack_reload.is_none() && !self.pending_pack_reload
             {
                 horizon_client::sprites::set_labpbr_maps(material_maps);
-                log::info!("Horizon: reloading resources for native pack material-map demand");
+                log::info!("Solara-Rust: reloading resources for native pack material-map demand");
                 self.reload_packs();
             }
         }

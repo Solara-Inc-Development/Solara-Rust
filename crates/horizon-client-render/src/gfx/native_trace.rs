@@ -348,7 +348,7 @@ fn with_scene<T>(
         (groups.iter()).find_map(|(entries, stage)| over_limits(entries, others, &limits, *stage))
     };
     if let Some(why) = refused {
-        log::warn!("Horizon renderer: the shader pack's rays miss everything: {why}");
+        log::warn!("Solara-Rust renderer: the shader pack's rays miss everything: {why}");
         return None;
     }
     // A scope of its own: a backend that refuses these leaves the pack the ones that miss.
@@ -371,7 +371,7 @@ fn with_scene<T>(
         (Ok(built), None) => built,
         (Err(e), _) if e == "cancelled" => return None,
         (Err(e), _) | (_, Some(e)) => {
-            log::warn!("Horizon renderer: the shader pack's rays miss everything: {e}");
+            log::warn!("Solara-Rust renderer: the shader pack's rays miss everything: {e}");
             return None;
         }
     };

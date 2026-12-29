@@ -382,7 +382,7 @@ impl Entities {
         let (ranges, capped) = within_binding(stream.ranges, self.most);
         if capped && !std::mem::replace(&mut self.capped_logged, true) {
             log::warn!(
-                "Horizon renderer: the ray tracing scene's entity layer holds {} entity quads; \
+                "Solara-Rust renderer: the ray tracing scene's entity layer holds {} entity quads; \
                  the ones past them let rays through",
                 self.most
             );
@@ -852,7 +852,7 @@ impl RayScene {
                 if !self.tlas_logged {
                     self.tlas_logged = true;
                     log::warn!(
-                        "Horizon renderer: no video memory for a ray tracing TLAS of {wanted} \
+                        "Solara-Rust renderer: no video memory for a ray tracing TLAS of {wanted} \
                          instances; the scene stays as it is until there is"
                     );
                 }
@@ -935,7 +935,7 @@ impl RayScene {
                         if !self.full_logged {
                             self.full_logged = true;
                             log::warn!(
-                                "Horizon renderer: the ray tracing scene is out of room (a store \
+                                "Solara-Rust renderer: the ray tracing scene is out of room (a store \
                                  of {} vertices); some sections wait for room",
                                 self.slots.capacity
                             );
@@ -1278,7 +1278,7 @@ impl Unpacker {
     fn log_look_refusal(&mut self) {
         if !std::mem::replace(&mut self.looks_logged, true) {
             log::warn!(
-                "Horizon renderer: no video memory for the ray tracing look store; \
+                "Solara-Rust renderer: no video memory for the ray tracing look store; \
                  hits use vertex colours until it can be allocated"
             );
         }
@@ -1300,7 +1300,7 @@ impl Unpacker {
         }
         let Some(store) = store_buffer(device, vertices) else {
             log::warn!(
-                "Horizon renderer: no video memory for a ray tracing store of {vertices} \
+                "Solara-Rust renderer: no video memory for a ray tracing store of {vertices} \
                  vertices; it stays at {}",
                 self.store.size() / STRIDE
             );

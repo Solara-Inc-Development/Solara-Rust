@@ -187,7 +187,7 @@ impl Game<'_> {
     /// A `horizon:perf` payload from the server.
     pub(super) fn remote_perf_reply(&mut self, data: &[u8]) {
         let Ok(reply) = Reply::decode(data) else {
-            log::debug!("Horizon: a bad server profile reply");
+            log::debug!("Solara-Rust: a bad server profile reply");
             return;
         };
         if let Reply::Chunk(chunk) = reply {
@@ -225,7 +225,7 @@ impl Game<'_> {
                 }
             }
             Outcome::Finished { path, bytes, .. } => {
-                log::info!("Horizon: the server saved its profile to {path}");
+                log::info!("Solara-Rust: the server saved its profile to {path}");
                 self.profile.server_joined = false;
                 if bytes == 0 {
                     self.profile.server_reply = waiting;
@@ -235,7 +235,7 @@ impl Game<'_> {
                 }
             }
             Outcome::TooLarge { bytes } => {
-                log::warn!("Horizon: the server announced a {bytes}-byte profile; it is not taken");
+                log::warn!("Solara-Rust: the server announced a {bytes}-byte profile; it is not taken");
                 self.profile.server_joined = false;
                 self.profile.server_reply = waiting;
                 self.abandon_part();
@@ -254,7 +254,7 @@ impl Game<'_> {
                     return;
                 }
                 log::warn!(
-                    "Horizon: the server refused the profile: {}",
+                    "Solara-Rust: the server refused the profile: {}",
                     refusal_text(why)
                 );
                 if let Some(waiting) = waiting {
@@ -287,7 +287,7 @@ impl Game<'_> {
                 });
             }
             Err(e) => {
-                log::warn!("Horizon: the server's profile cannot be saved: {e}");
+                log::warn!("Solara-Rust: the server's profile cannot be saved: {e}");
                 self.profile.server_link.reset();
                 if let Some(waiting) = waiting {
                     let _ = waiting.send(reply_text(&Failed {
@@ -311,7 +311,7 @@ impl Game<'_> {
             Received::More | Received::Last => self.take_part(chunk, received == Received::Last),
         };
         if let Err(why) = step {
-            log::warn!("Horizon: the server's profile part is unusable: {why}");
+            log::warn!("Solara-Rust: the server's profile part is unusable: {why}");
             self.abandon_part();
         }
     }
@@ -362,7 +362,7 @@ impl Game<'_> {
             return;
         };
         let Dest::Own { file, path } = dest else {
-            log::info!("Horizon: the server's profile is part of this capture");
+            log::info!("Solara-Rust: the server's profile is part of this capture");
             return;
         };
         let kept = file.sync_all().and_then(|()| {
@@ -371,7 +371,7 @@ impl Game<'_> {
         });
         let text = match kept {
             Ok(deleted) => {
-                log::info!("Horizon: {}", files::saved_line(&path));
+                log::info!("Solara-Rust: {}", files::saved_line(&path));
                 reply_text(&Stopped {
                     ok: true,
                     sides: vec![ProfileSide::Server],

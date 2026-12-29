@@ -3248,7 +3248,7 @@ impl Game<'_> {
         if let Err(e) = &saved
             && !e.is::<horizon_client::save::StorageFailed>()
         {
-            log::warn!("Horizon: failed to save entities: {e}");
+            log::warn!("Solara-Rust: failed to save entities: {e}");
         }
         if let Some(census) = census {
             use horizon_core::provenance::Pass;

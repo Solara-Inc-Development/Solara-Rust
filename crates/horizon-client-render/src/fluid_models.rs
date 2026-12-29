@@ -220,7 +220,7 @@ fn override_of(registered: &[FluidModel], ids: [&str; 2]) -> Option<VanillaOverr
         name.clone().filter(|name| {
             let valid = namespaced_id(name);
             if !valid {
-                log::warn!("Horizon: fluid {}: bad sprite id {name:?}", model.fluid);
+                log::warn!("Solara-Rust: fluid {}: bad sprite id {name:?}", model.fluid);
             }
             valid
         })
@@ -264,7 +264,7 @@ fn resolve(looks: &[FluidLook], registered: &[FluidModel]) -> Vec<ResolvedFluidM
     for model in registered {
         if !known.contains(model.fluid.as_str()) {
             log::warn!(
-                "Horizon: a fluid model names {}, which is no world fluid",
+                "Solara-Rust: a fluid model names {}, which is no world fluid",
                 model.fluid
             );
         }
@@ -293,7 +293,7 @@ fn resolve_look(look: &FluidLook, model: Option<&FluidModel>, warn: bool) -> Res
         name.filter(|name| {
             let valid = namespaced_id(name);
             if !valid && warn {
-                log::warn!("Horizon: fluid {}: bad sprite id {name:?}", look.id);
+                log::warn!("Solara-Rust: fluid {}: bad sprite id {name:?}", look.id);
             }
             valid
         })

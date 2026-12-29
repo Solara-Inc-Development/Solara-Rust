@@ -646,7 +646,7 @@ impl SaveDir {
                             .map(|s| (*s).to_owned())
                             .or_else(|| payload.downcast_ref::<String>().cloned())
                             .unwrap_or_default();
-                        log::warn!("Horizon: region write completion callback panicked: {message}");
+                        log::warn!("Solara-Rust: region write completion callback panicked: {message}");
                     }
                 }
                 let storage_failed = backend
@@ -657,7 +657,7 @@ impl SaveDir {
                     if let Some(error) = &outcome.batch {
                         let message = format!("failed to write {} files: {error}", folder.name());
                         if !storage_failed {
-                            log::warn!("Horizon: {message}");
+                            log::warn!("Solara-Rust: {message}");
                         }
                         *outstanding.error.lock().unwrap() = Some(message);
                     }
@@ -722,7 +722,7 @@ impl SaveDir {
                 if let Some(together) = together {
                     let finish = std::panic::AssertUnwindSafe(|| together.finish(edited, &around));
                     if std::panic::catch_unwind(finish).is_err() {
-                        log::warn!("Horizon: an edit of entity records panicked");
+                        log::warn!("Solara-Rust: an edit of entity records panicked");
                     }
                 }
                 receipt.complete = true;
@@ -946,7 +946,7 @@ impl Drop for SaveDir {
             let _ = writer.thread.join();
         }
         if let Err(error) = self.sync_behind() {
-            log::warn!("Horizon: a level closed before its chunks reached the disk: {error}");
+            log::warn!("Solara-Rust: a level closed before its chunks reached the disk: {error}");
         }
     }
 }

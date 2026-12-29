@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fs, path::Path, process::Command};
 use store::{Delegate, State, Store};
 
-const WARNING: &str = "These decisions limit Horizon's HTTP API only. Native code can access the network and files with the server account's rights.";
+const WARNING: &str = "These decisions limit Solara-Rust's HTTP API only. Native code can access the network and files with the server account's rights.";
 const RESTART: &str = "Restart the engine to apply changes to a running server.";
 const REVIEW: &str = "Run \x60horizon-server permissions review\x60 in the server folder.";
 const ENV: &str = "HORIZON_APPROVED_MOD_HTTP";

@@ -139,7 +139,7 @@ pub fn offer(title: Option<&mut title::Title>, plan: Option<Reconnect>) {
             &mut title.mode
     {
         log::info!(
-            "Horizon: reconnecting to {} in {} s",
+            "Solara-Rust: reconnecting to {} in {} s",
             net::shown_address(&plan.address),
             plan.seconds_left(std::time::Instant::now())
         );

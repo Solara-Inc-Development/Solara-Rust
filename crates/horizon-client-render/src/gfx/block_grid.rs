@@ -267,7 +267,7 @@ impl BlockGrid {
                 Ok(w) => self.worker = Some(w),
                 Err(e) => {
                     if !std::mem::replace(&mut self.logged, true) {
-                        log::warn!("Horizon: the block grid's worker doesn't start: {e}");
+                        log::warn!("Solara-Rust: the block grid's worker doesn't start: {e}");
                     }
                 }
             }

@@ -409,7 +409,7 @@ impl Loading {
         let (preferred, fallback) = recovery_apis(self.device_recoveries, lost, picked)?;
         self.device_recoveries += 1;
         log::warn!(
-            "Horizon: rebuilding the loading screen on {} after graphics device loss",
+            "Solara-Rust: rebuilding the loading screen on {} after graphics device loss",
             preferred.unwrap_or(fallback).name()
         );
         let offscreen = self.options.as_ref().is_some_and(|o| o.offscreen);
@@ -466,7 +466,7 @@ impl Loading {
         // The handoff waits for a frame of the new device.
         self.title_drawn = false;
         self.ui_at = self.gui.is_some().then(Instant::now);
-        log::info!("Horizon: graphics device recovered on the loading screen");
+        log::info!("Solara-Rust: graphics device recovered on the loading screen");
         Ok(())
     }
     /// The menu bundle arrived: rebuild the loading screen with the real atlas
@@ -478,7 +478,7 @@ impl Loading {
         source: horizon_assets::resource_source::ResourceSource,
     ) {
         log::info!(
-            "Horizon: loading the title artwork after {} ms",
+            "Solara-Rust: loading the title artwork after {} ms",
             self.started.elapsed().as_millis()
         );
         let additional = self
@@ -529,7 +529,7 @@ impl Loading {
             }
             // `recover_device` builds it again, with this bundle, on a new device.
             Err(e) if self.renderer.as_ref().is_some_and(Renderer::device_lost) => {
-                log::warn!("Horizon: the title artwork did not load: {e}");
+                log::warn!("Solara-Rust: the title artwork did not load: {e}");
             }
             Err(e) => self.error = Some(e),
         }
@@ -545,7 +545,7 @@ impl Loading {
         };
         let error = error.to_string();
         if !std::mem::replace(&mut self.error_logged, true) {
-            log::error!("Horizon: {error}");
+            log::error!("Solara-Rust: {error}");
             horizon_client::logging::flush();
         }
         crate::entry::failure_shown(&error)
@@ -626,14 +626,14 @@ impl Loading {
                     self.title_drawn = true;
                 }
                 Ok(_) => {}
-                Err(e) => log::warn!("Horizon: loading screen frame failed: {e}"),
+                Err(e) => log::warn!("Solara-Rust: loading screen frame failed: {e}"),
             }
         }
         if !self.shown {
             self.shown = true;
             startup::mark("loading_screen.shown");
             log::info!(
-                "Horizon: loading screen shown after {} ms",
+                "Solara-Rust: loading screen shown after {} ms",
                 self.started.elapsed().as_millis()
             );
         }
@@ -689,7 +689,7 @@ impl Loading {
             match build(previous.as_ref(), Some(prepared), api) {
                 // The loading screen's device was lost under it: start over on a new one.
                 Err(e) if previous.as_ref().is_some_and(Renderer::device_lost) => {
-                    log::warn!("Horizon: rebuilding the world renderer: {e}");
+                    log::warn!("Solara-Rust: rebuilding the world renderer: {e}");
                     let lost = previous.take().and_then(|old| old.graphics_api());
                     let (preferred, fallback) =
                         recovery_apis(self.device_recoveries, lost, api.with_env())?;
@@ -707,7 +707,7 @@ impl Loading {
             }
         })?;
         log::info!(
-            "Horizon: world renderer ready after {} ms",
+            "Solara-Rust: world renderer ready after {} ms",
             self.started.elapsed().as_millis()
         );
         self.renderer = Some(renderer);
@@ -807,7 +807,7 @@ impl Loading {
         );
         game.settings.save(&Game::options_path());
         log::info!(
-            "Horizon: startup handoff {} ms (renderer {} ms, start_game {} ms)",
+            "Solara-Rust: startup handoff {} ms (renderer {} ms, start_game {} ms)",
             (handoff_at.elapsed() + timing.total).as_millis(),
             timing.renderer.as_millis(),
             game_ms

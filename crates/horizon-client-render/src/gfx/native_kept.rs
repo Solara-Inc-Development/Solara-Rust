@@ -166,7 +166,7 @@ impl KeptStore {
             Err(e) => {
                 let ([w, h], [was_w, was_h]) = (size, self.size);
                 log::warn!(
-                    "Horizon shader pack: no video memory for its kept textures at {w}×{h} ({e}); they stay at {was_w}×{was_h}"
+                    "Solara-Rust shader pack: no video memory for its kept textures at {w}×{h} ({e}); they stay at {was_w}×{was_h}"
                 );
                 self.refused = Some(size);
                 return false;

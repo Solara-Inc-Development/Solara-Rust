@@ -31,7 +31,7 @@ pub fn load_rules(root: &ResourceSource) -> Vec<Rule> {
             let props = read_properties(root, &path)?;
             let rule = Rule::parse(&path, &props, |p| root.contains(p));
             if rule.is_none() {
-                log::warn!("custom item textures: {path} is not a rule Horizon can read");
+                log::warn!("custom item textures: {path} is not a rule Solara-Rust can read");
             }
             rule
         })

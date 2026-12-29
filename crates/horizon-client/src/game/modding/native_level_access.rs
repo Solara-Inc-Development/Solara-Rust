@@ -117,7 +117,7 @@ impl Game<'_> {
                 .save
                 .back_up_chunks(&erasable, stamp, MAX_BACKUP_REGIONS);
             if let Err(error) = copied {
-                log::warn!("Horizon: chunk backup before an erase failed: {error}");
+                log::warn!("Solara-Rust: chunk backup before an erase failed: {error}");
                 return None;
             }
         }

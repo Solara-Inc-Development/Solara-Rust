@@ -47,7 +47,7 @@ pub(super) fn read_saved_data(world: &Path, name: &str) -> Option<Tag> {
     };
     data.or_else(|| {
         // `readSavedData` logs a file it cannot use; a missing one is quiet.
-        log::warn!("Horizon: saved data {name} has no data tag");
+        log::warn!("Solara-Rust: saved data {name} has no data tag");
         None
     })
 }
@@ -57,7 +57,7 @@ pub(super) fn write_saved_data(world: &Path, name: &str, data: Tag) {
     let path = saved_data_path(world, name);
     if let Err(error) = write_saved_data_checked(world, name, data) {
         log::warn!(
-            "Horizon: could not save data to {}: {error}",
+            "Solara-Rust: could not save data to {}: {error}",
             path.file_name().map_or_else(
                 || "?".to_owned(),
                 |name| name.to_string_lossy().into_owned()

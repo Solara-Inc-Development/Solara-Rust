@@ -68,7 +68,7 @@ impl Game<'_> {
                             player.health.food.exhaustion = exhaustion;
                         }
                     }
-                    Err(e) => log::debug!("Horizon: a bad exhaustion sync: {e}"),
+                    Err(e) => log::debug!("Solara-Rust: a bad exhaustion sync: {e}"),
                 }
             }
             // The exact head yaw of entities, where the vanilla rotation packets carry
@@ -82,7 +82,7 @@ impl Game<'_> {
                             }
                         }
                     }
-                    Err(e) => log::debug!("Horizon: a bad head rotation sync: {e}"),
+                    Err(e) => log::debug!("Solara-Rust: a bad head rotation sync: {e}"),
                 }
             }
             // A mod-declared general entity paired by the server.
@@ -161,7 +161,7 @@ impl Game<'_> {
             C::Login(p) => {
                 // A client's parts, from the tags it plays with.
                 if let Err(e) = self.bind_parts() {
-                    log::warn!("Horizon: {e}");
+                    log::warn!("Solara-Rust: {e}");
                 }
                 // Configuration's tags, over the block ids the parts just bound.
                 self.install_remote_tags();

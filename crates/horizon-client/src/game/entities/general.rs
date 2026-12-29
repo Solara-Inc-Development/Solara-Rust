@@ -1105,14 +1105,14 @@ impl Game<'_> {
             && record_from_compound(tag).is_ok_and(|record| missing_types_owned(&record));
         if mod_namespace_loaded(namespace) && !missing_tree {
             log::warn!(
-                "Horizon: {kind} names no type of loaded mod {namespace}; skipping its record"
+                "Solara-Rust: {kind} names no type of loaded mod {namespace}; skipping its record"
             );
             return false;
         }
         let size = nbt_size(tag);
         if size > limits::QUARANTINE_RECORD_LIMIT {
             log::warn!(
-                "Horizon: quarantined general entity record of {size} bytes exceeds {}; skipping it",
+                "Solara-Rust: quarantined general entity record of {size} bytes exceeds {}; skipping it",
                 limits::QUARANTINE_RECORD_LIMIT
             );
             return false;
@@ -1125,7 +1125,7 @@ impl Game<'_> {
             .count();
         if quarantined_here >= limits::QUARANTINE_CHUNK_LIMIT {
             log::warn!(
-                "Horizon: chunk {:?} already holds {} quarantined general entity records; skipping the next",
+                "Solara-Rust: chunk {:?} already holds {} quarantined general entity records; skipping the next",
                 chunk,
                 limits::QUARANTINE_CHUNK_LIMIT
             );
@@ -1271,7 +1271,7 @@ impl Game<'_> {
             Ok(record) => record,
             Err(error) => {
                 log::warn!(
-                    "Horizon: refusing general entity record: {}",
+                    "Solara-Rust: refusing general entity record: {}",
                     error.message()
                 );
                 return Ok(());
@@ -1283,7 +1283,7 @@ impl Game<'_> {
             Ok(GeneralRecordCheck::UnknownType) => return Err(tag),
             Err(error) => {
                 log::warn!(
-                    "Horizon: refusing general entity record: {}",
+                    "Solara-Rust: refusing general entity record: {}",
                     error.message()
                 );
                 return Ok(());
@@ -1294,7 +1294,7 @@ impl Game<'_> {
         // shares), before any row of it exists.
         if general_tree_uuid_admission_refused(self, &record) {
             log::warn!(
-                "Horizon: refusing general entity record: a live entity owns its uuid {:?}",
+                "Solara-Rust: refusing general entity record: a live entity owns its uuid {:?}",
                 record.uuid
             );
             return Ok(());

@@ -32,7 +32,7 @@ impl Game<'_> {
                 let name = self.res.facts().get(state).name.clone();
                 if self.maps.bad_color_warned.insert(name.clone()) {
                     log::warn!(
-                        "Horizon: BlockPart::map_color for {name} returned out-of-range id {color} (max {MAX_MAP_COLOR_ID}); keeping default {fallback}"
+                        "Solara-Rust: BlockPart::map_color for {name} returned out-of-range id {color} (max {MAX_MAP_COLOR_ID}); keeping default {fallback}"
                     );
                 }
                 fallback

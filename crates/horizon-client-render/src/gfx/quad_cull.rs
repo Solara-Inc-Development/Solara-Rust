@@ -422,7 +422,7 @@ impl QuadCull {
         let validation = pollster::block_on(validation.pop());
         let memory = pollster::block_on(memory.pop());
         if let Some(e) = validation.or(memory) {
-            log::warn!("Horizon renderer: per-quad culling unavailable ({e})");
+            log::warn!("Solara-Rust renderer: per-quad culling unavailable ({e})");
             return None;
         }
         Some(cull)

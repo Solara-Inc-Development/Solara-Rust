@@ -97,11 +97,11 @@ impl StoredItems {
             let retry = result.is_err() || (self.again.is_some() && owed());
             match &result {
                 Err(error) if self.again.is_none() => log::warn!(
-                    "Horizon: entities that moved to another chunk are not saved: {error}; tried again every {} s",
+                    "Solara-Rust: entities that moved to another chunk are not saved: {error}; tried again every {} s",
                     AGAIN.as_secs()
                 ),
                 Ok(()) if self.again.is_some() && !retry => {
-                    log::info!("Horizon: entities that move to another chunk are saved again");
+                    log::info!("Solara-Rust: entities that move to another chunk are saved again");
                 }
                 _ => {}
             }

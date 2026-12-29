@@ -105,7 +105,7 @@ impl NativeConfigs {
                 .filter(|file| file.owned_by(&config.mod_id))
             else {
                 log::warn!(
-                    "Horizon: mod {} config {:?} is not one of its files in config/",
+                    "Solara-Rust: mod {} config {:?} is not one of its files in config/",
                     config.mod_id,
                     config.file
                 );
@@ -114,14 +114,14 @@ impl NativeConfigs {
             let (dir, in_world, text) = match locate(&config, &file, config_dir, world) {
                 Ok(found) => found,
                 Err(e) => {
-                    log::warn!("Horizon: mod {} config {}: {e}", config.mod_id, config.file);
+                    log::warn!("Solara-Rust: mod {} config {}: {e}", config.mod_id, config.file);
                     continue;
                 }
             };
             let path = dir.join(&config.file);
             if self.files.iter().any(|t| t.path == path) {
                 log::warn!(
-                    "Horizon: mod {} config {} is registered twice",
+                    "Solara-Rust: mod {} config {} is registered twice",
                     config.mod_id,
                     path.display()
                 );
@@ -199,7 +199,7 @@ impl Game<'_> {
         let config_dir = match Self::native_config_dir() {
             Ok(dir) => dir,
             Err(e) => {
-                log::warn!("Horizon: mod configs: {e}");
+                log::warn!("Solara-Rust: mod configs: {e}");
                 return;
             }
         };

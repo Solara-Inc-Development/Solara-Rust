@@ -131,7 +131,7 @@ pub fn picked(dir: &Path, chosen: GraphicsApi, running: GraphicsApi) {
     }
     record.picked = picked;
     if let Err(e) = write(dir, &record) {
-        log::warn!("Horizon renderer: {FILE} can't be written ({e})");
+        log::warn!("Solara-Rust renderer: {FILE} can't be written ({e})");
     }
 }
 
@@ -153,7 +153,7 @@ pub fn settle(dir: &Path, accepted: GraphicsApi) {
         ..Record::default()
     };
     if let Err(e) = write(dir, &record) {
-        log::warn!("Horizon renderer: {FILE} can't be written ({e})");
+        log::warn!("Solara-Rust renderer: {FILE} can't be written ({e})");
     }
 }
 

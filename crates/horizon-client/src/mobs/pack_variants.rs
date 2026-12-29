@@ -70,7 +70,7 @@ pub fn entries(root: &Path, dir: &str, overlay: &PackOverlay) -> Vec<(String, Va
             Ok(value) => {
                 found.insert(id.to_owned(), value);
             }
-            Err(e) => log::warn!("Horizon: data pack {dir} {id} is not read: {e}"),
+            Err(e) => log::warn!("Solara-Rust: data pack {dir} {id} is not read: {e}"),
         }
     }
     let mut entries: Vec<(String, Value)> = found
@@ -138,7 +138,7 @@ pub fn add(
         return Some(i);
     }
     if names.len() >= room {
-        log::warn!("Horizon: {registry} has too many entries; {name} is drawn as the default");
+        log::warn!("Solara-Rust: {registry} has too many entries; {name} is drawn as the default");
         return None;
     }
     names.push(Box::leak(name.to_owned().into_boxed_str()));

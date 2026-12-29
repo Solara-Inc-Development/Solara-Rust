@@ -881,7 +881,7 @@ impl Settings {
             extras.emote_key = self.keys.get("key.emote").to_owned();
             extras.fullbright_key = self.keys.get("key.fullbright").to_owned();
             if let Err(e) = extras.save(dir) {
-                log::warn!("Horizon: {} is not saved: {e}", crate::extras::FILE);
+                log::warn!("Solara-Rust: {} is not saved: {e}", crate::extras::FILE);
                 // A setting that moved there from options.txt has only its old line left.
                 keep_options = match fs::read(path) {
                     Ok(text) => {
@@ -892,12 +892,12 @@ impl Settings {
             }
         }
         if !keep_options && let Err(e) = settings_file::write(path, &self.serialize()) {
-            log::warn!("Horizon: options.txt is not saved: {e}");
+            log::warn!("Solara-Rust: options.txt is not saved: {e}");
         }
         if let Some(dir) = path.parent() {
             let mut write = |path: &Path, text: &str| {
                 if let Err(e) = settings_file::write(path, text) {
-                    log::warn!("Horizon: {} is not saved: {e}", path.display());
+                    log::warn!("Solara-Rust: {} is not saved: {e}", path.display());
                 }
             };
             horizon_hooks::settings::engine::save_own(dir, &[crate::extras::FILE], &mut write);

@@ -123,7 +123,7 @@ pub fn installed(patched: &[(&str, &[&str], bool)]) {
 
 fn installation_refusals(patched: &[(&str, &[&str], bool)]) -> Vec<String> {
     patched.iter().filter(|(_, _, installed)| !installed).map(|(target, mods, _)| {
-        format!("Horizon: {}: {target}: a patched copy was already installed; the game was not started", mods.join(", "))
+        format!("Solara-Rust: {}: {target}: a patched copy was already installed; the game was not started", mods.join(", "))
     }).collect()
 }
 
@@ -313,7 +313,7 @@ pub fn start<G>(
         if is_convert {
             eprintln!("Solara-Rust: {error}");
         } else if !missing_mods {
-            log::error!("Horizon: {error}");
+            log::error!("Solara-Rust: {error}");
         }
         logging::flush();
         // The report's path is the last line on stderr (crash::SAVED_LINE).
@@ -635,7 +635,7 @@ mod installation_tests {
                 ("game::other", &["third"], true)
             ]),
             vec![
-                "Horizon: first, second: game::tick: a patched copy was already installed; the game was not started"
+                "Solara-Rust: first, second: game::tick: a patched copy was already installed; the game was not started"
             ]
         );
         assert!(super::installation_refusals(&[]).is_empty());

@@ -589,7 +589,7 @@ impl Game<'_> {
                     if self.options.agent_session.is_some() =>
                 {
                     log::warn!(
-                        "Horizon: installs, downloads and tuning are unavailable in an agent session"
+                        "Solara-Rust: installs, downloads and tuning are unavailable in an agent session"
                     );
                 }
                 Event::ButtonClick => self.audio.play_button_click(),
