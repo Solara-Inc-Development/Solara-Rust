@@ -775,7 +775,9 @@ pub fn resource_root_with_conditions(
     if found == Ok(true) {
         // A reused root warns as the build did.
         let warnings = fs::read_to_string(out.join(WARNINGS)).unwrap_or_default();
-        warnings.lines().for_each(|w| log::warn!("Solara-Rust: {w}"));
+        warnings
+            .lines()
+            .for_each(|w| log::warn!("Solara-Rust: {w}"));
         // Used again: kept another day. Marked beside the root, not in it: the pack overlay
         // laid over the root reads its files, and a rewritten one would rebuild it (#12403).
         super::root_lifetime::renew_root(&out);

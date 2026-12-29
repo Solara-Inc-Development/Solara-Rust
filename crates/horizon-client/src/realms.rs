@@ -3082,7 +3082,10 @@ impl Screen {
             Ok(()) => self.start_join_from(server, last),
             // Vanilla logs the failure and stays on the terms screen.
             Err(e) => {
-                log::warn!("Solara-Rust: couldn't agree to the Realms terms: {}", e.text());
+                log::warn!(
+                    "Solara-Rust: couldn't agree to the Realms terms: {}",
+                    e.text()
+                );
                 self.subscreen = SubScreen::Terms {
                     server,
                     last,

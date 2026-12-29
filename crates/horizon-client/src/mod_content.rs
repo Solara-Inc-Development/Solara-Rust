@@ -4268,7 +4268,9 @@ fn taken(
                 .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
         };
         if !names.iter().any(within) {
-            log::warn!("Solara-Rust: mod layer {layer}: take entry {entry} matches no file in the jar");
+            log::warn!(
+                "Solara-Rust: mod layer {layer}: take entry {entry} matches no file in the jar"
+            );
         }
     }
     ResourceSource::indexed(
