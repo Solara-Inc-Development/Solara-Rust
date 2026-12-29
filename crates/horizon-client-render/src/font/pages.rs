@@ -601,7 +601,7 @@ pub(crate) fn marker_font_atlas(shader: bool) -> (tempfile::TempDir, crate::hud:
     .unwrap();
     fs::write(
         assets.join("fixture/font/gray.ttf"),
-        horizon_theme::fonts::GEIST_MONO,
+        include_bytes!("test_fixtures/space-grotesk-test.ttf"),
     )
     .unwrap();
     if shader {

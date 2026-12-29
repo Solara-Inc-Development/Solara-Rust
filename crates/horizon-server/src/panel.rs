@@ -40,39 +40,12 @@ const PAGE: &str = include_str!("../panel/index.html");
 const SCRIPT: &str = include_str!("../panel/panel.js");
 const STYLE: &str = include_str!("../panel/panel.css");
 
-/// The fonts and the mark the page uses, from horizon-theme (Geist and Bricolage Grotesque, SIL OFL).
-const ASSETS: [(&str, &str, &[u8]); 6] = [
-    (
-        "/mark.png",
-        "image/png",
-        include_bytes!("../../horizon-theme/icons/horizon-64.png"),
-    ),
-    (
-        "/fonts/Geist-Regular.ttf",
-        "font/ttf",
-        include_bytes!("../../horizon-theme/fonts/Geist-Regular.ttf"),
-    ),
-    (
-        "/fonts/Geist-Medium.ttf",
-        "font/ttf",
-        include_bytes!("../../horizon-theme/fonts/Geist-Medium.ttf"),
-    ),
-    (
-        "/fonts/Geist-SemiBold.ttf",
-        "font/ttf",
-        include_bytes!("../../horizon-theme/fonts/Geist-SemiBold.ttf"),
-    ),
-    (
-        "/fonts/GeistMono-Regular.ttf",
-        "font/ttf",
-        include_bytes!("../../horizon-theme/fonts/GeistMono-Regular.ttf"),
-    ),
-    (
-        "/fonts/BricolageGrotesqueHeading-SemiBold.ttf",
-        "font/ttf",
-        include_bytes!("../../horizon-theme/fonts/BricolageGrotesqueHeading-SemiBold.ttf"),
-    ),
-];
+/// The mark the panel uses, from horizon-theme. System UI fonts are used (zero bundled Horizon TTFs).
+const ASSETS: [(&str, &str, &[u8]); 1] = [(
+    "/mark.png",
+    "image/png",
+    include_bytes!("../../horizon-theme/icons/horizon-64.png"),
+)];
 
 /// A file built into the binary, written after the head.
 fn asset(content_type: &'static str, body: &'static [u8]) -> Response {
