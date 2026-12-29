@@ -130,7 +130,7 @@ fn recover_issues(dir: &Path) -> [Option<crate::save::DatIssue>; 2] {
 const LIVE_UPLOAD_INTERVAL: std::time::Duration = std::time::Duration::from_millis(16);
 
 fn edition_rect(w: f32) -> [f32; 4] {
-    [(w / 2.0).floor() - 64.0, 30.0 + 44.0 - 7.0, 128.0, 14.0]
+    [(w / 2.0).floor() - 84.0, 30.0 + 44.0 - 7.0, 168.0, 18.375]
 }
 
 fn draw_minecraft_logo(atlas: &HudAtlas, batch: &mut HudBatch, w: f32) {
@@ -144,7 +144,7 @@ fn draw_minecraft_logo(atlas: &HudAtlas, batch: &mut HudBatch, w: f32) {
 }
 
 fn draw_static_edition(atlas: &HudAtlas, batch: &mut HudBatch, rect: [f32; 4]) {
-    // The edition banner is generated in the atlas for Horizon's branding.
+    // Clean-room SOLARA-RUST EDITION banner generated at load time.
     batch.sprite_region(atlas, crate::title_edition::SPRITE, rect, 128.0, 16.0);
 }
 
