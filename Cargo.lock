@@ -479,7 +479,7 @@ checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
 name = "client-app"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "anyhow",
  "clap",
@@ -502,7 +502,7 @@ dependencies = [
 
 [[package]]
 name = "client-audio"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "cpal",
  "lewton",
@@ -514,14 +514,14 @@ dependencies = [
 
 [[package]]
 name = "client-effects"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "solara-data",
 ]
 
 [[package]]
 name = "client-particles"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "glam",
  "solara-data",
@@ -529,14 +529,14 @@ dependencies = [
 
 [[package]]
 name = "client-progression"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "solara-data",
 ]
 
 [[package]]
 name = "client-protocol"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "rand 0.8.8",
  "reqwest",
@@ -550,7 +550,7 @@ dependencies = [
 
 [[package]]
 name = "client-render"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -572,7 +572,7 @@ dependencies = [
 
 [[package]]
 name = "client-ui"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "bytemuck",
  "serde_json",
@@ -582,7 +582,7 @@ dependencies = [
 
 [[package]]
 name = "client-world"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "base64 0.22.1",
  "bytemuck",
@@ -2909,14 +2909,14 @@ dependencies = [
 
 [[package]]
 name = "server-api"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "uuid",
 ]
 
 [[package]]
 name = "server-app"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "anyhow",
  "bytes",
@@ -2947,7 +2947,7 @@ dependencies = [
 
 [[package]]
 name = "server-block-entity"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "server-inventory",
  "solara-data",
@@ -2955,7 +2955,7 @@ dependencies = [
 
 [[package]]
 name = "server-command"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "serde_json",
  "solara-protocol",
@@ -2964,14 +2964,14 @@ dependencies = [
 
 [[package]]
 name = "server-effects"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "solara-data",
 ]
 
 [[package]]
 name = "server-entity"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "solara-data",
  "uuid",
@@ -2979,7 +2979,7 @@ dependencies = [
 
 [[package]]
 name = "server-inventory"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "flate2",
  "serde_json",
@@ -2988,7 +2988,7 @@ dependencies = [
 
 [[package]]
 name = "server-projectile"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "solara-data",
  "uuid",
@@ -2996,7 +2996,7 @@ dependencies = [
 
 [[package]]
 name = "server-protocol"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "hmac",
  "serde",
@@ -3008,7 +3008,7 @@ dependencies = [
 
 [[package]]
 name = "server-scripting"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "server-api",
  "thiserror 2.0.24",
@@ -3018,7 +3018,7 @@ dependencies = [
 
 [[package]]
 name = "server-world"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "flate2",
  "rayon",
@@ -3178,7 +3178,7 @@ dependencies = [
 
 [[package]]
 name = "solara-codegen"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "anyhow",
  "clap",
@@ -3188,11 +3188,11 @@ dependencies = [
 
 [[package]]
 name = "solara-data"
-version = "0.1.4"
+version = "0.1.5"
 
 [[package]]
 name = "solara-protocol"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "aes",
  "cfb8",

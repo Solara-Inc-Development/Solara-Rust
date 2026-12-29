@@ -1051,6 +1051,7 @@ pub struct HudModel {
     pub has_real_hud_sprites: bool,
     pub has_real_buttons: bool,
     pub has_real_font: bool,
+    pub textured_items: std::collections::HashSet<u32>,
 }
 
 impl Default for HudModel {
@@ -1114,6 +1115,7 @@ impl Default for HudModel {
             has_real_hud_sprites: false,
             has_real_buttons: false,
             has_real_font: false,
+            textured_items: std::collections::HashSet::new(),
         }
     }
 }
@@ -2153,26 +2155,31 @@ pub fn build_full_ui_vertices(m: &HudModel) -> Vec<UiVertex> {
         };
 
         if draw_icon {
-            let shaded_side = [
-                ((u16::from(side_c[0]) * 4) / 5) as u8,
-                ((u16::from(side_c[1]) * 4) / 5) as u8,
-                ((u16::from(side_c[2]) * 4) / 5) as u8,
-                255,
-            ];
-            push_rect_px(
-                &mut out,
-                sw,
-                sh,
-                [sx + 8.0, sy + 8.0, slot_px - 16.0, 10.0],
-                [top_c[0], top_c[1], top_c[2], 255],
-            );
-            push_rect_px(
-                &mut out,
-                sw,
-                sh,
-                [sx + 8.0, sy + 18.0, slot_px - 16.0, slot_px - 26.0],
-                shaded_side,
-            );
+            let has_tex = slot_disp.count > 0
+                && slot_disp.item_id > 0
+                && m.textured_items.contains(&slot_disp.item_id);
+            if !has_tex {
+                let shaded_side = [
+                    ((u16::from(side_c[0]) * 4) / 5) as u8,
+                    ((u16::from(side_c[1]) * 4) / 5) as u8,
+                    ((u16::from(side_c[2]) * 4) / 5) as u8,
+                    255,
+                ];
+                push_rect_px(
+                    &mut out,
+                    sw,
+                    sh,
+                    [sx + 8.0, sy + 8.0, slot_px - 16.0, 10.0],
+                    [top_c[0], top_c[1], top_c[2], 255],
+                );
+                push_rect_px(
+                    &mut out,
+                    sw,
+                    sh,
+                    [sx + 8.0, sy + 18.0, slot_px - 16.0, slot_px - 26.0],
+                    shaded_side,
+                );
+            }
             if slot_disp.enchanted {
                 push_slot_enchant_glint(
                     &mut out,
@@ -2415,28 +2422,46 @@ pub fn build_full_ui_vertices(m: &HudModel) -> Vec<UiVertex> {
 
     // 6b. Interactive Mouse Container Window (`OPEN_SCREEN` / `E` Player Inventory)
     if m.container.open {
-        push_rect_px(&mut out, sw, sh, [0.0, 0.0, sw, sh], [8, 10, 16, 178]);
+        push_rect_px(&mut out, sw, sh, [0.0, 0.0, sw, sh], [16, 16, 16, 192]);
         let [px, py, pw, ph] = container_panel_bounds(sw, sh, m.container.menu);
+        // Classic Minecraft Java Edition `#C6C6C6` beveled container GUI panel
         push_rect_px(
             &mut out,
             sw,
             sh,
-            [px - 3.0, py - 3.0, pw + 6.0, ph + 6.0],
-            [104, 148, 166, 240],
+            [px - 2.0, py - 2.0, pw + 4.0, ph + 4.0],
+            [0, 0, 0, 255],
         );
-        push_rect_px(&mut out, sw, sh, [px, py, pw, ph], [12, 27, 41, 248]);
+        push_rect_px(&mut out, sw, sh, [px, py, pw, ph], [198, 198, 198, 255]);
+        push_rect_px(&mut out, sw, sh, [px, py, pw, 3.0], [255, 255, 255, 255]);
+        push_rect_px(&mut out, sw, sh, [px, py, 3.0, ph], [255, 255, 255, 255]);
+        push_rect_px(
+            &mut out,
+            sw,
+            sh,
+            [px, py + ph - 3.0, pw, 3.0],
+            [85, 85, 85, 255],
+        );
+        push_rect_px(
+            &mut out,
+            sw,
+            sh,
+            [px + pw - 3.0, py, 3.0, ph],
+            [85, 85, 85, 255],
+        );
         let title_str = if m.container.title.is_empty() {
-            "CONTAINER"
+            "Inventory"
         } else {
             m.container.title.as_str()
         };
-        push_text_px(
+        crate::font::push_text_shadow_px(
             &mut out,
             (sw, sh),
             (px + 24.0, py + 12.0),
             1.9,
             title_str,
-            [255, 222, 148, 255],
+            [64, 64, 64, 255],
+            [0, 0, 0, 0],
         );
 
         // Enchanting Table interactive 3-offer cards (`CONTAINER_SET_DATA 0..=9`)
@@ -2978,29 +3003,58 @@ pub fn build_full_ui_vertices(m: &HudModel) -> Vec<UiVertex> {
         let rects = container_slot_rects(sw, sh, m.container.menu);
         for (slot_idx, [sx, sy, sw_px, sh_px]) in rects {
             let is_hov = m.container.hovered_slot == Some(slot_idx);
-            let bg = if is_hov {
-                [64, 74, 94, 245]
-            } else {
-                [40, 46, 58, 240]
-            };
-            push_rect_px(&mut out, sw, sh, [sx, sy, sw_px, sh_px], bg);
+            // Authentic Minecraft recessed slot bevel (#8B8B8B face, #373737 top/left, #FFFFFF bottom/right)
+            push_rect_px(
+                &mut out,
+                sw,
+                sh,
+                [sx, sy, sw_px, sh_px],
+                [139, 139, 139, 255],
+            );
+            push_rect_px(&mut out, sw, sh, [sx, sy, sw_px, 2.0], [55, 55, 55, 255]);
+            push_rect_px(&mut out, sw, sh, [sx, sy, 2.0, sh_px], [55, 55, 55, 255]);
+            push_rect_px(
+                &mut out,
+                sw,
+                sh,
+                [sx, sy + sh_px - 2.0, sw_px, 2.0],
+                [255, 255, 255, 255],
+            );
+            push_rect_px(
+                &mut out,
+                sw,
+                sh,
+                [sx + sw_px - 2.0, sy, 2.0, sh_px],
+                [255, 255, 255, 255],
+            );
+            if is_hov {
+                push_rect_px(
+                    &mut out,
+                    sw,
+                    sh,
+                    [sx + 2.0, sy + 2.0, sw_px - 4.0, sh_px - 4.0],
+                    [255, 255, 255, 110],
+                );
+            }
             if let Some(&s) = m.container.slots.get(slot_idx)
                 && s.count > 0
             {
-                push_rect_px(
-                    &mut out,
-                    sw,
-                    sh,
-                    [sx + 6.0, sy + 6.0, sw_px - 12.0, 9.0],
-                    [s.top_color[0], s.top_color[1], s.top_color[2], 255],
-                );
-                push_rect_px(
-                    &mut out,
-                    sw,
-                    sh,
-                    [sx + 6.0, sy + 15.0, sw_px - 12.0, sh_px - 21.0],
-                    [s.side_color[0], s.side_color[1], s.side_color[2], 255],
-                );
+                if !m.textured_items.contains(&s.item_id) {
+                    push_rect_px(
+                        &mut out,
+                        sw,
+                        sh,
+                        [sx + 6.0, sy + 6.0, sw_px - 12.0, 9.0],
+                        [s.top_color[0], s.top_color[1], s.top_color[2], 255],
+                    );
+                    push_rect_px(
+                        &mut out,
+                        sw,
+                        sh,
+                        [sx + 6.0, sy + 15.0, sw_px - 12.0, sh_px - 21.0],
+                        [s.side_color[0], s.side_color[1], s.side_color[2], 255],
+                    );
+                }
                 if s.enchanted {
                     push_slot_enchant_glint(
                         &mut out,
@@ -3360,20 +3414,22 @@ pub fn build_full_ui_vertices(m: &HudModel) -> Vec<UiVertex> {
             let cs = m.container.carried;
             let sx = m.container.cursor_px[0] - 14.0;
             let sy = m.container.cursor_px[1] - 14.0;
-            push_rect_px(
-                &mut out,
-                sw,
-                sh,
-                [sx, sy, 28.0, 9.0],
-                [cs.top_color[0], cs.top_color[1], cs.top_color[2], 255],
-            );
-            push_rect_px(
-                &mut out,
-                sw,
-                sh,
-                [sx, sy + 9.0, 28.0, 19.0],
-                [cs.side_color[0], cs.side_color[1], cs.side_color[2], 255],
-            );
+            if !m.textured_items.contains(&cs.item_id) {
+                push_rect_px(
+                    &mut out,
+                    sw,
+                    sh,
+                    [sx, sy, 28.0, 9.0],
+                    [cs.top_color[0], cs.top_color[1], cs.top_color[2], 255],
+                );
+                push_rect_px(
+                    &mut out,
+                    sw,
+                    sh,
+                    [sx, sy + 9.0, 28.0, 19.0],
+                    [cs.side_color[0], cs.side_color[1], cs.side_color[2], 255],
+                );
+            }
             if cs.count > 1 {
                 let cstr = cs.count.to_string();
                 push_text_px(

@@ -207,8 +207,20 @@ fn cross_crate_client_data_ui_audio_particles_and_greedy_mesher_integration() {
     };
     let menu_verts = client_ui::build_menu_ui_vertices(1280.0, 720.0, &menu);
     assert!(menu_verts.len() > 600);
+    let sp_btn = client_ui::collect_menu_buttons(1280.0, 720.0, &menu)
+        .into_iter()
+        .find(|b| b.action == client_ui::MenuHitAction::OpenSingleplayer)
+        .expect("Singleplayer button on Title screen");
     assert_eq!(
-        client_ui::hit_test_menu(1280.0, 720.0, &menu, [280.0, 360.0]),
+        client_ui::hit_test_menu(
+            1280.0,
+            720.0,
+            &menu,
+            [
+                sp_btn.rect[0] + sp_btn.rect[2] * 0.5,
+                sp_btn.rect[1] + sp_btn.rect[3] * 0.5
+            ]
+        ),
         Some(client_ui::MenuHitAction::OpenSingleplayer)
     );
     assert_eq!(

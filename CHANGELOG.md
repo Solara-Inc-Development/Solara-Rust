@@ -1,5 +1,10 @@
 # Changelog — Solara-Rust
 
+## v0.1.5 · 2026-12-29
+
+- **Seamless Singleplayer Loading:** Fixed the startup bind race in `solara-server` (listener binds only after world initialization completes), defaulted `--singleplayer-local` on `127.0.0.1` to `online-mode=false`, reduced initial Nether/End spawn radius for faster singleplayer startup (`~150 ms`), captured local engine stderr into `<world>/logs/latest-error.log`, moved world spawn onto `spawn_blocking`, and removed EULA/server wording from the client UI (`Loading world...` / `Generating terrain...`).
+- **Classic Runtime-Textured Minecraft UI & Panorama:** Removed the bundled `2.5 MB` `valley.png` and custom teal/gold menu theme; restored the rotating `panorama_0..5.png` cubemap + blurred voxel fallback + darkened tiled `menu_background.png` / `dirt.png`, classic stone-bevel fallback buttons, centered `200x20` / `98x20` Title Screen layout, `#C6C6C6` beveled container windows with `#8B8B8B` recessed slots, runtime `minecraft.png` + `edition.png` logo, bouncing yellow `splashes.txt`, sliders, header/footer separators, and expanded `2048x2048` GUI atlas loading `textures/item/*.png` icons (+ block-item fallbacks) while suppressing flat colored squares behind textured items.
+
 ## v0.1.4 · 2026-12-29
 
 Redesigned the title, menus and HUD, added native polyphonic audio output and private session input, and aligned the video settings with the 16-chunk limit. Local worlds now prompt for the server terms. Disabling random ticks leaves the world clock, physics and entities running.

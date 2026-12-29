@@ -807,6 +807,126 @@ impl LocalMojangAssets {
             })
         };
 
+        let container_keys: &[(&str, &str)] = &[
+            (
+                "inventory",
+                "minecraft/textures/gui/container/inventory.png",
+            ),
+            (
+                "crafting_table",
+                "minecraft/textures/gui/container/crafting_table.png",
+            ),
+            (
+                "generic_54",
+                "minecraft/textures/gui/container/generic_54.png",
+            ),
+            (
+                "shulker_box",
+                "minecraft/textures/gui/container/shulker_box.png",
+            ),
+            ("furnace", "minecraft/textures/gui/container/furnace.png"),
+            (
+                "blast_furnace",
+                "minecraft/textures/gui/container/blast_furnace.png",
+            ),
+            ("smoker", "minecraft/textures/gui/container/smoker.png"),
+            (
+                "brewing_stand",
+                "minecraft/textures/gui/container/brewing_stand.png",
+            ),
+            (
+                "enchanting_table",
+                "minecraft/textures/gui/container/enchanting_table.png",
+            ),
+            ("anvil", "minecraft/textures/gui/container/anvil.png"),
+            (
+                "grindstone",
+                "minecraft/textures/gui/container/grindstone.png",
+            ),
+            ("smithing", "minecraft/textures/gui/container/smithing.png"),
+            ("beacon", "minecraft/textures/gui/container/beacon.png"),
+            ("villager", "minecraft/textures/gui/container/villager.png"),
+            ("hopper", "minecraft/textures/gui/container/hopper.png"),
+            (
+                "dispenser",
+                "minecraft/textures/gui/container/dispenser.png",
+            ),
+            ("crafter", "minecraft/textures/gui/container/crafter.png"),
+            ("loom", "minecraft/textures/gui/container/loom.png"),
+            (
+                "cartography_table",
+                "minecraft/textures/gui/container/cartography_table.png",
+            ),
+            (
+                "stonecutter",
+                "minecraft/textures/gui/container/stonecutter.png",
+            ),
+            ("horse", "minecraft/textures/gui/container/horse.png"),
+        ];
+        let mut container_bgs = HashMap::new();
+        for &(name, key) in container_keys {
+            if let Some(img) = load(key) {
+                container_bgs.insert(name.to_owned(), img);
+            }
+        }
+
+        let mut item_sprites = HashMap::new();
+        for stem in self.list_available_item_textures().into_iter().take(1200) {
+            let key = format!("minecraft/textures/item/{stem}.png");
+            if let Some(bytes) = self.read_asset_bytes(&key)
+                && let Some((w, h, rgba)) = decode_png_rgba_bounded(&bytes, 64)
+                && w == 16
+                && h >= 16
+            {
+                let frame = rgba[..(16 * 16 * 4)].to_vec();
+                item_sprites.insert(
+                    stem,
+                    RawRgbaImage {
+                        width: 16,
+                        height: 16,
+                        rgba: frame,
+                    },
+                );
+            }
+        }
+        // Populate block-item icon fallbacks (`stone`, `oak_planks`, `grass_block`, `furnace`, etc.)
+        // directly from `textures/block/*.png` when no separate `textures/item/*.png` sprite exists.
+        for id in 1..=(solara_data::generated_items::TOTAL_ITEMS as u32) {
+            if item_sprites.len() >= 2000 {
+                break;
+            }
+            let Some(def) = solara_data::generated_items::by_id(id) else {
+                continue;
+            };
+            let bare = def.key.strip_prefix("minecraft:").unwrap_or(def.key);
+            if item_sprites.contains_key(bare) {
+                continue;
+            }
+            let candidates = [
+                bare.to_owned(),
+                format!("{bare}_side"),
+                format!("{bare}_front"),
+                format!("{bare}_top"),
+            ];
+            for cand in &candidates {
+                if let Some(bytes) = self.read_block_png_bytes(cand)
+                    && let Some((w, h, rgba)) = decode_png_rgba_bounded(&bytes, 64)
+                    && w == 16
+                    && h >= 16
+                {
+                    item_sprites.insert(
+                        bare.to_owned(),
+                        RawRgbaImage {
+                            width: 16,
+                            height: 16,
+                            rgba: rgba[..(16 * 16 * 4)].to_vec(),
+                        },
+                    );
+                    break;
+                }
+            }
+        }
+
         RuntimeGuiTextures {
             logo_minecraft: load("minecraft/textures/gui/title/minecraft.png"),
             logo_edition: load("minecraft/textures/gui/title/edition.png"),
@@ -816,6 +936,14 @@ impl LocalMojangAssets {
                 .or_else(|| crop_legacy(66, 200, 20)),
             button_hover: load("minecraft/textures/gui/sprites/widget/button_highlighted.png")
                 .or_else(|| crop_legacy(86, 200, 20)),
+            slider_normal: load("minecraft/textures/gui/sprites/widget/slider.png"),
+            slider_hover: load("minecraft/textures/gui/sprites/widget/slider_highlighted.png"),
+            slider_handle: load("minecraft/textures/gui/sprites/widget/slider_handle.png"),
+            slider_handle_hover: load(
+                "minecraft/textures/gui/sprites/widget/slider_handle_highlighted.png",
+            ),
+            header_separator: load("minecraft/textures/gui/header_separator.png"),
+            footer_separator: load("minecraft/textures/gui/footer_separator.png"),
             font_ascii: load("minecraft/textures/font/ascii.png"),
             ping_bars: [
                 load("minecraft/textures/gui/sprites/server_list/ping_1.png"),
@@ -844,6 +972,8 @@ impl LocalMojangAssets {
             armor_half: load("minecraft/textures/gui/sprites/hud/armor_half.png"),
             air_full: load("minecraft/textures/gui/sprites/hud/air.png"),
             air_empty: load("minecraft/textures/gui/sprites/hud/air_empty.png"),
+            container_bgs,
+            item_sprites,
             splashes,
         }
     }
@@ -908,6 +1038,47 @@ impl LocalMojangAssets {
             .strip_prefix("block/")
             .unwrap_or(model_ref.strip_prefix("minecraft:").unwrap_or(model_ref));
         self.read_asset_string(&format!("minecraft/models/block/{clean}.json"))
+    }
+
+    /// Discovers all available `minecraft/textures/item/*.png` texture names (without `.png`).
+    pub fn list_available_item_textures(&self) -> Vec<String> {
+        let mut names = BTreeMap::new();
+        for key in self.objects.keys() {
+            if let Some(rest) = key.strip_prefix("minecraft/textures/item/")
+                && let Some(stem) = rest.strip_suffix(".png")
+                && !stem.contains('/')
+            {
+                names.insert(stem.to_owned(), ());
+            }
+        }
+        if !self.root.as_os_str().is_empty() {
+            for candidate_dir in [
+                self.root.join("minecraft/textures/item"),
+                self.root.join("assets/minecraft/textures/item"),
+            ] {
+                if let Ok(entries) = fs::read_dir(candidate_dir) {
+                    for ent in entries.flatten() {
+                        let p = ent.path();
+                        if p.extension().is_some_and(|e| e == "png")
+                            && let Some(stem) = p.file_stem().and_then(|s| s.to_str())
+                        {
+                            names.insert(stem.to_owned(), ());
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(jar) = &self.jar {
+            for key in jar.list_keys_with_prefix("assets/minecraft/textures/item/") {
+                if let Some(rest) = key.strip_prefix("assets/minecraft/textures/item/")
+                    && let Some(stem) = rest.strip_suffix(".png")
+                    && !stem.contains('/')
+                {
+                    names.insert(stem.to_owned(), ());
+                }
+            }
+        }
+        names.into_keys().collect()
     }
 
     /// Discovers all available `minecraft/textures/block/*.png` texture names (without `.png`).
@@ -1188,6 +1359,12 @@ pub struct RuntimeGuiTextures {
     pub button_normal: Option<RawRgbaImage>,
     pub button_hover: Option<RawRgbaImage>,
     pub button_disabled: Option<RawRgbaImage>,
+    pub slider_normal: Option<RawRgbaImage>,
+    pub slider_hover: Option<RawRgbaImage>,
+    pub slider_handle: Option<RawRgbaImage>,
+    pub slider_handle_hover: Option<RawRgbaImage>,
+    pub header_separator: Option<RawRgbaImage>,
+    pub footer_separator: Option<RawRgbaImage>,
     pub font_ascii: Option<RawRgbaImage>,
     pub ping_bars: [Option<RawRgbaImage>; 5],
     pub ping_unreachable: Option<RawRgbaImage>,
@@ -1209,6 +1386,8 @@ pub struct RuntimeGuiTextures {
     pub armor_half: Option<RawRgbaImage>,
     pub air_full: Option<RawRgbaImage>,
     pub air_empty: Option<RawRgbaImage>,
+    pub container_bgs: HashMap<String, RawRgbaImage>,
+    pub item_sprites: HashMap<String, RawRgbaImage>,
     pub splashes: Vec<String>,
 }
 

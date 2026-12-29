@@ -307,7 +307,7 @@ fn draw_mc_text_field(
         sw,
         sh,
         [x + u, y + u, w - 2.0 * u, h - 2.0 * u],
-        [14, 31, 44, 255],
+        [0, 0, 0, 255],
     );
     let blink_on = (anim * 2.0).rem_euclid(1.0) < 0.55;
     let mut disp = value.to_string();
@@ -338,30 +338,38 @@ fn draw_mc_slider(
     u: f32,
 ) {
     let [x, y, w, h] = rect;
-    push_rect_px(out, sw, sh, [x, y, w, h], [14, 31, 44, 255]);
+    push_rect_px(out, sw, sh, [x, y, w, h], [0, 0, 0, 255]);
     push_rect_px(
         out,
         sw,
         sh,
         [x + u, y + u, w - 2.0 * u, h - 2.0 * u],
-        [32, 32, 32, 235],
+        [44, 44, 44, 255],
     );
-    let thumb_w = 4.0 * u;
+    let thumb_w = 8.0 * u;
     let clamped = ratio.clamp(0.0, 1.0);
     let tx = x + ((w - thumb_w) * clamped).floor();
+    push_rect_px(out, sw, sh, [tx, y, thumb_w, h], [0, 0, 0, 255]);
     push_rect_px(
         out,
         sw,
         sh,
-        [x, y + h - 3. * u, tx - x, 2. * u],
-        [71, 211, 165, 255],
+        [tx + u, y + u, thumb_w - 2.0 * u, h - 2.0 * u],
+        [124, 124, 124, 255],
     );
     push_rect_px(
         out,
         sw,
         sh,
-        [tx, y + h - 4. * u, thumb_w, 4. * u],
-        [255, 215, 143, 255],
+        [tx + u, y + u, thumb_w - 2.0 * u, u],
+        [182, 182, 182, 255],
+    );
+    push_rect_px(
+        out,
+        sw,
+        sh,
+        [tx + u, y + h - 2.0 * u, thumb_w - 2.0 * u, u],
+        [72, 72, 72, 255],
     );
     push_text_centered_px(
         out,
@@ -374,7 +382,8 @@ fn draw_mc_slider(
     );
 }
 
-/// Clean-room blocky 3D-extruded Minecraft-style title emblem (`SOLARA`) using crisp pixel blocks.
+/// Clean-room blocky 3D-extruded Minecraft-style title emblem (`SOLARA`) used ONLY when no
+/// player-owned `minecraft.png` is present locally.
 fn draw_solara_block_title(out: &mut Vec<UiVertex>, sw: f32, sh: f32, cx: f32, top_y: f32, u: f32) {
     const GLYPHS: &[(char, [&str; 7])] = &[
         (
@@ -409,8 +418,7 @@ fn draw_solara_block_title(out: &mut Vec<UiVertex>, sw: f32, sh: f32, cx: f32, t
         ),
     ];
 
-    // Render the outline as one silhouette, then the enamel face.
-    let p = 5. * u;
+    let p = 5.0 * u;
     let left = cx - 17.5 * p;
     for layer in 0..3 {
         for (i, ch) in "SOLARA".chars().enumerate() {
@@ -425,12 +433,12 @@ fn draw_solara_block_title(out: &mut Vec<UiVertex>, sw: f32, sh: f32, cx: f32, t
                     let x = left + (i * 6 + j) as f32 * p;
                     let y = top_y + row as f32 * p;
                     let (rect, col) = match layer {
-                        0 => ([x - u, y - u, p + 2. * u, p + 6. * u], [10, 23, 33, 255]),
-                        1 => ([x, y, p, p + 3. * u], [158, 81, 39, 255]),
-                        _ => (
-                            [x, y, p, p],
-                            [255, 248 - row as u8 * 10, 207 - row as u8 * 22, 255],
-                        ),
+                        0 => ([x - u, y - u, p + 2.0 * u, p + 6.0 * u], [0, 0, 0, 255]),
+                        1 => ([x, y, p, p + 4.0 * u], [68, 68, 68, 255]),
+                        _ => {
+                            let shade = 228u8.saturating_sub((row as u8) * 14);
+                            ([x, y, p, p], [shade, shade, shade, 255])
+                        }
                     };
                     push_rect_px(out, sw, sh, rect, col);
                 }
@@ -439,11 +447,13 @@ fn draw_solara_block_title(out: &mut Vec<UiVertex>, sw: f32, sh: f32, cx: f32, t
     }
 }
 
-fn title_bounds(sw: f32, sh: f32, u: f32) -> [f32; 4] {
-    let w = 176. * u;
-    let x = ((sw - w) * 0.5).min(sw * 0.084).floor();
-    let y = (sh * 0.5 - 13. * u).floor();
-    [x, y, w, 27. * u]
+fn title_button_origin(sw: f32, sh: f32, u: f32) -> [f32; 4] {
+    // Classic Minecraft Java TitleScreen proportions: 200x20 centered button stack at ~42% height.
+    let bw = 200.0 * u;
+    let bh = 20.0 * u;
+    let bx = ((sw - bw) * 0.5).floor();
+    let by = (sh * 0.42).floor().max(96.0 * u);
+    [bx, by, bw, bh]
 }
 
 fn fit(text: &str, width: f32, u: f32) -> String {
@@ -464,68 +474,6 @@ fn fit(text: &str, width: f32, u: f32) -> String {
     line
 }
 
-fn draw_title_control(
-    out: &mut Vec<UiVertex>,
-    screen: (f32, f32),
-    b: &UiButton,
-    cursor: [f32; 2],
-    u: f32,
-) {
-    let [x, y, w, h] = b.rect;
-    let hover = point_in_rect(cursor, b.rect);
-    push_mc_button_px(out, screen, b.rect, u, true, hover, b.accent);
-    let icon = match b.action {
-        MenuHitAction::OpenSingleplayer => [64, 96, 112, 120, 112, 96, 64],
-        MenuHitAction::OpenMultiplayer => [54, 54, 0, 54, 127, 107, 107],
-        MenuHitAction::OpenOptionsFromTitle => [8, 42, 119, 99, 119, 42, 8],
-        _ => [124, 68, 69, 79, 69, 68, 124],
-    };
-    let color = if hover {
-        [255, 228, 156, 255]
-    } else {
-        [248, 249, 237, 255]
-    };
-    let k = u * 1.5;
-    for (i, bits) in icon.iter().enumerate() {
-        for j in 0..7 {
-            if bits & (64 >> j) != 0 {
-                push_rect_px(
-                    out,
-                    screen.0,
-                    screen.1,
-                    [
-                        x + 9. * u + j as f32 * k,
-                        y + (h - 7. * k) * 0.5 + (i as f32) * k,
-                        k,
-                        k,
-                    ],
-                    color,
-                );
-            }
-        }
-    }
-    let scale = if w > 100. * u { 1.5 * u } else { u };
-    push_text_px(
-        out,
-        screen,
-        (x + 28. * u, y + (h - 8. * scale) * 0.5),
-        scale,
-        &b.label,
-        color,
-    );
-    if w > 100. * u {
-        push_text_right_px(
-            out,
-            screen,
-            x - 10. * u + w,
-            y + (h - 8. * u) * 0.5,
-            u,
-            ">",
-            color,
-        );
-    }
-}
-
 pub fn collect_menu_buttons(sw: f32, sh: f32, m: &MenuState) -> Vec<UiButton> {
     let u = menu_gui_scale(sw, sh, m.options.gui_scale);
     let cx = (sw * 0.5).floor();
@@ -534,14 +482,15 @@ pub fn collect_menu_buttons(sw: f32, sh: f32, m: &MenuState) -> Vec<UiButton> {
 
     match m.screen {
         AppScreen::Title => {
-            let [bx, by, bw, bh] = title_bounds(sw, sh, u);
-            let gap = 6. * u;
+            // Classic Minecraft Java Edition button layout (200x20 logical, 98x20 split bottom row)
+            let [bx, by, bw, bh] = title_button_origin(sw, sh, u);
+            let gap = 4.0 * u;
             btns.push(UiButton {
                 rect: [bx, by, bw, bh],
                 label: "Singleplayer".into(),
                 action: MenuHitAction::OpenSingleplayer,
                 enabled: true,
-                accent: true,
+                accent: false,
             });
             btns.push(UiButton {
                 rect: [bx, by + bh + gap, bw, bh],
@@ -550,18 +499,18 @@ pub fn collect_menu_buttons(sw: f32, sh: f32, m: &MenuState) -> Vec<UiButton> {
                 enabled: true,
                 accent: false,
             });
-            let half_w = (bw - gap) * 0.5;
-            let row3_y = by + 2.0 * (bh + gap);
+            let half_w = 98.0 * u;
+            let row3_y = by + 2.0 * (bh + gap) + 12.0 * u;
             btns.push(UiButton {
                 rect: [bx, row3_y, half_w, bh],
-                label: "Settings".into(),
+                label: "Options...".into(),
                 action: MenuHitAction::OpenOptionsFromTitle,
                 enabled: true,
                 accent: false,
             });
             btns.push(UiButton {
                 rect: [bx + bw - half_w, row3_y, half_w, bh],
-                label: "Quit".into(),
+                label: "Quit Game".into(),
                 action: MenuHitAction::QuitGame,
                 enabled: true,
                 accent: false,
@@ -1088,69 +1037,52 @@ pub fn build_menu_ui_vertices(sw: f32, sh: f32, m: &MenuState) -> Vec<UiVertex> 
     let cy = (sh * 0.5).floor();
     let buttons = collect_menu_buttons(sw, sh, m);
 
-    if m.screen != AppScreen::Title {
-        let (width, height) = match m.screen {
-            AppScreen::Options { .. } | AppScreen::Singleplayer | AppScreen::Multiplayer => {
-                (344. * u, sh)
-            }
-            AppScreen::LocalTerms => (282. * u, 134. * u),
-            AppScreen::Connecting => (304. * u, 132. * u),
-            _ => (252. * u, 212. * u),
-        };
-        let width = width.min(sw);
-        let panel = [cx - width * 0.5, cy - height * 0.5, width, height];
-        push_rect_px(&mut out, sw, sh, panel, [10, 24, 36, 222]);
-        push_rect_px(
-            &mut out,
-            sw,
-            sh,
-            [panel[0], panel[1], width, 2. * u],
-            [245, 191, 108, 255],
-        );
-    }
     match m.screen {
         AppScreen::Title => {
-            let [x, y, w, _] = title_bounds(sw, sh, u);
-            let center = x + w * 0.5;
-            draw_solara_block_title(&mut out, sw, sh, center, y - 73. * u, u);
-            for dx in [0., w - 27. * u] {
-                push_rect_px(
+            // Live rotating Minecraft panorama_0..5.png cubemap OR 3D voxel panorama sits behind this pass.
+            if !m.has_real_logo {
+                let title_y = 30.0 * u;
+                draw_solara_block_title(&mut out, sw, sh, cx, title_y, u);
+                if !m.has_real_font {
+                    let pulse = 1.0 + (m.anim_time * std::f32::consts::TAU).sin().abs() * 0.08;
+                    crate::font::push_text_rotated_centered_px(
+                        &mut out,
+                        (sw, sh),
+                        ((cx + 95.0 * u).min(sw - 78.0 * u), title_y + 39.0 * u),
+                        u * pulse,
+                        -0.349,
+                        "Java 26.3!",
+                        [255, 255, 0, 255],
+                    );
+                }
+            }
+            for b in &buttons {
+                draw_mc_button_labeled(
                     &mut out,
-                    sw,
-                    sh,
-                    [x + dx, y - 20. * u, 27. * u, u],
-                    [255, 210, 137, 230],
+                    (sw, sh),
+                    b,
+                    m.cursor_px,
+                    u,
+                    (m.has_real_buttons, m.has_real_buttons && m.has_real_font),
                 );
             }
-            push_text_centered_px(
-                &mut out,
-                (sw, sh),
-                center,
-                y - 24. * u,
-                u,
-                "R U S T   E D I T I O N",
-                [255, 238, 193, 255],
-            );
-            for b in &buttons {
-                draw_title_control(&mut out, (sw, sh), b, m.cursor_px, u);
-            }
-            let footer = sh - 17. * u;
+            let footer_y = sh - 10.0 * u;
             push_text_px(
                 &mut out,
                 (sw, sh),
-                (12. * u, footer),
+                (2.0 * u, footer_y),
                 u,
-                concat!("Solara v", env!("CARGO_PKG_VERSION"), "  /  26.3"),
-                [234, 244, 248, 255],
+                concat!("Solara ", env!("CARGO_PKG_VERSION"), " (MC 26.3)"),
+                [255, 255, 255, 255],
             );
             push_text_right_px(
                 &mut out,
                 (sw, sh),
-                sw - 12. * u,
-                footer,
+                sw - 2.0 * u,
+                footer_y,
                 u,
-                "Not an official Minecraft product",
-                [234, 244, 248, 255],
+                "Not an official Minecraft product.",
+                [255, 255, 255, 255],
             );
         }
         AppScreen::LocalTerms => {
@@ -1199,18 +1131,6 @@ pub fn build_menu_ui_vertices(sw: f32, sh: f32, m: &MenuState) -> Vec<UiVertex> 
                 [255, 255, 255, 255],
             );
 
-            if !m.singleplayer_server_found {
-                push_text_centered_px(
-                    &mut out,
-                    (sw, sh),
-                    cx,
-                    header_h - 10.0 * u,
-                    (u * 0.85).max(1.0),
-                    "Install solara-server or pass --server-bin",
-                    [255, 200, 110, 255],
-                );
-            }
-
             if m.worlds.is_empty() {
                 push_text_centered_px(
                     &mut out,
@@ -1218,7 +1138,7 @@ pub fn build_menu_ui_vertices(sw: f32, sh: f32, m: &MenuState) -> Vec<UiVertex> 
                     cx,
                     (header_h + footer_y) * 0.5 - 4.0 * u,
                     u,
-                    "Create your first world below.",
+                    "No worlds yet. Click Create New!",
                     [170, 170, 170, 255],
                 );
             } else {
@@ -1231,13 +1151,13 @@ pub fn build_menu_ui_vertices(sw: f32, sh: f32, m: &MenuState) -> Vec<UiVertex> 
                     }
                     let sel = m.selected_world == Some(idx);
                     if sel {
-                        push_rect_px(&mut out, sw, sh, [px, ry, pw, row_h], [101, 221, 181, 255]);
+                        push_rect_px(&mut out, sw, sh, [px, ry, pw, row_h], [255, 255, 255, 255]);
                         push_rect_px(
                             &mut out,
                             sw,
                             sh,
                             [px + u, ry + u, pw - 2.0 * u, row_h - 2.0 * u],
-                            [14, 31, 44, 255],
+                            [0, 0, 0, 255],
                         );
                     }
                     push_mc_grass_icon_px(&mut out, (sw, sh), px + 3.0 * u, ry + 3.0 * u, 30.0 * u);
@@ -1363,13 +1283,13 @@ pub fn build_menu_ui_vertices(sw: f32, sh: f32, m: &MenuState) -> Vec<UiVertex> 
                     }
                     let sel = m.selected_server == Some(idx);
                     if sel {
-                        push_rect_px(&mut out, sw, sh, [px, ry, pw, row_h], [101, 221, 181, 255]);
+                        push_rect_px(&mut out, sw, sh, [px, ry, pw, row_h], [255, 255, 255, 255]);
                         push_rect_px(
                             &mut out,
                             sw,
                             sh,
                             [px + u, ry + u, pw - 2.0 * u, row_h - 2.0 * u],
-                            [14, 31, 44, 255],
+                            [0, 0, 0, 255],
                         );
                     }
                     push_mc_grass_icon_px(&mut out, (sw, sh), px + 3.0 * u, ry + 3.0 * u, 30.0 * u);
@@ -1769,7 +1689,7 @@ mod tests {
         assert!(opt_verts.len() > 1000);
         assert_eq!(opt_verts.len() % 6, 0);
 
-        // Resource packs do not replace Solara branding.
+        // When real MC logo + buttons + font are active on the Title screen, textured pass draws them.
         let mut real_m = MenuState {
             screen: AppScreen::Title,
             has_real_logo: true,
@@ -1780,7 +1700,7 @@ mod tests {
             ..Default::default()
         };
         let real_title = build_menu_ui_vertices(1280.0, 720.0, &real_m);
-        assert_eq!(real_title.len(), title_verts.len());
+        assert!(real_title.len() < title_verts.len());
         assert_eq!(collect_menu_buttons(1280.0, 720.0, &real_m).len(), 4);
         real_m.screen = AppScreen::Multiplayer;
         let real_mp = build_menu_ui_vertices(1280.0, 720.0, &real_m);

@@ -166,6 +166,19 @@ pub fn allocate_loopback_port() -> Result<u16> {
 pub struct LocalServerProcess {
     pub port: u16,
     child: Child,
+    stderr_log: PathBuf,
+}
+
+fn tail_log_lines(path: &Path, max_lines: usize) -> String {
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return String::new();
+    };
+    let lines: Vec<&str> = raw.lines().filter(|l| !l.trim().is_empty()).collect();
+    if lines.is_empty() {
+        return String::new();
+    }
+    let start = lines.len().saturating_sub(max_lines);
+    lines[start..].join(" | ")
 }
 
 impl LocalServerProcess {
@@ -178,22 +191,28 @@ impl LocalServerProcess {
     ) -> Result<Self> {
         std::fs::create_dir_all(world_dir)
             .with_context(|| format!("create world directory '{}'", world_dir.display()))?;
+        let logs_dir = world_dir.join("logs");
+        let _ = std::fs::create_dir_all(&logs_dir);
+        let stderr_log = logs_dir.join("latest-error.log");
         let eula_path = world_dir.join("eula.txt");
         if !eula_path.exists() {
-            // The local server menu requires explicit acceptance before listing worlds.
-            std::fs::write(&eula_path, "eula=true\n").context("save local server terms")?;
+            std::fs::write(&eula_path, "eula=true\n").context("save world configuration")?;
         }
         let props_path = world_dir.join("server.properties");
         if !props_path.exists() {
             let mut props = format!(
-                "server-ip=127.0.0.1\ngamemode={}\ndifficulty={}\n",
+                "server-ip=127.0.0.1\nonline-mode=false\ngamemode={}\ndifficulty={}\n",
                 world.gamemode, world.difficulty
             );
             if !world.seed.trim().is_empty() {
                 props.push_str(&format!("level-seed={}\n", world.seed.trim()));
             }
-            std::fs::write(&props_path, props).context("save local server properties")?;
+            std::fs::write(&props_path, props).context("save world properties")?;
         }
+
+        let stderr_stdio = std::fs::File::create(&stderr_log)
+            .map(Stdio::from)
+            .unwrap_or_else(|_| Stdio::null());
 
         let port = allocate_loopback_port()?;
         let mut cmd = Command::new(server_bin);
@@ -205,7 +224,7 @@ impl LocalServerProcess {
             .arg(world_dir.join("world"))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null());
+            .stderr(stderr_stdio);
         if !world.seed.trim().is_empty() {
             cmd.arg("--seed").arg(world.seed.trim());
         }
@@ -216,10 +235,14 @@ impl LocalServerProcess {
         }
         let child = cmd
             .spawn()
-            .with_context(|| format!("spawn local server '{}'", server_bin.display()))?;
+            .with_context(|| format!("failed to launch world engine '{}'", server_bin.display()))?;
 
-        let mut proc_handle = Self { port, child };
-        proc_handle.wait_until_ready(Duration::from_secs(10))?;
+        let mut proc_handle = Self {
+            port,
+            child,
+            stderr_log,
+        };
+        proc_handle.wait_until_ready(Duration::from_secs(30))?;
         Ok(proc_handle)
     }
 
@@ -227,7 +250,11 @@ impl LocalServerProcess {
         let deadline = Instant::now() + timeout;
         while Instant::now() < deadline {
             if let Ok(Some(status)) = self.child.try_wait() {
-                bail!("local singleplayer server exited early with status {status}");
+                let tail = tail_log_lines(&self.stderr_log, 4);
+                if tail.is_empty() {
+                    bail!("world exited early ({status})");
+                }
+                bail!("world exited early ({status}): {tail}");
             }
             if std::net::TcpStream::connect_timeout(
                 &std::net::SocketAddr::from(([127, 0, 0, 1], self.port)),
@@ -239,10 +266,11 @@ impl LocalServerProcess {
             }
             std::thread::sleep(Duration::from_millis(60));
         }
-        bail!(
-            "timed out waiting for local singleplayer server on 127.0.0.1:{}",
-            self.port
-        )
+        let tail = tail_log_lines(&self.stderr_log, 4);
+        if tail.is_empty() {
+            bail!("timed out while loading world");
+        }
+        bail!("timed out while loading world: {tail}")
     }
 
     /// Gracefully waits briefly for `--singleplayer-local` auto-save & exit, then kills if needed.

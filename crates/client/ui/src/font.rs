@@ -751,45 +751,44 @@ pub fn push_mc_button_px(
     u: f32,
     enabled: bool,
     hovered: bool,
-    focused_accent: bool,
+    _focused_accent: bool,
 ) {
     let (sw, sh) = screen;
     let [x, y, w, h] = rect;
-
-    let (edge, face, base) = if !enabled {
-        ([48, 63, 72, 255], [25, 37, 47, 255], [16, 26, 34, 255])
-    } else if focused_accent {
-        (
-            [153, 246, 196, 255],
-            if hovered {
-                [39, 161, 123, 255]
-            } else {
-                [24, 130, 104, 255]
-            },
-            [10, 78, 68, 255],
-        )
-    } else if hovered {
-        ([255, 222, 144, 255], [62, 87, 104, 255], [31, 48, 62, 255])
+    let border = if hovered && enabled {
+        [255, 255, 255, 255]
     } else {
-        ([106, 136, 150, 255], [37, 56, 72, 248], [15, 30, 44, 255])
+        [0, 0, 0, 255]
     };
+    let (face, hi, lo) = if !enabled {
+        ([48, 48, 48, 255], [58, 58, 58, 255], [38, 38, 38, 255])
+    } else if hovered {
+        (
+            [116, 116, 116, 255],
+            [168, 168, 168, 255],
+            [84, 84, 84, 255],
+        )
+    } else {
+        (
+            [108, 108, 108, 255],
+            [170, 170, 170, 255],
+            [86, 86, 86, 255],
+        )
+    };
+    push_rect_px(out, sw, sh, [x, y, w, h], border);
+    push_rect_px(out, sw, sh, [x + u, y + u, w - 2.0 * u, h - 2.0 * u], face);
+    // Top & left highlight bevel
+    push_rect_px(out, sw, sh, [x + u, y + u, w - 2.0 * u, u], hi);
+    push_rect_px(out, sw, sh, [x + u, y + u, u, h - 2.0 * u], hi);
+    // Bottom & right shadow bevel (classic 2px bottom shadow inside stone button)
     push_rect_px(
         out,
         sw,
         sh,
-        [x - u, y - u, w + 2. * u, h + 3. * u],
-        [5, 14, 23, 210],
+        [x + u, y + h - 3.0 * u, w - 2.0 * u, 2.0 * u],
+        lo,
     );
-    push_rect_px(out, sw, sh, rect, edge);
-    push_rect_px(out, sw, sh, [x + u, y + u, w - 2. * u, h - 2. * u], base);
-    push_rect_px(out, sw, sh, [x + u, y + u, w - 2. * u, h - 3. * u], face);
-    push_rect_px(
-        out,
-        sw,
-        sh,
-        [x + u, y + u, w - 2. * u, u],
-        [245, 252, 255, 30],
-    );
+    push_rect_px(out, sw, sh, [x + w - 2.0 * u, y + u, u, h - 2.0 * u], lo);
 }
 
 /// Draws a miniature `16x16`-style pixel-art grass block icon (used on world/server rows).

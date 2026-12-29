@@ -4154,19 +4154,11 @@ fn build_menu_bg_resources(
         ..Default::default()
     });
 
-    static LANDSCAPE: std::sync::OnceLock<Option<(u32, u32, Vec<u8>)>> = std::sync::OnceLock::new();
-    let (width, height, pixels) = LANDSCAPE
-        .get_or_init(|| {
-            client_world::assets::decode_png_rgba_bounded(include_bytes!("valley.png"), 2048)
-        })
-        .as_ref()
-        .map(|(w, h, data)| (*w, *h, data.as_slice()))
-        .unwrap_or((TILE_SIZE, TILE_SIZE, dirt_tile));
     let dirt_tex = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("solara-valley"),
+        label: Some("menu-dirt-bg"),
         size: wgpu::Extent3d {
-            width,
-            height,
+            width: TILE_SIZE,
+            height: TILE_SIZE,
             depth_or_array_layers: 1,
         },
         mip_level_count: 1,
@@ -4183,26 +4175,26 @@ fn build_menu_bg_resources(
             origin: wgpu::Origin3d::ZERO,
             aspect: wgpu::TextureAspect::All,
         },
-        pixels,
+        dirt_tile,
         wgpu::TexelCopyBufferLayout {
             offset: 0,
-            bytes_per_row: Some(4 * width),
-            rows_per_image: Some(height),
+            bytes_per_row: Some(4 * TILE_SIZE),
+            rows_per_image: Some(TILE_SIZE),
         },
         wgpu::Extent3d {
-            width,
-            height,
+            width: TILE_SIZE,
+            height: TILE_SIZE,
             depth_or_array_layers: 1,
         },
     );
     let dirt_view = dirt_tex.create_view(&wgpu::TextureViewDescriptor::default());
     let dirt_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-        label: Some("valley-linear"),
-        address_mode_u: wgpu::AddressMode::ClampToEdge,
-        address_mode_v: wgpu::AddressMode::ClampToEdge,
-        address_mode_w: wgpu::AddressMode::ClampToEdge,
-        mag_filter: wgpu::FilterMode::Linear,
-        min_filter: wgpu::FilterMode::Linear,
+        label: Some("menu-dirt-repeat-nearest"),
+        address_mode_u: wgpu::AddressMode::Repeat,
+        address_mode_v: wgpu::AddressMode::Repeat,
+        address_mode_w: wgpu::AddressMode::Repeat,
+        mag_filter: wgpu::FilterMode::Nearest,
+        min_filter: wgpu::FilterMode::Nearest,
         ..Default::default()
     });
 
@@ -5083,6 +5075,7 @@ impl VoxelRenderer {
             has_real_hud_sprites: false,
             has_real_buttons: false,
             has_real_font: false,
+            textured_items: Default::default(),
         };
 
         let mut renderer = Self {
@@ -6094,6 +6087,15 @@ impl VoxelRenderer {
                 hpass.set_vertex_buffer(0, hud_vbo.slice(..));
                 hpass.draw(0..self.hud_vertex_count, 0..1);
             }
+            if !self.hud_model.paused
+                && self.gui_tex.overlay_count > 0
+                && let Some(ovbo) = &self.gui_tex.overlay_vbo
+            {
+                hpass.set_pipeline(&self.gui_tex.nearest_pipeline);
+                hpass.set_bind_group(0, &self.gui_tex.nearest_bg, &[]);
+                hpass.set_vertex_buffer(0, ovbo.slice(..));
+                hpass.draw(0..self.gui_tex.overlay_count, 0..1);
+            }
             if self.hud_model.paused
                 && draw_gui_tex
                 && let Some(gvbo) = &self.gui_tex.nearest_vbo
@@ -6147,6 +6149,7 @@ impl VoxelRenderer {
         self.hud_model.has_real_hud_sprites = self.gui_tex.atlas.has_real_hud_sprites();
         self.hud_model.has_real_buttons = self.gui_tex.atlas.has_real_buttons();
         self.hud_model.has_real_font = self.gui_tex.atlas.has_font();
+        self.hud_model.textured_items = self.gui_tex.atlas.known_item_ids();
     }
 
     pub fn set_menu_backdrop(
@@ -6513,9 +6516,6 @@ impl VoxelApp {
         client_audio::menu_click(audio.master, audio.ui);
         self.menu.error_message.clear();
         match action {
-            MenuHitAction::OpenSingleplayer if !self.menu.local_terms_accepted => {
-                self.menu.screen = AppScreen::LocalTerms;
-            }
             MenuHitAction::OpenSingleplayer | MenuHitAction::AcceptLocalTerms => {
                 self.menu.local_terms_accepted = true;
                 self.menu.screen = AppScreen::Singleplayer;
@@ -6553,8 +6553,7 @@ impl VoxelApp {
                 if let Some(idx) = self.menu.selected_world
                     && let Some(world) = self.menu.worlds.get(idx).cloned()
                 {
-                    self.menu.status_message =
-                        format!("STARTING LOCAL SERVER FOR '{}'...", world.display_name);
+                    self.menu.status_message = "Loading world...".into();
                     self.menu.screen = AppScreen::Connecting;
                     if let Some(b) = &self.bridge {
                         let _ = b

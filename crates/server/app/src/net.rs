@@ -164,16 +164,21 @@ impl SharedServerState {
         let seed = parse_world_seed(&props.level_seed);
         let difficulty = Difficulty::from_name(&props.difficulty);
         let world = LiveWorld::load_or_generate(region_dir, radius.min(6), seed, difficulty)?;
+        let secondary_radius = if singleplayer_local {
+            radius.min(2)
+        } else {
+            radius.min(4)
+        };
         let nether = LiveWorld::load_or_generate_dimension(
             world_dir.join("DIM-1/region"),
-            radius.min(4),
+            secondary_radius,
             seed ^ 0x4E45_5448_4552_2121,
             difficulty,
             server_world::DimensionKind::Nether,
         )?;
         let end = LiveWorld::load_or_generate_dimension(
             world_dir.join("DIM1/region"),
-            radius.min(4),
+            secondary_radius,
             seed ^ 0x454E_445F_574F_524C,
             difficulty,
             server_world::DimensionKind::End,

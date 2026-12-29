@@ -4776,6 +4776,7 @@ fn spawn_menu_supervisor(cfg: MenuSupervisorConfig) -> LiveRenderBridge {
                                 &cfg,
                                 &address,
                                 &address,
+                                false,
                                 &active_options,
                                 &scene_tx,
                                 &mut active_bridge,
@@ -4820,34 +4821,53 @@ async fn launch_singleplayer_session(
     }
     *active_bridge = None;
 
-    let Some(server_bin) = &cfg.server_bin else {
+    let Some(server_bin) = cfg.server_bin.clone() else {
         let _ = scene_tx.send(RenderSceneUpdate::MenuConnectionError(
-            "NO LOCAL SOLARA-SERVER BINARY FOUND (PASS --SERVER-BIN)".into(),
+            "Unable to start Singleplayer: missing game runtime component.".into(),
         ));
         return;
     };
 
-    let _ = scene_tx.send(RenderSceneUpdate::MenuConnectionStatus(format!(
-        "STARTING LOCAL SERVER FOR '{}'...",
-        world.display_name
-    )));
+    let _ = scene_tx.send(RenderSceneUpdate::MenuConnectionStatus(
+        "Loading world...".into(),
+    ));
     let world_path = worlds_dir.join(&world.folder_name);
-    match LocalServerProcess::spawn(server_bin, &world_path, world) {
-        Ok(proc_handle) => {
+    let world_for_spawn = world.clone();
+    let spawn_res = tokio::task::spawn_blocking(move || {
+        LocalServerProcess::spawn(&server_bin, &world_path, &world_for_spawn)
+    })
+    .await;
+    match spawn_res {
+        Ok(Ok(proc_handle)) => {
             let addr = format!("127.0.0.1:{}", proc_handle.port);
             *active_local_server = Some(proc_handle);
-            let label = format!("SINGLEPLAYER ({})", world.display_name);
-            connect_and_enter_world(cfg, &addr, &label, active_options, scene_tx, active_bridge)
-                .await;
+            let _ = scene_tx.send(RenderSceneUpdate::MenuConnectionStatus(
+                "Generating terrain...".into(),
+            ));
+            connect_and_enter_world(
+                cfg,
+                &addr,
+                &world.display_name,
+                true,
+                active_options,
+                scene_tx,
+                active_bridge,
+            )
+            .await;
             if active_bridge.is_none()
                 && let Some(mut srv) = active_local_server.take()
             {
                 srv.shutdown();
             }
         }
+        Ok(Err(e)) => {
+            let _ = scene_tx.send(RenderSceneUpdate::MenuConnectionError(format!(
+                "Could not open world: {e}"
+            )));
+        }
         Err(e) => {
             let _ = scene_tx.send(RenderSceneUpdate::MenuConnectionError(format!(
-                "LOCAL SERVER FAILED: {e}"
+                "Could not open world: {e}"
             )));
         }
     }
@@ -4857,30 +4877,41 @@ async fn connect_and_enter_world(
     cfg: &MenuSupervisorConfig,
     address: &str,
     server_label: &str,
+    is_singleplayer: bool,
     active_options: &ClientOptions,
     scene_tx: &mpsc::Sender<RenderSceneUpdate>,
     active_bridge: &mut Option<LiveRenderBridge>,
 ) {
     let Ok((host, port)) = parse_host_port(address) else {
         let _ = scene_tx.send(RenderSceneUpdate::MenuConnectionError(format!(
-            "INVALID ADDRESS: {address}"
+            "Invalid address: {address}"
         )));
         return;
     };
-    let _ = scene_tx.send(RenderSceneUpdate::MenuConnectionStatus(format!(
-        "LOGGING IN TO {host}:{port}..."
-    )));
+    let _ = scene_tx.send(RenderSceneUpdate::MenuConnectionStatus(
+        if is_singleplayer {
+            "Loading world...".into()
+        } else {
+            format!("Connecting to {host}:{port}...")
+        },
+    ));
     let (mut conn, finished) = match login_with_cfg(host, port, cfg).await {
         Ok(pair) => pair,
         Err(e) => {
-            let _ = scene_tx.send(RenderSceneUpdate::MenuConnectionError(format!(
-                "LOGIN FAILED: {e}"
-            )));
+            let _ = scene_tx.send(RenderSceneUpdate::MenuConnectionError(if is_singleplayer {
+                format!("Could not open world: {e}")
+            } else {
+                format!("Failed to connect: {e}")
+            }));
             return;
         }
     };
     let _ = scene_tx.send(RenderSceneUpdate::MenuConnectionStatus(
-        "SYNCHRONIZING REGISTRIES & CHUNKS...".into(),
+        if is_singleplayer {
+            "Generating terrain...".into()
+        } else {
+            "Joining world...".into()
+        },
     ));
     let rd = active_options.render_distance.clamp(2, 16);
     let configuration = match complete_configuration(&mut conn, rd).await {

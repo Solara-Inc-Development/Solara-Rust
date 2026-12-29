@@ -38,6 +38,12 @@ pub struct GuiAtlasMap {
     pub button_normal: Option<UvRect>,
     pub button_hover: Option<UvRect>,
     pub button_disabled: Option<UvRect>,
+    pub slider_normal: Option<UvRect>,
+    pub slider_hover: Option<UvRect>,
+    pub slider_handle: Option<UvRect>,
+    pub slider_handle_hover: Option<UvRect>,
+    pub header_separator: Option<UvRect>,
+    pub footer_separator: Option<UvRect>,
     pub font_ascii: Option<UvRect>,
     pub ascii_widths: [u8; 128],
     pub ping_bars: [Option<UvRect>; 5],
@@ -60,6 +66,8 @@ pub struct GuiAtlasMap {
     pub armor_half: Option<UvRect>,
     pub air_full: Option<UvRect>,
     pub air_empty: Option<UvRect>,
+    pub container_bgs: HashMap<String, UvRect>,
+    pub item_sprites: HashMap<String, UvRect>,
     pub splashes: Vec<String>,
 }
 
@@ -73,6 +81,12 @@ impl Default for GuiAtlasMap {
             button_normal: None,
             button_hover: None,
             button_disabled: None,
+            slider_normal: None,
+            slider_hover: None,
+            slider_handle: None,
+            slider_handle_hover: None,
+            header_separator: None,
+            footer_separator: None,
             font_ascii: None,
             ascii_widths: [4u8; 128],
             ping_bars: [None; 5],
@@ -95,6 +109,8 @@ impl Default for GuiAtlasMap {
             armor_half: None,
             air_full: None,
             air_empty: None,
+            container_bgs: HashMap::new(),
+            item_sprites: HashMap::new(),
             splashes: Vec::new(),
         }
     }
@@ -130,6 +146,22 @@ impl GuiAtlasMap {
             && self.food_empty.is_some()
             && self.food_full.is_some()
     }
+    pub fn item_uv_for_id(&self, item_id: u32) -> Option<UvRect> {
+        let key = solara_data::generated_items::by_id(item_id)?.key;
+        let bare = key.strip_prefix("minecraft:").unwrap_or(key);
+        self.item_sprites.get(bare).copied()
+    }
+
+    pub fn known_item_ids(&self) -> std::collections::HashSet<u32> {
+        let mut out = std::collections::HashSet::with_capacity(self.item_sprites.len());
+        for bare in self.item_sprites.keys() {
+            let full = format!("minecraft:{bare}");
+            if let Some(def) = solara_data::generated_items::by_key(&full) {
+                out.insert(def.id);
+            }
+        }
+        out
+    }
 }
 
 pub struct GuiTexRenderer {
@@ -140,6 +172,8 @@ pub struct GuiTexRenderer {
     pub atlas: GuiAtlasMap,
     pub nearest_vbo: Option<wgpu::Buffer>,
     pub nearest_count: u32,
+    pub overlay_vbo: Option<wgpu::Buffer>,
+    pub overlay_count: u32,
     pub linear_vbo: Option<wgpu::Buffer>,
     pub linear_count: u32,
 }
@@ -241,11 +275,12 @@ impl GuiTexRenderer {
         format: wgpu::TextureFormat,
         gui: &RuntimeGuiTextures,
     ) -> Self {
-        // Pack runtime sprites into a 2048x1024 RGBA8 shelf atlas (logo + edition + font + buttons + HUD + ping).
-        let mut packer = ShelfPacker::new(2048, 1024);
+        // Pack runtime sprites into a 2048x2048 RGBA8 shelf atlas (logo + edition + font + buttons
+        // + sliders + separators + HUD + ping + container PNGs + 16x16 item icons).
+        let mut packer = ShelfPacker::new(2048, 2048);
         let mut atlas = GuiAtlasMap {
             width: 2048,
-            height: 1024,
+            height: 2048,
             ascii_widths: [4u8; 128],
             splashes: gui.splashes.clone(),
             ..Default::default()
@@ -261,6 +296,12 @@ impl GuiTexRenderer {
         atlas.button_normal = pack(&gui.button_normal);
         atlas.button_hover = pack(&gui.button_hover);
         atlas.button_disabled = pack(&gui.button_disabled);
+        atlas.slider_normal = pack(&gui.slider_normal);
+        atlas.slider_hover = pack(&gui.slider_hover);
+        atlas.slider_handle = pack(&gui.slider_handle);
+        atlas.slider_handle_hover = pack(&gui.slider_handle_hover);
+        atlas.header_separator = pack(&gui.header_separator);
+        atlas.footer_separator = pack(&gui.footer_separator);
         for (dst, src) in atlas.ping_bars.iter_mut().zip(&gui.ping_bars) {
             *dst = pack(src);
         }
@@ -283,6 +324,20 @@ impl GuiTexRenderer {
         atlas.armor_half = pack(&gui.armor_half);
         atlas.air_full = pack(&gui.air_full);
         atlas.air_empty = pack(&gui.air_empty);
+        let mut ckeys: Vec<&String> = gui.container_bgs.keys().collect();
+        ckeys.sort();
+        for k in ckeys {
+            if let Some(uv) = packer.insert(&gui.container_bgs[k]) {
+                atlas.container_bgs.insert(k.clone(), uv);
+            }
+        }
+        let mut ikeys: Vec<&String> = gui.item_sprites.keys().collect();
+        ikeys.sort();
+        for k in ikeys {
+            if let Some(uv) = packer.insert(&gui.item_sprites[k]) {
+                atlas.item_sprites.insert(k.clone(), uv);
+            }
+        }
 
         let tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("runtime-gui-atlas"),
@@ -466,6 +521,8 @@ impl GuiTexRenderer {
             atlas,
             nearest_vbo: None,
             nearest_count: 0,
+            overlay_vbo: None,
+            overlay_count: 0,
             linear_vbo: None,
             linear_count: 0,
         }
@@ -475,6 +532,7 @@ impl GuiTexRenderer {
         &mut self,
         device: &wgpu::Device,
         nearest: &[UiTexVertex],
+        overlay: &[UiTexVertex],
         linear: &[UiTexVertex],
     ) {
         self.nearest_count = nearest.len() as u32;
@@ -482,6 +540,14 @@ impl GuiTexRenderer {
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("gui-tex-nearest-vbo"),
                 contents: bytemuck::cast_slice(nearest),
+                usage: wgpu::BufferUsages::VERTEX,
+            })
+        });
+        self.overlay_count = overlay.len() as u32;
+        self.overlay_vbo = (!overlay.is_empty()).then(|| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("gui-tex-overlay-vbo"),
+                contents: bytemuck::cast_slice(overlay),
                 usage: wgpu::BufferUsages::VERTEX,
             })
         });
@@ -503,15 +569,103 @@ impl GuiTexRenderer {
         menu: &MenuState,
     ) {
         let mut nearest = Vec::<UiTexVertex>::with_capacity(2048);
-
+        let mut linear = Vec::<UiTexVertex>::with_capacity(512);
         let u = menu_gui_scale(sw, sh, menu.options.gui_scale);
         let cx = (sw * 0.5).floor();
         let white = [255, 255, 255, 255];
 
-        // The title always uses the Solara wordmark and its own controls.
         if menu.screen == AppScreen::Title {
-            self.upload_batches(device, &[], &[]);
-            return;
+            // Real Vanilla Title logo (`minecraft.png` top 44/64 rows + `edition.png` top 14/16 rows)
+            if let Some(logo) = self.atlas.logo_minecraft {
+                let lw = 256.0 * u;
+                let lh = 44.0 * u;
+                let lx = (cx - lw * 0.5).floor();
+                let ly = (30.0 * u).floor();
+                let logo_crop = UvRect {
+                    u0: logo.u0,
+                    v0: logo.v0,
+                    u1: logo.u1,
+                    v1: logo.v0 + (logo.v1 - logo.v0) * (44.0 / 64.0),
+                    px_w: logo.px_w,
+                    px_h: (logo.px_h * 44) / 64,
+                };
+                push_tex_rect(&mut linear, (sw, sh), [lx, ly, lw, lh], logo_crop, white);
+                if let Some(ed) = self.atlas.logo_edition {
+                    let ew = 128.0 * u;
+                    let eh = 14.0 * u;
+                    let ed_crop = UvRect {
+                        u0: ed.u0,
+                        v0: ed.v0,
+                        u1: ed.u1,
+                        v1: ed.v0 + (ed.v1 - ed.v0) * (14.0 / 16.0),
+                        px_w: ed.px_w,
+                        px_h: (ed.px_h * 14) / 16,
+                    };
+                    push_tex_rect(
+                        &mut linear,
+                        (sw, sh),
+                        [(cx - ew * 0.5).floor(), ly + lh - 7.0 * u, ew, eh],
+                        ed_crop,
+                        white,
+                    );
+                }
+                if let Some(font_uv) = self.atlas.font_ascii {
+                    let splash = pick_splash(&self.atlas.splashes, menu.anim_time);
+                    let pulse = 1.0 + (menu.anim_time * std::f32::consts::TAU).sin().abs() * 0.08;
+                    let fit = (160.0 * u
+                        / measure_ascii(u, &self.atlas.ascii_widths, splash).max(1.0))
+                    .min(1.05);
+                    push_rotated_ascii_text(
+                        &mut linear,
+                        (sw, sh),
+                        (cx + 123.0 * u, ly + 40.0 * u),
+                        u * pulse * fit,
+                        -0.349,
+                        font_uv,
+                        &self.atlas.ascii_widths,
+                        splash,
+                        [255, 255, 0, 255],
+                    );
+                }
+            } else if let Some(font_uv) = self.atlas.font_ascii {
+                let splash = pick_splash(&self.atlas.splashes, menu.anim_time);
+                let pulse = 1.0 + (menu.anim_time * std::f32::consts::TAU).sin().abs() * 0.08;
+                let title_y = 30.0 * u;
+                push_rotated_ascii_text(
+                    &mut linear,
+                    (sw, sh),
+                    ((cx + 95.0 * u).min(sw - 78.0 * u), title_y + 39.0 * u),
+                    u * pulse,
+                    -0.349,
+                    font_uv,
+                    &self.atlas.ascii_widths,
+                    splash,
+                    [255, 255, 0, 255],
+                );
+            }
+        } else if matches!(
+            menu.screen,
+            AppScreen::Singleplayer | AppScreen::Multiplayer | AppScreen::Options { .. }
+        ) {
+            let (header_h, footer_y) = menu_band_bounds_px(sw, sh, menu);
+            if let Some(hsep) = self.atlas.header_separator {
+                push_tex_rect(
+                    &mut nearest,
+                    (sw, sh),
+                    [0.0, header_h - 2.0 * u, sw, 2.0 * u],
+                    hsep,
+                    white,
+                );
+            }
+            if let Some(fsep) = self.atlas.footer_separator {
+                push_tex_rect(
+                    &mut nearest,
+                    (sw, sh),
+                    [0.0, footer_y, sw, 2.0 * u],
+                    fsep,
+                    white,
+                );
+            }
         }
 
         // Real Vanilla 9-slice buttons + crisp ascii.png labels across ALL menu screens!
@@ -602,11 +756,12 @@ impl GuiTexRenderer {
             }
         }
 
-        self.upload_batches(device, &nearest, &[]);
+        self.upload_batches(device, &nearest, &[], &linear);
     }
 
     pub fn rebuild_hud_overlay(&mut self, device: &wgpu::Device, sw: f32, sh: f32, hud: &HudModel) {
         let mut nearest = Vec::<UiTexVertex>::with_capacity(1024);
+        let mut overlay = Vec::<UiTexVertex>::with_capacity(1024);
         let white = [255, 255, 255, 255];
         let cx = (sw * 0.5).floor();
         let cy = (sh * 0.5).floor();
@@ -886,7 +1041,165 @@ impl GuiTexRenderer {
             }
         }
 
-        self.upload_batches(device, &nearest, &[]);
+        // Real Vanilla 16x16 item icons inside hotbar slots (drawn on top of empty slot boxes!)
+        if !self.atlas.item_sprites.is_empty() {
+            let slot_px = 44.0f32;
+            let gap_px = 4.0f32;
+            let total_w = 9.0 * slot_px + 8.0 * gap_px + 12.0;
+            let bar_x = ((sw - total_w) * 0.5).floor();
+            let bar_y = (sh - slot_px - 22.0).max(64.0);
+            for (i, slot) in hud.inventory_slots.iter().enumerate().take(9) {
+                if slot.count > 0
+                    && slot.item_id > 0
+                    && let Some(uv) = self.atlas.item_uv_for_id(slot.item_id)
+                {
+                    let sx = bar_x + 6.0 + (i as f32) * (slot_px + gap_px) + 6.0;
+                    let sy = bar_y + 6.0;
+                    push_tex_rect(
+                        &mut overlay,
+                        (sw, sh),
+                        [sx, sy, slot_px - 12.0, slot_px - 12.0],
+                        uv,
+                        white,
+                    );
+                }
+            }
+        }
+
+        // Real Vanilla container window item sprites when a container screen is open
+        if hud.container.open && !self.atlas.item_sprites.is_empty() {
+            for (sidx, [x, y, w, h]) in client_ui::container_slot_rects(sw, sh, hud.container.menu)
+            {
+                if let Some(slot) = hud.container.slots.get(sidx)
+                    && slot.count > 0
+                    && slot.item_id > 0
+                    && let Some(uv) = self.atlas.item_uv_for_id(slot.item_id)
+                {
+                    push_tex_rect(
+                        &mut overlay,
+                        (sw, sh),
+                        [x + 2.0, y + 2.0, w - 4.0, h - 4.0],
+                        uv,
+                        white,
+                    );
+                }
+            }
+            if hud.container.carried.count > 0
+                && hud.container.carried.item_id > 0
+                && let Some(uv) = self.atlas.item_uv_for_id(hud.container.carried.item_id)
+            {
+                let [cxp, cyp] = hud.container.cursor_px;
+                push_tex_rect(
+                    &mut overlay,
+                    (sw, sh),
+                    [cxp - 16.0, cyp - 16.0, 32.0, 32.0],
+                    uv,
+                    white,
+                );
+            }
+        }
+
+        self.upload_batches(device, &nearest, &overlay, &[]);
+    }
+}
+
+fn pick_splash(splashes: &[String], anim_time: f32) -> &str {
+    if splashes.is_empty() {
+        return "Java 26.3!";
+    }
+    let idx = (anim_time.max(0.0) * 0.08) as usize;
+    splashes[idx % splashes.len()].as_str()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_rotated_ascii_text(
+    out: &mut Vec<UiTexVertex>,
+    screen: (f32, f32),
+    pivot: (f32, f32),
+    scale: f32,
+    angle_rad: f32,
+    font_uv: UvRect,
+    widths: &[u8; 128],
+    text: &str,
+    color: [u8; 4],
+) {
+    let (sw, sh) = screen;
+    let (px, py) = pivot;
+    let (sin_a, cos_a) = angle_rad.sin_cos();
+    let shadow = [color[0] / 4, color[1] / 4, color[2] / 4, color[3]];
+    let cell_u = (font_uv.u1 - font_uv.u0) / 16.0;
+    let cell_v = (font_uv.v1 - font_uv.v0) / 16.0;
+    let total_w = measure_ascii(scale, widths, text);
+    let mut lx = -total_w * 0.5;
+    let ly = -4.0 * scale;
+    let xf = |x: f32, y: f32| -> [f32; 2] {
+        let sx = px + x * cos_a - y * sin_a;
+        let sy = py + x * sin_a + y * cos_a;
+        [(sx / sw) * 2.0 - 1.0, 1.0 - (sy / sh) * 2.0]
+    };
+    let push_rot_quad = |out: &mut Vec<UiTexVertex>, r: [f32; 4], uv: UvRect, col: [u8; 4]| {
+        let p0 = xf(r[0], r[1] + r[3]);
+        let p1 = xf(r[0] + r[2], r[1] + r[3]);
+        let p2 = xf(r[0] + r[2], r[1]);
+        let p3 = xf(r[0], r[1]);
+        out.extend_from_slice(&[
+            UiTexVertex {
+                pos_ndc: p0,
+                uv: [uv.u0, uv.v1],
+                color: col,
+            },
+            UiTexVertex {
+                pos_ndc: p1,
+                uv: [uv.u1, uv.v1],
+                color: col,
+            },
+            UiTexVertex {
+                pos_ndc: p2,
+                uv: [uv.u1, uv.v0],
+                color: col,
+            },
+            UiTexVertex {
+                pos_ndc: p0,
+                uv: [uv.u0, uv.v1],
+                color: col,
+            },
+            UiTexVertex {
+                pos_ndc: p2,
+                uv: [uv.u1, uv.v0],
+                color: col,
+            },
+            UiTexVertex {
+                pos_ndc: p3,
+                uv: [uv.u0, uv.v0],
+                color: col,
+            },
+        ]);
+    };
+    for b in text.bytes() {
+        let code = (b as usize).min(127);
+        let gw = f32::from(widths[code]);
+        if code > 0x20 {
+            let gx = (code % 16) as f32;
+            let gy = (code / 16) as f32;
+            let u0 = font_uv.u0 + gx * cell_u;
+            let v0 = font_uv.v0 + gy * cell_v;
+            let uv = UvRect {
+                u0,
+                v0,
+                u1: u0 + cell_u,
+                v1: v0 + cell_v,
+                px_w: 8,
+                px_h: 8,
+            };
+            push_rot_quad(
+                out,
+                [lx + scale, ly + scale, 8.0 * scale, 8.0 * scale],
+                uv,
+                shadow,
+            );
+            push_rot_quad(out, [lx, ly, 8.0 * scale, 8.0 * scale], uv, color);
+        }
+        lx += (gw + 1.0) * scale;
     }
 }
 

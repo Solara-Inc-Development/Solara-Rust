@@ -101,6 +101,7 @@ async fn main() -> Result<()> {
     if let Some(sp_port) = cli.singleplayer_local {
         props.server_ip = "127.0.0.1".into();
         props.server_port = sp_port;
+        props.online_mode = false;
     }
     if let Some(seed_override) = cli.seed {
         props.level_seed = seed_override;
@@ -159,11 +160,6 @@ async fn main() -> Result<()> {
         "starting Solara-Server server"
     );
 
-    let bind_addr = format!("{}:{}", props.server_ip, props.server_port);
-    let listener = TcpListener::bind(&bind_addr)
-        .await
-        .with_context(|| format!("bind TCP listener on {bind_addr}"))?;
-
     let mut plugins = PluginManager::new();
     let boot_info = ServerInfo {
         brand: "solara-server".into(),
@@ -192,6 +188,13 @@ async fn main() -> Result<()> {
         cli.annex,
     )?);
     let tick_handle = tick::spawn_region_tick_loop(Arc::clone(&shared));
+
+    // Bind only after worlds and tick loop are initialized so loopback readiness checks
+    // never race against chunk generation before `accept()` begins.
+    let bind_addr = format!("{}:{}", shared.props.server_ip, shared.props.server_port);
+    let listener = TcpListener::bind(&bind_addr)
+        .await
+        .with_context(|| format!("bind TCP listener on {bind_addr}"))?;
 
     info!(
         address = %bind_addr,
