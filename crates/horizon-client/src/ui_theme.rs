@@ -1,9 +1,7 @@
-//! The design system's widgets drawn in the game: palette, type scale, radii,
-//! control sizes and fonts from `menu_style`, given at startup (in the official
-//! game `crates/horizon-theme`, `docs/design-system.md`). Every menu is vanilla's (`ui`); what is left
-//! here draws Horizon's own overlays that vanilla has no screen for: the
-//! on-screen keyboard a controller types with (`osk`), plus the
-//! `horizon.txt` preferences.
+//! Solara-Rust's overlay widgets drawn in the game: palette, type scale, radii,
+//! control sizes and fonts from `menu_style`. Menus use vanilla's own surfaces
+//! (`ui`); this module draws overlays vanilla has no screen for: the on-screen
+//! keyboard a controller types with (`osk`), the boot screen, and preferences.
 //!
 //! Build a [`Ui`] over the frame's `HudBatch` with [`Ui::new`], lay out in dp
 //! (the launcher's logical pixels) and give every interactive widget a stable
@@ -17,7 +15,7 @@ use std::{cell::RefCell, collections::HashMap, path::Path};
 #[path = "../../horizon-theme/src/bitmap_font.rs"]
 mod bitmap_font;
 
-/// A Horizon-only preference from `horizon.txt` beside `options.txt`
+/// A Solara-Rust preference stored in `horizon.txt` beside `options.txt`
 /// (`key:value` lines), so vanilla's options file stays exactly as vanilla
 /// writes it.
 pub fn preference(dir: &Path, key: &str) -> Option<String> {
@@ -805,9 +803,8 @@ impl<'a> Ui<'a> {
 
 // ---- the boot screen ----
 
-/// The ice blue the boot wordmark's letters glow in while they decode, before
-/// they cool to white over a grey tagline (`0x9BA1A6`).
-const BOOT_GLOW: u32 = 0x5AB4FF;
+/// Solara cyan used by the boot wordmark while decoding, before cooling to white (`0x9BA1A6` tagline).
+const BOOT_GLOW: u32 = 0x3DD6F5;
 
 /// When the first boot frame was drawn: the animation's clock.
 static BOOT_START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
@@ -1042,7 +1039,7 @@ fn draw_boot_at(atlas: &HudAtlas, batch: &mut HudBatch, t: f32) {
             ui.w / 2.0,
             top + size * 1.45 + small * 0.6,
             alpha(mix(BOOT_GLOW, 0x9BA1A6, tag), tag),
-            "Rust based minecraft client",
+            "Solara-Rust · Native Client",
         );
     }
     ui.finish();
