@@ -274,16 +274,9 @@ impl Game<'_> {
         }
     }
 
-    /// LOD Distance and Far Detail Reduced as the player chose them, the
-    /// distance no farther than a server sampling far terrain for us allows.
+    /// Distant terrain / LOD addon is disabled in Solara-Rust builds.
     pub(super) fn far_terrain_choice(&self) -> (u32, bool) {
-        let g = &self.settings.horizon;
-        let reduced = g.far_detail == horizon_client::graphics::FarDetail::Reduced;
-        let distance = match self.server_far_terrain() {
-            Some(offer) => g.lod_distance.min(offer.distance),
-            None => g.lod_distance,
-        };
-        (distance, reduced)
+        (0, false)
     }
 
     /// The far terrain another machine's server samples for us

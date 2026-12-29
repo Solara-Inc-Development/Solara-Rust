@@ -274,12 +274,7 @@ pub fn rows() -> Vec<(Page, Vec<(&'static str, Vec<Setting>)>)> {
                         v(
                             Opt::RenderDistance,
                             High,
-                            "Full-detail terrain range. LOD Distance can extend local worlds farther.",
-                        ),
-                        h(
-                            H::LodDistance,
-                            Medium,
-                            "Coarse distant terrain in local worlds.",
+                            "Full-detail terrain render distance.",
                         ),
                         v(
                             Opt::SimulationDistance,
@@ -524,37 +519,6 @@ pub fn rows() -> Vec<(Page, Vec<(&'static str, Vec<Setting>)>)> {
                         None,
                         "60 FPS cap (30 in menus or unfocused), half the workers: less power.",
                     )],
-                ),
-                (
-                    "Distant terrain",
-                    vec![
-                        h(
-                            H::FarDetail,
-                            Medium,
-                            "Reduced draws far terrain coarser, for GPUs it slows down.",
-                        ),
-                        h(
-                            H::SimpleDistantChunks,
-                            Medium,
-                            "Farther chunks lose small plants, see-through leaves and soft lighting.",
-                        ),
-                        h(
-                            H::SimpleDistantDecorations,
-                            Medium,
-                            "Far signs lose text, frames and armor stands items (not maps), banners freeze.",
-                        ),
-                        h(
-                            H::SimpleDistantMobs,
-                            Medium,
-                            "Far mobs animate less. Far mobs and players show no armor or held items.",
-                        ),
-                        e(crate::extras::Item::LodZoomDetail, Low),
-                        h(
-                            H::LodDiskCache,
-                            None,
-                            "Disk space per dimension for distant terrain, from the next world load.",
-                        ),
-                    ],
                 ),
                 (
                     "Chunk loading",
@@ -1933,9 +1897,8 @@ thread_local! {
 }
 /// The presets side by side, each saying what it sets the costliest options to.
 fn preset_segments(s: &Settings, out: &EffectiveOutput) -> Segments {
-    const SHOWN: [Item; 5] = [
+    const SHOWN: [Item; 4] = [
         Item::Vanilla(Opt::RenderDistance),
-        Item::Horizon(H::LodDistance),
         Item::Vanilla(Opt::Clouds),
         Item::Vanilla(Opt::Particles),
         Item::Vanilla(Opt::EntityDistance),
@@ -3849,7 +3812,7 @@ mod tests {
     }
 
     #[test]
-    fn lod_zoom_detail_is_in_distant_terrain_settings_not_extras_page() {
+    fn lod_zoom_detail_is_hidden_from_video_and_extras_pages() {
         let distant = rows()
             .into_iter()
             .find(|(page, _)| *page == Page::Performance)
@@ -3857,14 +3820,8 @@ mod tests {
                 groups
                     .into_iter()
                     .find(|(name, _)| *name == "Distant terrain")
-                    .map(|(_, items)| items)
-            })
-            .expect("Distant terrain group on Performance page");
-        assert!(
-            distant
-                .iter()
-                .any(|s| s.item == Item::Extra(crate::extras::Item::LodZoomDetail))
-        );
+            });
+        assert!(distant.is_none());
         assert!(
             !crate::extras::rows()
                 .into_iter()
@@ -3873,7 +3830,7 @@ mod tests {
     }
 
     #[test]
-    fn lod_disk_cache_is_in_distant_terrain_settings() {
+    fn lod_disk_cache_is_hidden_from_video_settings_but_key_remains() {
         let distant = rows()
             .into_iter()
             .find(|(page, _)| *page == Page::Performance)
@@ -3881,14 +3838,8 @@ mod tests {
                 groups
                     .into_iter()
                     .find(|(name, _)| *name == "Distant terrain")
-                    .map(|(_, items)| items)
-            })
-            .expect("Distant terrain group on Performance page");
-        assert!(
-            distant
-                .iter()
-                .any(|s| s.item == Item::Horizon(H::LodDiskCache))
-        );
+            });
+        assert!(distant.is_none());
         assert_eq!(graphics_key_item("lodDiskCacheMiB"), Some(H::LodDiskCache));
         // `options-set` takes every choice, the default too.
         let mut s = Settings::default();

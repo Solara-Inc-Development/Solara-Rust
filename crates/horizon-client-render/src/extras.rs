@@ -262,7 +262,7 @@ impl Default for Extras {
             zoom_smooth: true,
             zoom_sensitivity: true,
             spyglass_polar_look: false,
-            lod_zoom_detail: true,
+            lod_zoom_detail: false,
             fps: false,
             fps_corner: Corner::TopLeft,
             fps_lows: false,
@@ -1087,17 +1087,17 @@ mod tests {
     #[test]
     fn lod_zoom_detail_defaults_on_and_toggles() {
         let mut e = Extras::default();
-        assert!(e.lod_zoom_detail);
-        assert_eq!(Item::LodZoomDetail.switch(&e), Some(true));
-        Item::LodZoomDetail.cycle(&mut e, false);
         assert!(!e.lod_zoom_detail);
         assert_eq!(Item::LodZoomDetail.switch(&e), Some(false));
         Item::LodZoomDetail.cycle(&mut e, false);
         assert!(e.lod_zoom_detail);
+        assert_eq!(Item::LodZoomDetail.switch(&e), Some(true));
+        Item::LodZoomDetail.cycle(&mut e, false);
+        assert!(!e.lod_zoom_detail);
         assert!(!Extras::parse("lodZoomDetail:false\n").lod_zoom_detail);
         assert!(Extras::parse("lodZoomDetail:true\n").lod_zoom_detail);
-        assert!(Extras::parse("").lod_zoom_detail);
-        assert!(e.serialize().contains("lodZoomDetail:true\n"));
+        assert!(!Extras::parse("").lod_zoom_detail);
+        assert!(e.serialize().contains("lodZoomDetail:false\n"));
     }
 
     #[test]
