@@ -324,7 +324,7 @@ impl Cache {
         }
         let (rows, _) = bitmap_font::glyph(ch);
         let (gw, gh) = (bitmap_font::GLYPH_W, bitmap_font::GLYPH_H);
-        let mut alpha = vec![0.0; gw * gh];
+        let mut alpha = [0.0f32; bitmap_font::GLYPH_W * bitmap_font::GLYPH_H];
         for (y, &mask) in rows.iter().enumerate() {
             for x in 0..gw {
                 if (mask >> (gw - 1 - x)) & 1 != 0 {

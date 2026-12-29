@@ -58,6 +58,8 @@ pub const SPLASHES: &[&str] = &[
 
 /// Appends [`SPLASHES`] to `pool` (one per line) when a default vanilla pool is loaded.
 pub fn append_to(pool: &mut String) {
+    let extra: usize = SPLASHES.iter().map(|s| s.len() + 1).sum::<usize>() + 1;
+    pool.reserve(extra);
     if !pool.is_empty() && !pool.ends_with('\n') {
         pool.push('\n');
     }
