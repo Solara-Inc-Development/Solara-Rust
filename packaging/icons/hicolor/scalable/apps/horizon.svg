@@ -1,10 +1,16 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
-  <title>Horizon</title>
-  <clipPath id="tile"><rect width="16" height="16" rx="3.5"/></clipPath>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Solara-Rust</title>
+  <defs>
+    <linearGradient id="solara-g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#3dd6f5"/>
+      <stop offset="100%" stop-color="#ffb55a"/>
+    </linearGradient>
+    <clipPath id="tile"><rect width="64" height="64" rx="14"/></clipPath>
+  </defs>
   <g clip-path="url(#tile)">
-    <rect width="16" height="16" fill="#16181f"/>
-    <g fill="#ecedf3"><rect x="4" y="3" width="2" height="4"/><rect x="10" y="3" width="2" height="4"/></g>
-    <g fill="#ecedf3" opacity=".36"><rect x="4" y="8" width="2" height="4"/><rect x="10" y="8" width="2" height="4"/></g>
-    <rect y="7" width="16" height="1" fill="#9a86ff"/>
+    <rect width="64" height="64" fill="#06131f"/>
+    <rect x="1" y="1" width="62" height="62" rx="13" fill="none" stroke="#1f4a66" stroke-width="2"/>
+    <circle cx="32" cy="32" r="17" fill="none" stroke="url(#solara-g)" stroke-width="5"/>
+    <path d="M22 35h10l-3 8 13-12H32l3-8z" fill="url(#solara-g)"/>
   </g>
 </svg>
