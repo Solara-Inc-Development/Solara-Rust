@@ -217,6 +217,10 @@ struct Cli {
     #[arg(long, default_value = "./assets")]
     assets_dir: PathBuf,
 
+    /// Optional path to the player's local Minecraft client `.jar` (auto-discovered if omitted)
+    #[arg(long)]
+    client_jar: Option<PathBuf>,
+
     /// Directory storing `options.txt`, `servers.dat`, and Singleplayer `worlds/`
     #[arg(long, default_value = ".")]
     game_dir: PathBuf,
@@ -4272,7 +4276,14 @@ async fn main() -> Result<()> {
     }
 
     let discovered_assets_dir = client_world::assets::auto_discover_assets_dir(&cli.assets_dir);
-    let assets = LocalMojangAssets::open(&discovered_assets_dir, None)?;
+    let discovered_jar = client_world::assets::auto_discover_client_jar(
+        cli.client_jar.as_deref(),
+        &discovered_assets_dir,
+    );
+    let mut assets = LocalMojangAssets::open(&discovered_assets_dir, None)?;
+    if let Some(jar_path) = &discovered_jar {
+        assets = assets.with_client_jar(jar_path);
+    }
     if let Some(font_glyphs) = assets.read_ascii_font_glyphs() {
         client_ui::font::set_runtime_ascii_font(font_glyphs);
         info!("loaded runtime Minecraft bitmap font from local assets");
@@ -4286,6 +4297,9 @@ async fn main() -> Result<()> {
         protocol = client_protocol::PROTOCOL_VERSION,
         worker_threads = client_world::worker_threads(),
         assets_dir = %assets.root().display(),
+        client_jar = ?assets.client_jar_path(),
+        panorama_loaded = menu_panorama.is_some(),
+        font_loaded = client_ui::font::has_runtime_ascii_font(),
         atlas_tiles = atlas.tile_count,
         animated_tiles = atlas.animated_sprite_count(),
         mojang_png_tiles = atlas.loaded_mojang_pngs,

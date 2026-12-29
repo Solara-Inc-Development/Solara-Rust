@@ -385,12 +385,12 @@ fn draw_solara_block_title(out: &mut Vec<UiVertex>, sw: f32, sh: f32, cx: f32, t
     ];
 
     let word = "SOLARA";
-    let p = (3.0 * u).max(3.0);
+    let p = (4.8 * u).max(5.0);
     let letter_w = 5.0 * p;
     let gap = 1.2 * p;
     let total_w = (word.len() as f32) * letter_w + ((word.len() - 1) as f32) * gap;
     let start_x = (cx - total_w * 0.5).floor();
-    let depth = (2.6 * u).max(3.0);
+    let depth = (3.6 * u).max(4.0);
 
     // 1. Dark black outer silhouette / 3D downward extrusion (classic Minecraft stone logo weight)
     for (li, ch) in word.chars().enumerate() {
@@ -1066,16 +1066,16 @@ pub fn build_menu_ui_vertices(sw: f32, sh: f32, m: &MenuState) -> Vec<UiVertex> 
 
     match m.screen {
         AppScreen::Title => {
-            // Live rotating 3D voxel panorama / player's panorama_0..5.png is drawn behind this pass!
-            let title_y = (sh * 0.14).floor().max(24.0 * u);
+            // Live rotating Minecraft panorama_0..5.png cubemap OR 3D voxel panorama behind this pass
+            let title_y = (sh * 0.12).floor().max(18.0 * u);
             draw_solara_block_title(&mut out, sw, sh, cx, title_y, u);
 
-            // Iconic tilted bouncing yellow Minecraft splash text
-            let pulse = 1.0 + (m.anim_time * 4.2).sin().abs() * 0.09;
+            // Iconic tilted bouncing yellow Minecraft splash text at the bottom-right corner of SOLARA
+            let pulse = 1.0 + (m.anim_time * 4.2).sin().abs() * 0.08;
             let splash = splash_text_for(m.anim_time);
-            let splash_scale = (u * 0.95 * pulse).max(1.0);
-            let splash_x = (cx + 104.0 * u).min(sw - 68.0 * u);
-            let splash_y = title_y + 24.0 * u;
+            let splash_scale = (u * 1.05 * pulse).max(1.0);
+            let splash_x = (cx + 95.0 * u).min(sw - 78.0 * u);
+            let splash_y = title_y + 39.0 * u;
             push_text_rotated_centered_px(
                 &mut out,
                 (sw, sh),

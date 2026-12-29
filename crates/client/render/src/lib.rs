@@ -4273,6 +4273,10 @@ fn build_menu_bg_resources(
         bind_group_layouts: &[&bgl],
         push_constant_ranges: &[],
     });
+    let is_srgb_constants = HashMap::from([(
+        "IS_SRGB".to_owned(),
+        if format.is_srgb() { 1.0 } else { 0.0 },
+    )]);
     let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("menu-bg-pipeline"),
         layout: Some(&layout),
@@ -4290,7 +4294,10 @@ fn build_menu_bg_resources(
                 blend: None,
                 write_mask: wgpu::ColorWrites::ALL,
             })],
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            compilation_options: wgpu::PipelineCompilationOptions {
+                constants: &is_srgb_constants,
+                ..Default::default()
+            },
         }),
         primitive: wgpu::PrimitiveState {
             topology: wgpu::PrimitiveTopology::TriangleList,
@@ -4943,6 +4950,10 @@ impl VoxelRenderer {
             bind_group_layouts: &[],
             push_constant_ranges: &[],
         });
+        let hud_is_srgb_constants = HashMap::from([(
+            "IS_SRGB".to_owned(),
+            if config.format.is_srgb() { 1.0 } else { 0.0 },
+        )]);
         let hud_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("hud-pipeline"),
             layout: Some(&hud_layout),
@@ -4950,7 +4961,10 @@ impl VoxelRenderer {
                 module: &hud_shader,
                 entry_point: Some("vs_hud"),
                 buffers: &[ui_vertex_layout()],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                compilation_options: wgpu::PipelineCompilationOptions {
+                    constants: &hud_is_srgb_constants,
+                    ..Default::default()
+                },
             },
             fragment: Some(wgpu::FragmentState {
                 module: &hud_shader,

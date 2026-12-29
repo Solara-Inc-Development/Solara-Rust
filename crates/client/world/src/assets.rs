@@ -426,11 +426,181 @@ impl BiomeColormaps {
     }
 }
 
-/// Resolver over a local Minecraft `assets/` directory (`indexes/` + `objects/` or extracted `minecraft/`).
+/// Resolver over a local Minecraft `assets/` directory (`indexes/` + `objects/`, extracted
+/// `minecraft/`, AND/OR the player's own local client `.jar` ZIP archive).
 #[derive(Debug, Clone, Default)]
 pub struct LocalMojangAssets {
     root: PathBuf,
     objects: HashMap<String, AssetObjectEntry>,
+    jar: Option<LocalJarArchive>,
+}
+
+/// Minimal zero-dependency pure-Rust ZIP reader backed by `flate2` for reading assets directly
+/// from the player's own legitimate Minecraft: Java Edition `.jar` at runtime (`STORE` & `DEFLATE`).
+#[derive(Debug, Clone)]
+pub struct LocalJarArchive {
+    path: PathBuf,
+    entries: HashMap<String, ZipEntry>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ZipEntry {
+    method: u16,
+    comp_size: u32,
+    uncomp_size: u32,
+    local_header_offset: u32,
+}
+
+impl LocalJarArchive {
+    const MAX_ENTRY_BYTES: usize = 32 * 1024 * 1024;
+
+    pub fn open(path: impl Into<PathBuf>) -> io::Result<Self> {
+        let path = path.into();
+        let data = fs::read(&path)?;
+        let entries = parse_zip_central_dir(&data)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid jar/zip"))?;
+        Ok(Self { path, entries })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn has_minecraft_assets(&self) -> bool {
+        self.entries
+            .keys()
+            .any(|k| k.starts_with("assets/minecraft/textures/"))
+    }
+
+    pub fn list_keys_with_prefix(&self, prefix: &str) -> Vec<&str> {
+        self.entries
+            .keys()
+            .filter(|k| k.starts_with(prefix))
+            .map(String::as_str)
+            .collect()
+    }
+
+    pub fn read_entry(&self, entry_name: &str) -> Option<Vec<u8>> {
+        use std::io::{Read, Seek, SeekFrom};
+        let ent = *self.entries.get(entry_name)?;
+        if ent.uncomp_size as usize > Self::MAX_ENTRY_BYTES
+            || ent.comp_size as usize > Self::MAX_ENTRY_BYTES
+        {
+            return None;
+        }
+        let mut f = fs::File::open(&self.path).ok()?;
+        f.seek(SeekFrom::Start(u64::from(ent.local_header_offset)))
+            .ok()?;
+        let mut lfh = [0u8; 30];
+        f.read_exact(&mut lfh).ok()?;
+        if &lfh[0..4] != b"PK\x03\x04" {
+            return None;
+        }
+        let name_len = u16::from_le_bytes([lfh[26], lfh[27]]) as u64;
+        let extra_len = u16::from_le_bytes([lfh[28], lfh[29]]) as u64;
+        f.seek(SeekFrom::Current((name_len + extra_len) as i64))
+            .ok()?;
+        let mut comp = vec![0u8; ent.comp_size as usize];
+        f.read_exact(&mut comp).ok()?;
+        match ent.method {
+            0 => Some(comp),
+            8 => {
+                let mut dec = flate2::read::DeflateDecoder::new(Cursor::new(comp));
+                let mut out = Vec::with_capacity(ent.uncomp_size as usize);
+                dec.by_ref()
+                    .take((Self::MAX_ENTRY_BYTES + 1) as u64)
+                    .read_to_end(&mut out)
+                    .ok()?;
+                if out.len() > Self::MAX_ENTRY_BYTES {
+                    return None;
+                }
+                Some(out)
+            }
+            _ => None,
+        }
+    }
+}
+
+fn parse_zip_central_dir(data: &[u8]) -> Option<HashMap<String, ZipEntry>> {
+    if data.len() < 22 {
+        return None;
+    }
+    let min_eocd = data.len().saturating_sub(65_557);
+    let mut eocd_pos = None;
+    for i in (min_eocd..=(data.len() - 22)).rev() {
+        if &data[i..i + 4] == b"PK\x05\x06" {
+            eocd_pos = Some(i);
+            break;
+        }
+    }
+    let eocd = eocd_pos?;
+    let total_entries = u16::from_le_bytes([data[eocd + 10], data[eocd + 11]]) as usize;
+    let cd_size = u32::from_le_bytes([
+        data[eocd + 12],
+        data[eocd + 13],
+        data[eocd + 14],
+        data[eocd + 15],
+    ]) as usize;
+    let cd_offset = u32::from_le_bytes([
+        data[eocd + 16],
+        data[eocd + 17],
+        data[eocd + 18],
+        data[eocd + 19],
+    ]) as usize;
+    let cd_end = cd_offset.checked_add(cd_size)?;
+    if cd_end > data.len() {
+        return None;
+    }
+
+    let mut pos = cd_offset;
+    let mut map = HashMap::with_capacity(total_entries.min(32_768));
+    for _ in 0..total_entries {
+        if pos + 46 > cd_end || &data[pos..pos + 4] != b"PK\x01\x02" {
+            break;
+        }
+        let method = u16::from_le_bytes([data[pos + 10], data[pos + 11]]);
+        let comp_size = u32::from_le_bytes([
+            data[pos + 20],
+            data[pos + 21],
+            data[pos + 22],
+            data[pos + 23],
+        ]);
+        let uncomp_size = u32::from_le_bytes([
+            data[pos + 24],
+            data[pos + 25],
+            data[pos + 26],
+            data[pos + 27],
+        ]);
+        let name_len = u16::from_le_bytes([data[pos + 28], data[pos + 29]]) as usize;
+        let extra_len = u16::from_le_bytes([data[pos + 30], data[pos + 31]]) as usize;
+        let comment_len = u16::from_le_bytes([data[pos + 32], data[pos + 33]]) as usize;
+        let local_header_offset = u32::from_le_bytes([
+            data[pos + 42],
+            data[pos + 43],
+            data[pos + 44],
+            data[pos + 45],
+        ]);
+        let name_start = pos + 46;
+        let name_end = name_start.checked_add(name_len)?;
+        if name_end > cd_end {
+            break;
+        }
+        if let Ok(name) = std::str::from_utf8(&data[name_start..name_end])
+            && name.starts_with("assets/minecraft/")
+        {
+            map.insert(
+                name.to_owned(),
+                ZipEntry {
+                    method,
+                    comp_size,
+                    uncomp_size,
+                    local_header_offset,
+                },
+            );
+        }
+        pos = name_end.checked_add(extra_len)?.checked_add(comment_len)?;
+    }
+    Some(map)
 }
 
 impl LocalMojangAssets {
@@ -460,7 +630,27 @@ impl LocalMojangAssets {
                 .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
             objects = parsed.objects;
         }
-        Ok(Self { root, objects })
+        Ok(Self {
+            root,
+            objects,
+            jar: None,
+        })
+    }
+
+    /// Attaches a player-owned Minecraft client `.jar` so textures, panorama, font, colormaps,
+    /// and block models are read directly from it at runtime without extracting or bundling.
+    pub fn with_client_jar(mut self, jar_path: impl Into<PathBuf>) -> Self {
+        let p = jar_path.into();
+        if let Ok(jar) = LocalJarArchive::open(&p)
+            && jar.has_minecraft_assets()
+        {
+            self.jar = Some(jar);
+        }
+        self
+    }
+
+    pub fn client_jar_path(&self) -> Option<&Path> {
+        self.jar.as_ref().map(LocalJarArchive::path)
     }
 
     pub fn root(&self) -> &Path {
@@ -502,6 +692,16 @@ impl LocalMojangAssets {
             if nested.is_file()
                 && let Ok(bytes) = fs::read(nested)
             {
+                return Some(bytes);
+            }
+        }
+        if let Some(jar) = &self.jar {
+            let jar_key = if asset_key.starts_with("assets/") {
+                asset_key.to_owned()
+            } else {
+                format!("assets/{asset_key}")
+            };
+            if let Some(bytes) = jar.read_entry(&jar_key) {
                 return Some(bytes);
             }
         }
@@ -650,6 +850,16 @@ impl LocalMojangAssets {
                             names.insert(stem.to_owned(), ());
                         }
                     }
+                }
+            }
+        }
+        if let Some(jar) = &self.jar {
+            for key in jar.list_keys_with_prefix("assets/minecraft/textures/block/") {
+                if let Some(rest) = key.strip_prefix("assets/minecraft/textures/block/")
+                    && let Some(stem) = rest.strip_suffix(".png")
+                    && !stem.contains('/')
+                {
+                    names.insert(stem.to_owned(), ());
                 }
             }
         }
@@ -998,6 +1208,90 @@ pub fn auto_discover_assets_dir(explicit: &Path) -> PathBuf {
         }
     }
     explicit.to_path_buf()
+}
+
+/// Automatically locates a player-owned Minecraft: Java Edition client `.jar` (preferring `26.3`).
+pub fn auto_discover_client_jar(explicit_jar: Option<&Path>, assets_dir: &Path) -> Option<PathBuf> {
+    if let Some(p) = explicit_jar
+        && p.is_file()
+    {
+        return Some(p.to_path_buf());
+    }
+
+    let mut roots: Vec<PathBuf> = Vec::new();
+    if let Some(parent) = assets_dir.parent() {
+        roots.push(parent.join("versions"));
+        roots.push(parent.join("libraries/com/mojang/minecraft"));
+    }
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        let b = PathBuf::from(appdata);
+        roots.push(b.join(".minecraft/versions"));
+        roots.push(b.join("PrismLauncher/libraries/com/mojang/minecraft"));
+        roots.push(b.join("ModrinthApp/meta/versions"));
+        roots.push(b.join("MultiMC/libraries/com/mojang/minecraft"));
+        roots.push(b.join("ATLauncher/libraries/net/minecraft/client"));
+    }
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        let b = PathBuf::from(local);
+        roots.push(b.join("Solara/versions"));
+        roots.push(b.join("SolaraLauncher/versions"));
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        let h = PathBuf::from(home);
+        roots.push(h.join(".minecraft/versions"));
+        roots.push(h.join(".local/share/PrismLauncher/libraries/com/mojang/minecraft"));
+        roots.push(
+            h.join(
+                ".var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher/libraries/com/mojang/minecraft",
+            ),
+        );
+        roots.push(h.join(".local/share/ModrinthApp/meta/versions"));
+        roots.push(h.join(".local/share/multimc/libraries/com/mojang/minecraft"));
+        roots.push(h.join("Library/Application Support/minecraft/versions"));
+    }
+
+    let mut found: Vec<PathBuf> = Vec::new();
+    for root in roots {
+        if !root.is_dir() {
+            continue;
+        }
+        let Ok(dirs) = fs::read_dir(&root) else {
+            continue;
+        };
+        for ent in dirs.flatten() {
+            let dir = ent.path();
+            if !dir.is_dir() {
+                continue;
+            }
+            let Ok(files) = fs::read_dir(&dir) else {
+                continue;
+            };
+            for f in files.flatten() {
+                let p = f.path();
+                if p.extension().is_some_and(|e| e == "jar") && p.is_file() {
+                    let name = p
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("")
+                        .to_ascii_lowercase();
+                    if !name.contains("server") {
+                        found.push(p);
+                    }
+                }
+            }
+        }
+    }
+    // Prefer 26.3, otherwise newest lexicographical version jar that contains client assets.
+    found.sort_by(|a, b| {
+        let a_26 = a.to_string_lossy().contains("26.3");
+        let b_26 = b.to_string_lossy().contains("26.3");
+        b_26.cmp(&a_26).then_with(|| b.cmp(a))
+    });
+    found.into_iter().find(|p| {
+        LocalJarArchive::open(p)
+            .ok()
+            .is_some_and(|j| j.has_minecraft_assets())
+    })
 }
 
 pub fn decode_png_frames_16x16_rgba(bytes: &[u8]) -> Option<Vec<[u8; TILE_BYTES]>> {
@@ -1692,5 +1986,90 @@ mod tests {
                 .fog_rgb(solara_data::biomes::id::PALE_GARDEN)
                 .is_some()
         );
+    }
+
+    #[test]
+    fn local_jar_archive_reads_store_and_deflate_entries_without_panicking() {
+        use std::io::Write;
+        assert!(parse_zip_central_dir(b"not a zip").is_none());
+
+        let name_store = b"assets/minecraft/textures/block/demo.png";
+        let payload_store = b"PNG_STORE_DATA";
+        let name_defl = b"assets/minecraft/textures/font/ascii.png";
+        let payload_defl = b"DEFLATE_ASCII_FONT_PAYLOAD_123456";
+        let mut enc = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::fast());
+        enc.write_all(payload_defl).unwrap();
+        let comp_defl = enc.finish().unwrap();
+
+        let mut zip = Vec::new();
+        let mut cd = Vec::new();
+        let entries: [(&[u8], u16, &[u8], u32); 2] = [
+            (name_store, 0, payload_store, payload_store.len() as u32),
+            (name_defl, 8, &comp_defl, payload_defl.len() as u32),
+        ];
+        for (name, method, body, uncomp_len) in entries {
+            let lfh_off = zip.len() as u32;
+            zip.extend_from_slice(b"PK\x03\x04");
+            zip.extend_from_slice(&20u16.to_le_bytes());
+            zip.extend_from_slice(&0u16.to_le_bytes());
+            zip.extend_from_slice(&method.to_le_bytes());
+            zip.extend_from_slice(&0u32.to_le_bytes()); // time/date
+            zip.extend_from_slice(&0u32.to_le_bytes()); // crc
+            zip.extend_from_slice(&(body.len() as u32).to_le_bytes());
+            zip.extend_from_slice(&uncomp_len.to_le_bytes());
+            zip.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            zip.extend_from_slice(&0u16.to_le_bytes()); // extra len
+            zip.extend_from_slice(name);
+            zip.extend_from_slice(body);
+
+            cd.extend_from_slice(b"PK\x01\x02");
+            cd.extend_from_slice(&20u16.to_le_bytes());
+            cd.extend_from_slice(&20u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&method.to_le_bytes());
+            cd.extend_from_slice(&0u32.to_le_bytes());
+            cd.extend_from_slice(&0u32.to_le_bytes());
+            cd.extend_from_slice(&(body.len() as u32).to_le_bytes());
+            cd.extend_from_slice(&uncomp_len.to_le_bytes());
+            cd.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes()); // extra
+            cd.extend_from_slice(&0u16.to_le_bytes()); // comment
+            cd.extend_from_slice(&0u16.to_le_bytes()); // disk
+            cd.extend_from_slice(&0u16.to_le_bytes()); // int attr
+            cd.extend_from_slice(&0u32.to_le_bytes()); // ext attr
+            cd.extend_from_slice(&lfh_off.to_le_bytes());
+            cd.extend_from_slice(name);
+        }
+        let cd_off = zip.len() as u32;
+        let cd_len = cd.len() as u32;
+        zip.extend_from_slice(&cd);
+        zip.extend_from_slice(b"PK\x05\x06");
+        zip.extend_from_slice(&0u16.to_le_bytes());
+        zip.extend_from_slice(&0u16.to_le_bytes());
+        zip.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+        zip.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+        zip.extend_from_slice(&cd_len.to_le_bytes());
+        zip.extend_from_slice(&cd_off.to_le_bytes());
+        zip.extend_from_slice(&0u16.to_le_bytes());
+
+        let tmp = std::env::temp_dir().join(format!("solara_jar_test_{}.jar", std::process::id()));
+        std::fs::write(&tmp, &zip).unwrap();
+        let assets = LocalMojangAssets::default().with_client_jar(&tmp);
+        assert_eq!(
+            assets.read_block_png_bytes("demo").as_deref(),
+            Some(payload_store.as_slice())
+        );
+        assert_eq!(
+            assets
+                .read_asset_bytes("minecraft/textures/font/ascii.png")
+                .as_deref(),
+            Some(payload_defl.as_slice())
+        );
+        assert!(
+            assets
+                .list_available_block_textures()
+                .contains(&"demo".to_string())
+        );
+        let _ = std::fs::remove_file(&tmp);
     }
 }
