@@ -117,7 +117,7 @@ pub(super) fn build_lock(cache: &Path) -> Option<fs::File> {
         .inspect_err(|e| {
             static LOGGED: std::sync::Once = std::sync::Once::new();
             LOGGED.call_once(|| {
-                log::warn!("Horizon: mod content is built without a lock: {e}");
+                log::warn!("Solara-Rust: mod content is built without a lock: {e}");
             });
         })
         .ok()
@@ -160,7 +160,7 @@ pub(super) fn build_apart(
             Ok(out.to_owned())
         }
         Err(e) => {
-            log::warn!("Horizon: mod content stays in {}: {e}", own.display());
+            log::warn!("Solara-Rust: mod content stays in {}: {e}", own.display());
             Ok(own)
         }
     }
@@ -180,11 +180,11 @@ pub fn discard_if_named(root: &Path, error: &str) -> Option<String> {
     if let Err(e) = fs::remove_file(root.join(STAMP))
         && e.kind() != std::io::ErrorKind::NotFound
     {
-        log::warn!("Horizon: the mod content cache stays: {e}");
+        log::warn!("Solara-Rust: the mod content cache stays: {e}");
         return None;
     }
     log::warn!(
-        "Horizon: threw the mod content cache {} away: {error}",
+        "Solara-Rust: threw the mod content cache {} away: {error}",
         root.display()
     );
     let english = crate::lang::Language::load(&[], crate::lang::DEFAULT);

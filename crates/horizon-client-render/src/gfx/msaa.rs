@@ -69,7 +69,7 @@ impl Msaa {
     ) -> Self {
         let supported = supported(adapter, format);
         if requested && !supported {
-            log::warn!("Horizon: 4x terrain MSAA isn't supported by this adapter's formats");
+            log::warn!("Solara-Rust: 4x terrain MSAA isn't supported by this adapter's formats");
         }
         Self {
             supported,
@@ -144,7 +144,7 @@ impl Msaa {
                 passes.failed = None;
             }
         } else if !self.supported {
-            log::warn!("Horizon: 4x terrain MSAA isn't supported by this adapter's formats");
+            log::warn!("Solara-Rust: 4x terrain MSAA isn't supported by this adapter's formats");
         } else if self.passes.is_none() {
             self.rebuild = true;
         }
@@ -391,7 +391,7 @@ impl Passes {
         let error = pollster::block_on(memory.pop()).or(pollster::block_on(validation.pop()));
         if let Some(error) = error {
             log::warn!(
-                "Horizon renderer: no video memory for 4x MSAA at {size:?}; terrain draws single-sampled ({error})"
+                "Solara-Rust renderer: no video memory for 4x MSAA at {size:?}; terrain draws single-sampled ({error})"
             );
             self.failed = Some((size, surface));
             return false;
@@ -494,7 +494,7 @@ impl Passes {
                 let error =
                     pollster::block_on(memory.pop()).or(pollster::block_on(validation.pop()));
                 if let Some(error) = error {
-                    log::warn!("Horizon renderer: seeding MSAA from the world ({error})");
+                    log::warn!("Solara-Rust renderer: seeding MSAA from the world ({error})");
                     None
                 } else {
                     Some(Sky { color, group })

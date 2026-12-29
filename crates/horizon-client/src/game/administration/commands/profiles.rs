@@ -59,7 +59,7 @@ impl Game<'_> {
         match self.save_game() {
             Ok(()) => Text::translate("commands.save.success", &[]),
             Err(e) => {
-                log::error!("Horizon: /save-all: {e}");
+                log::error!("Solara-Rust: /save-all: {e}");
                 Text::translate("commands.save.failed", &[]).with_color(horizon_client::text::RED)
             }
         }

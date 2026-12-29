@@ -822,7 +822,7 @@ pub(super) fn load_resources_with_source(
                      source: &horizon_assets::resource_source::ResourceSource| {
         if menu {
             log::info!(
-                "Horizon: UI bundle ready after {} ms",
+                "Solara-Rust: UI bundle ready after {} ms",
                 started.elapsed().as_millis()
             );
             publish(ui, root, source);
@@ -869,7 +869,7 @@ pub(super) fn load_resources_with_source(
         let failure = horizon_client::mod_content::discard_if_named(resolved.prepared(), &failure)
             .unwrap_or(failure);
         log::warn!(
-            "Horizon: resource packs failed to load ({failure}); using the default resources"
+            "Solara-Rust: resource packs failed to load ({failure}); using the default resources"
         );
         pack_error = Some(failure);
         can_rollback = false;
@@ -1034,7 +1034,7 @@ pub(super) fn load_resources_with_source(
     let resources = Arc::new(resources);
     if menu {
         log::info!(
-            "Horizon: core-ready after {} ms",
+            "Solara-Rust: core-ready after {} ms",
             started.elapsed().as_millis()
         );
     }
@@ -1079,7 +1079,7 @@ pub(super) fn load_resources_with_source(
                     .map_err(|_| "world resources already loaded".to_owned())?;
                 progress.set(9);
                 log::info!(
-                    "Horizon: rest-ready after {} ms",
+                    "Solara-Rust: rest-ready after {} ms",
                     started.elapsed().as_millis()
                 );
                 write_prepared_files(vanilla_root);
@@ -1169,7 +1169,7 @@ pub(super) fn load_resources_with_source(
             }
         };
         log::info!(
-            "Horizon: handoff CPU resources prepared on worker in {} ms",
+            "Solara-Rust: handoff CPU resources prepared on worker in {} ms",
             prepared_at.elapsed().as_millis()
         );
         (Some(game_cpu), renderer_cpu, sounds)
@@ -1191,7 +1191,7 @@ pub(super) fn load_resources_with_source(
         ) {
             Ok(steps) => steps,
             Err(error) => {
-                log::warn!("Horizon: resource reload failed: {error}");
+                log::warn!("Solara-Rust: resource reload failed: {error}");
                 Vec::new()
             }
         }
@@ -1230,16 +1230,16 @@ pub(super) fn write_prepared_files(root: PathBuf) {
             let started = Instant::now();
             match prepared_files::write(&root) {
                 Ok(()) => log::info!(
-                    "Horizon: wrote {} in {} ms",
+                    "Solara-Rust: wrote {} in {} ms",
                     prepared_files::FILE_NAME,
                     started.elapsed().as_millis()
                 ),
-                Err(e) => log::info!("Horizon: {} not written: {e}", prepared_files::FILE_NAME),
+                Err(e) => log::info!("Solara-Rust: {} not written: {e}", prepared_files::FILE_NAME),
             }
         });
     if let Err(e) = spawned {
         log::info!(
-            "Horizon: {} not written: {e}",
+            "Solara-Rust: {} not written: {e}",
             horizon_core::prepared_files::FILE_NAME
         );
     }

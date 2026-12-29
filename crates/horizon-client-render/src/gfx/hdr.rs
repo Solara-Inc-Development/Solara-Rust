@@ -501,12 +501,12 @@ impl Hdr {
             })
         };
         let layout_bindings: &[u32] = if coverage { &[0, 3, 4, 5] } else { &[0, 3] };
-        let display = layout("Horizon HDR bindings", layout_bindings, true);
+        let display = layout("Solara-Rust HDR bindings", layout_bindings, true);
         let pipeline_for =
             |format, dither| pass("Horizon HDR", &display, entry_point, format, dither);
         let params = || {
             device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("Horizon HDR parameters"),
+                label: Some("Solara-Rust HDR parameters"),
                 size: std::mem::size_of::<[f32; PARAMS]>() as u64,
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
@@ -520,10 +520,10 @@ impl Hdr {
             };
             let hud = super::hud_coverage::HUD_FORMAT;
             Layered {
-                tonemap: with("Horizon HDR tone curve", &[1], true, "fs_tonemap", format),
-                keep: with("Horizon HDR HUD backdrop", &[0], false, "fs_keep", hud),
+                tonemap: with("Solara-Rust HDR tone curve", &[1], true, "fs_tonemap", format),
+                keep: with("Solara-Rust HDR HUD backdrop", &[0], false, "fs_keep", hud),
                 composite: with(
-                    "Horizon HDR composite",
+                    "Solara-Rust HDR composite",
                     &[0, 4, 5],
                     true,
                     "fs_composite",
@@ -621,9 +621,9 @@ impl Hdr {
             })
         };
         let frame_usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC;
-        let frame = texture("Horizon HDR frame", self.format, frame_usage);
+        let frame = texture("Solara-Rust HDR frame", self.format, frame_usage);
         let layered = self.layered.is_some();
-        let world = layered.then(|| texture("Horizon HDR world", self.format, frame_usage));
+        let world = layered.then(|| texture("Solara-Rust HDR world", self.format, frame_usage));
         let coverage = layered.then(|| {
             texture(
                 "HUD coverage",
@@ -660,7 +660,7 @@ impl Hdr {
                 };
                 let group = |layout, entries: &[wgpu::BindGroupEntry]| {
                     device.create_bind_group(&wgpu::BindGroupDescriptor {
-                        label: Some("Horizon HDR layered bindings"),
+                        label: Some("Solara-Rust HDR layered bindings"),
                         layout,
                         entries,
                     })
@@ -793,7 +793,7 @@ impl Hdr {
             entries: if world_only { &entries[..1] } else { &entries },
         });
         let copy = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("Horizon screenshot copy"),
+            label: Some("Solara-Rust screenshot copy"),
             size: t.frame.size(),
             mip_level_count: 1,
             sample_count: 1,
@@ -1026,7 +1026,7 @@ impl Hdr {
     ) -> Option<wgpu::Texture> {
         let t = self.targets.as_ref()?;
         let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("Horizon HDR screenshot"),
+            label: Some("Solara-Rust HDR screenshot"),
             size: t.frame.size(),
             mip_level_count: 1,
             sample_count: 1,
@@ -1102,7 +1102,7 @@ impl Hdr {
             entries.extend([texture(4, coverage), texture(5, hud)]);
         }
         device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Horizon HDR bindings"),
+            label: Some("Solara-Rust HDR bindings"),
             layout: &self.layout,
             entries: &entries,
         })
@@ -1208,7 +1208,7 @@ fn logo_mask(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureView {
         .create_texture_with_data(
             queue,
             &wgpu::TextureDescriptor {
-                label: Some("Horizon HDR calibration logo"),
+                label: Some("Solara-Rust HDR calibration logo"),
                 size: wgpu::Extent3d {
                     width: w,
                     height: h,

@@ -510,7 +510,7 @@ impl Game<'_> {
         self.end_screenshot_sequence(Err("cancelled: the game is closing".into()));
         self.pad_close_output();
         if let Err(e) = self.save_for_exit() {
-            log::warn!("Horizon: failed to save the world on exit: {e}");
+            log::warn!("Solara-Rust: failed to save the world on exit: {e}");
         }
         self.finish_profile();
         // The client's last moment: its world is left and saved, its options and
@@ -558,7 +558,7 @@ impl Game<'_> {
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
             if !server.stopped() {
-                log::warn!("Horizon: the world is not closed after {WAIT:?}");
+                log::warn!("Solara-Rust: the world is not closed after {WAIT:?}");
             }
             return;
         }
@@ -573,12 +573,12 @@ impl Game<'_> {
         match saved.recv_timeout(WAIT) {
             Ok(Ok(())) => {
                 log::info!(
-                    "Horizon: saved for the background in {:?}",
+                    "Solara-Rust: saved for the background in {:?}",
                     started.elapsed()
                 );
             }
-            Ok(Err(e)) => log::warn!("Horizon: background save failed: {e}"),
-            Err(_) => log::warn!("Horizon: the background save is not done after {WAIT:?}"),
+            Ok(Err(e)) => log::warn!("Solara-Rust: background save failed: {e}"),
+            Err(_) => log::warn!("Solara-Rust: the background save is not done after {WAIT:?}"),
         }
     }
     /// winit's `about_to_wait`: what happens between frames (stop requests, the closing

@@ -189,7 +189,7 @@ fn open_reader() -> Option<gilrs::Gilrs> {
             None
         }
         Err(e) => {
-            log::warn!("Horizon: controllers are unavailable: {e}");
+            log::warn!("Solara-Rust: controllers are unavailable: {e}");
             None
         }
     }
@@ -1748,7 +1748,7 @@ impl Game<'_> {
         let describe = |path: &str| {
             if std::env::var_os("HORIZON_CONTROLLER_LOG").is_some() {
                 log::info!(
-                    "Horizon: controller: {} -> {path} (handles {:.2}/{:.2}, triggers {:.2}/{:.2}, strengths {vibration:.2}/{impulse:.2})",
+                    "Solara-Rust: controller: {} -> {path} (handles {:.2}/{:.2}, triggers {:.2}/{:.2}, strengths {vibration:.2}/{impulse:.2})",
                     rumble.name(),
                     pulse.strong,
                     pulse.weak,

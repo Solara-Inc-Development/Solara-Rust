@@ -137,7 +137,7 @@ impl Game<'_> {
         self.native_commands.deferred_resends = others;
         if !repeats.is_empty() {
             log::warn!(
-                "Horizon: {} command tree resend(s) asked again for players the deferred ones were sent to were dropped",
+                "Solara-Rust: {} command tree resend(s) asked again for players the deferred ones were sent to were dropped",
                 repeats.len()
             );
         }

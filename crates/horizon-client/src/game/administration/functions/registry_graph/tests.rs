@@ -74,7 +74,7 @@ fn a_loads_condition_warnings_stop_at_twenty() {
     let lines = warning_lines(&warnings);
     assert_eq!(lines.len(), 21);
     assert_eq!(lines[19], "29");
-    assert_eq!(lines[20], "Horizon: and 5 more");
+    assert_eq!(lines[20], "Solara-Rust: and 5 more");
 }
 
 #[test]

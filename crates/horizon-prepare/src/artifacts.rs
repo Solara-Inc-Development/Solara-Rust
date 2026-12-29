@@ -214,7 +214,7 @@ impl GameFiles {
     pub(crate) fn hint(&self, version: &str) -> String {
         let mut text = hint(LAUNCHER_HINT, version);
         if !self.searched.is_empty() {
-            text += &format!(" Horizon looked for {version} in:");
+            text += &format!(" Solara-Rust looked for {version} in:");
             for (launcher, folder) in &self.searched {
                 text += &format!("\n  {} ({launcher})", folder.display());
             }
@@ -2414,7 +2414,7 @@ mod tests {
             "Missing {}",
             empty.join("versions/9.9/9.9.json").display()
         )));
-        assert!(error.contains("Horizon looked for 9.9 in:"), "{error}");
+        assert!(error.contains("Solara-Rust looked for 9.9 in:"), "{error}");
         assert!(error.contains(&format!("\n  {} (the folder chosen)", empty.display())));
         assert!(error.contains(&format!(
             "\n  {} (the launcher above it)",

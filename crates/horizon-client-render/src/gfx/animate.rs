@@ -198,7 +198,7 @@ impl SpriteAnimator {
             let count = animation.frame_count();
             if animation_chain_budget(edge, count, limit, total_limit, used_bytes).is_none() {
                 log::warn!(
-                    "Horizon: layer {}'s animation ({count} frames at {edge} px) does not fit in a storage buffer or the sprite budget; it stays still",
+                    "Solara-Rust: layer {}'s animation ({count} frames at {edge} px) does not fit in a storage buffer or the sprite budget; it stays still",
                     animation.layer
                 );
                 continue;
@@ -209,7 +209,7 @@ impl SpriteAnimator {
             let bytes: u64 = chains.iter().map(|chain| chain.len() as u64).sum();
             if bytes > limit.min(total_limit.saturating_sub(used_bytes)) {
                 log::warn!(
-                    "Horizon: layer {}'s animation ({bytes} bytes) does not fit in a storage buffer or the sprite budget; it stays still",
+                    "Solara-Rust: layer {}'s animation ({bytes} bytes) does not fit in a storage buffer or the sprite budget; it stays still",
                     animation.layer
                 );
                 continue;
@@ -598,7 +598,7 @@ fn pipeline(device: &wgpu::Device) -> Option<(wgpu::ComputePipeline, wgpu::BindG
     match internal.or(pollster::block_on(validation.pop())) {
         None => Some((pipeline, layout)),
         Some(e) => {
-            log::warn!("Horizon renderer: animated sprites drawn on the CPU ({e})");
+            log::warn!("Solara-Rust renderer: animated sprites drawn on the CPU ({e})");
             None
         }
     }

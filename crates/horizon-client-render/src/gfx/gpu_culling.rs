@@ -1162,7 +1162,7 @@ impl BoxTest {
         let internal = pollster::block_on(internal.pop());
         let validation = pollster::block_on(validation.pop());
         if let Some(e) = memory.or(internal).or(validation) {
-            log::warn!("Horizon renderer: GPU culling's occlusion test unavailable ({e})");
+            log::warn!("Solara-Rust renderer: GPU culling's occlusion test unavailable ({e})");
             return None;
         }
         Some(Self {
@@ -1345,7 +1345,7 @@ impl GpuCulling {
         let internal = pollster::block_on(internal.pop());
         let validation = pollster::block_on(validation.pop());
         if let Some(e) = memory.or(internal).or(validation) {
-            log::warn!("Horizon renderer: GPU culling unavailable ({e})");
+            log::warn!("Solara-Rust renderer: GPU culling unavailable ({e})");
             return None;
         }
         let test = test.and_then(|occlusion| {

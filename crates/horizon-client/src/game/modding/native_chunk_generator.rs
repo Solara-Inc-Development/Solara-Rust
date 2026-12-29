@@ -45,7 +45,7 @@ impl ModChunkGenerator for Adapter {
     }
     fn build_terrain(&self, chunk: &mut dyn EngineChunk) {
         let Ok(worker) = WorkerResources::get(chunk.registry()) else {
-            log::error!("Horizon: mod terrain has no resolved worker metadata");
+            log::error!("Solara-Rust: mod terrain has no resolved worker metadata");
             return;
         };
         self.generator.build_terrain(&mut Converting {
@@ -147,7 +147,7 @@ pub(in crate::game) fn installed_chunk_generators() -> ModChunkGenerators {
         .into_iter()
         .filter_map(|(id, stages, generator)| {
             let Ok(id) = horizon_core::identifier::Identifier::parse(&id) else {
-                log::warn!("Horizon: ignoring chunk generator with invalid id {id:?}");
+                log::warn!("Solara-Rust: ignoring chunk generator with invalid id {id:?}");
                 return None;
             };
             Some((
@@ -170,7 +170,7 @@ pub(in crate::game) fn install() {
             .filter_map(|(level, generator)| {
                 let Ok(generator) = horizon_core::identifier::Identifier::parse(&generator) else {
                     log::warn!(
-                        "Horizon: ignoring level generator replacement with invalid id {generator:?}"
+                        "Solara-Rust: ignoring level generator replacement with invalid id {generator:?}"
                     );
                     return None;
                 };
@@ -178,7 +178,7 @@ pub(in crate::game) fn install() {
             })
             .collect();
     for (level, generator) in &replacements {
-        log::info!("Horizon: the generator {generator} owns the level {level}");
+        log::info!("Solara-Rust: the generator {generator} owns the level {level}");
     }
     if horizon_world::worldgen::mod_generators::install_level_generator_replacements(replacements)
         .is_err()

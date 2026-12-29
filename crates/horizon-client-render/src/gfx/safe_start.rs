@@ -116,7 +116,7 @@ fn take_watchdog_with_env(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => {
             log::warn!(
-                "Horizon renderer: the last start hung while picking a GPU ({}), but {FILE} can't be read ({e}); graphicsApi is unchanged",
+                "Solara-Rust renderer: the last start hung while picking a GPU ({}), but {FILE} can't be read ({e}); graphicsApi is unchanged",
                 hung.name()
             );
             return None;
@@ -129,7 +129,7 @@ fn take_watchdog_with_env(
         return None;
     }
     log::warn!(
-        "Horizon renderer: the last start hung while picking a GPU with {}; holding graphics backend at {} for this driver",
+        "Solara-Rust renderer: the last start hung while picking a GPU with {}; holding graphics backend at {} for this driver",
         hung.name(),
         next.name()
     );
@@ -216,7 +216,7 @@ fn consume(dir: &std::path::Path, g: &mut Graphics, auto: bool) -> Proof {
     };
     if loss.hdr || repeat {
         log::warn!(
-            "Horizon renderer: applying recovery settings after device loss on {}",
+            "Solara-Rust renderer: applying recovery settings after device loss on {}",
             loss.driver
         );
         // Keep a marker we could not persist, including when load returned defaults for
@@ -225,7 +225,7 @@ fn consume(dir: &std::path::Path, g: &mut Graphics, auto: bool) -> Proof {
             .is_err_and(|e| e.kind() != std::io::ErrorKind::NotFound)
             || g.try_save(dir).is_err()
         {
-            log::warn!("Horizon renderer: could not save recovery settings, keeping the marker");
+            log::warn!("Solara-Rust renderer: could not save recovery settings, keeping the marker");
             return proof;
         }
     }

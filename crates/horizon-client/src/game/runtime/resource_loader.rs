@@ -39,7 +39,7 @@ impl CatalogLoad {
     fn load(self, root: &Path) -> std::result::Result<GameCreative, String> {
         fn server(root: &Path) -> Creative {
             Creative::load(root).unwrap_or_else(|error| {
-                log::warn!("Horizon: creative catalog unavailable: {error}");
+                log::warn!("Solara-Rust: creative catalog unavailable: {error}");
                 Creative::unavailable()
             })
         }

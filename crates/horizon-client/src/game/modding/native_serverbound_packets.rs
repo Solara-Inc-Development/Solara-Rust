@@ -39,7 +39,7 @@ pub(in crate::game) fn warn_unknown_packet_ids() {
     let selections = mod_api::__private::serverbound_packet_body_selections();
     for (module, filter) in unknown_selections(&selections) {
         log::warn!(
-            "Horizon: mod {module} listens for serverbound packet {filter}, which does not exist"
+            "Solara-Rust: mod {module} listens for serverbound packet {filter}, which does not exist"
         );
     }
 }
@@ -83,7 +83,7 @@ impl Game<'_> {
                     Some(Ok(new)) => replacement = Some(new),
                     Some(Err(error)) => {
                         log::debug!(
-                            "Horizon: a mod rewrote {} into nothing: {error}",
+                            "Solara-Rust: a mod rewrote {} into nothing: {error}",
                             packet.name()
                         );
                         canceled = true;

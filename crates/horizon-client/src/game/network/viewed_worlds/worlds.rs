@@ -102,7 +102,7 @@ impl ViewedWorld {
                     self.block_entities.insert(key, p.chunk.block_entities);
                     column_changed(&mut self.world, key);
                 }
-                Err(e) => log::warn!("Horizon: {} chunk {} {}: {e}", self.level, p.x, p.z),
+                Err(e) => log::warn!("Solara-Rust: {} chunk {} {}: {e}", self.level, p.x, p.z),
             },
             C::ForgetLevelChunk(p) => {
                 let key = (p.pos[0], p.pos[1]);
@@ -135,7 +135,7 @@ impl ViewedWorld {
                     if let Some(Err(e)) = self.world.chunks.mutate_chunk((x, z), |chunk| {
                         format.replace_biomes(Arc::make_mut(chunk), data)
                     }) {
-                        log::warn!("Horizon: {} biomes of chunk {x} {z}: {e}", self.level);
+                        log::warn!("Solara-Rust: {} biomes of chunk {x} {z}: {e}", self.level);
                     }
                     column_changed(&mut self.world, (x, z));
                 }

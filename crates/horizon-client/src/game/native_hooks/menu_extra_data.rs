@@ -67,7 +67,7 @@ impl Game<'_> {
                     r.menu_extra = Some(extra);
                 }
             }
-            Err(e) => log::debug!("Horizon: a bad menu extra payload: {e}"),
+            Err(e) => log::debug!("Solara-Rust: a bad menu extra payload: {e}"),
         }
     }
 }

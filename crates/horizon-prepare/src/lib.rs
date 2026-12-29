@@ -778,7 +778,7 @@ fn prepare_impl(
     if !compile_only {
         progress(1.0);
         log(&format!(
-            "Prepared Horizon native-client resources: {}",
+            "Prepared Solara-Rust native-client resources: {}",
             result.display()
         ));
     }

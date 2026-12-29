@@ -1222,7 +1222,7 @@ impl Loading {
                 button: MouseButton::Left,
             };
             if let Err(e) = self.menu_event(event_loop, click) {
-                log::warn!("Horizon: keyboard focus click: {e}");
+                log::warn!("Solara-Rust: keyboard focus click: {e}");
             }
         }
         self.menu.key_synthetic = was;
@@ -1646,7 +1646,7 @@ impl Loading {
             if let Some(loader) = loaded.rest_loader.take()
                 && let Err(error) = loader.finish()
             {
-                log::warn!("Horizon: replaced resource generation failed: {error}");
+                log::warn!("Solara-Rust: replaced resource generation failed: {error}");
             }
         }
         self.loaded = None;

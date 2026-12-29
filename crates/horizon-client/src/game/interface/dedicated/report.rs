@@ -45,9 +45,9 @@ pub(in crate::game) fn log_saved(perf: &mut ServerPerf, wait: bool) -> Vec<Done>
         .map(|saved| match saved {
             Ok(saved) => {
                 for path in &saved.deleted {
-                    log::info!("Horizon: removed the oldest capture {}", path.display());
+                    log::info!("Solara-Rust: removed the oldest capture {}", path.display());
                 }
-                log::info!("Horizon: {}", files::saved_line(&saved.path));
+                log::info!("Solara-Rust: {}", files::saved_line(&saved.path));
                 Done::Saved {
                     path: shown(&saved.path),
                     file: saved.path.clone(),
@@ -55,7 +55,7 @@ pub(in crate::game) fn log_saved(perf: &mut ServerPerf, wait: bool) -> Vec<Done>
                 }
             }
             Err(e) => {
-                log::error!("Horizon: could not write the performance capture: {e}");
+                log::error!("Solara-Rust: could not write the performance capture: {e}");
                 Done::Failed
             }
         })
@@ -216,7 +216,7 @@ impl Game<'_> {
                         Some(path) => self.perf_started(conn, name, &wanted, &shown(&path)),
                         None => {
                             state.report = None;
-                            log::error!("Horizon: {name}'s server profile did not start");
+                            log::error!("Solara-Rust: {name}'s server profile did not start");
                             self.perf_refused(conn, Refusal::Failed);
                         }
                     }
@@ -241,11 +241,11 @@ impl Game<'_> {
         match state.perf.start_capture(t, Path::new("reports"), options) {
             Ok(path) => {
                 state.perf.record_regions(&self.regions.tasks.profile);
-                log::info!("Horizon: capturing to {}", path.display());
+                log::info!("Solara-Rust: capturing to {}", path.display());
                 Some(path)
             }
             Err(e) => {
-                log::error!("Horizon: could not start the performance capture: {e}");
+                log::error!("Solara-Rust: could not start the performance capture: {e}");
                 None
             }
         }

@@ -44,7 +44,7 @@ fn needed(image: Image, format: wgpu::TextureFormat, screenshot: bool) -> bool {
 /// The texture a frame in `format` for `image` is drawn into.
 fn texture(device: &wgpu::Device, image: Image, format: wgpu::TextureFormat) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("Horizon screenshot frame"),
+        label: Some("Solara-Rust screenshot frame"),
         size: image.size,
         mip_level_count: 1,
         sample_count: 1,
@@ -131,7 +131,7 @@ impl Readback {
             surface.clone()
         } else {
             let texture = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("Horizon finished frame"),
+                label: Some("Solara-Rust finished frame"),
                 size: frame.size(),
                 mip_level_count: 1,
                 sample_count: 1,
@@ -200,7 +200,7 @@ impl Readback {
         format: wgpu::TextureFormat,
     ) -> wgpu::Texture {
         let copy = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("Horizon screenshot copy"),
+            label: Some("Solara-Rust screenshot copy"),
             size: frame.size(),
             mip_level_count: 1,
             sample_count: 1,

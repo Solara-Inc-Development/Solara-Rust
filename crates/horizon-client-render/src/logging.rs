@@ -300,7 +300,7 @@ impl Writer {
                         {
                             let _ = writeln!(
                                 stderr.lock(),
-                                "Horizon: could not roll over the log: {e}"
+                                "Solara-Rust: could not roll over the log: {e}"
                             );
                         }
                         self.date = date;
@@ -635,14 +635,14 @@ pub fn init(home: &Path, main_thread: &'static str) {
         }
         Ok(None) => {
             eprintln!(
-                "Horizon: another game is writing {}; this one logs to the terminal only",
+                "Solara-Rust: another game is writing {}; this one logs to the terminal only",
                 dir.join("latest.log").display()
             );
             None
         }
         Err(e) => {
             eprintln!(
-                "Horizon: could not open {}: {e}",
+                "Solara-Rust: could not open {}: {e}",
                 dir.join("latest.log").display()
             );
             None
@@ -659,7 +659,7 @@ pub fn init(home: &Path, main_thread: &'static str) {
             .name("Log writer".into())
             .spawn(move || writer.run(receive))
         {
-            eprintln!("Horizon: could not start the log writer: {e}");
+            eprintln!("Solara-Rust: could not start the log writer: {e}");
         }
         Logger {
             out,

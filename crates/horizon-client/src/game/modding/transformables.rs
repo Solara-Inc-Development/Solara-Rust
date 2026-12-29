@@ -57,7 +57,7 @@ fn split(value: &Value) -> Result<Value, String> {
 /// Entries that name a tag or don't have the map's form are left out, each with an error.
 pub(super) fn split_file(file: &mut Value, path: &str) {
     const NO_TAGS: &str = "a transformable belongs to one block, not to a tag";
-    let refused = |entry: &str, why: &str| log::error!("Horizon: {path}: {entry}: {why}");
+    let refused = |entry: &str, why: &str| log::error!("Solara-Rust: {path}: {entry}: {why}");
     if let Some(values) = file.get_mut("values").and_then(Value::as_object_mut) {
         values.retain(|entry, raw| {
             if entry.starts_with('#') {
@@ -146,7 +146,7 @@ impl DataMaps {
                     bound.insert(registry, &providers, block, id, data)
                 };
                 if let Err(why) = &result {
-                    log::error!("Horizon: {ID}: {block}, {id}: {why}: left out");
+                    log::error!("Solara-Rust: {ID}: {block}, {id}: {why}: left out");
                 }
                 result.is_ok()
             });
@@ -174,7 +174,7 @@ impl DataMaps {
                     .transformables
                     .insert(registry, &providers, block, id, data);
                 if let Err(why) = bound {
-                    log::warn!("Horizon: the server's {ID}: {block}, {id}: {why}: left out");
+                    log::warn!("Solara-Rust: the server's {ID}: {block}, {id}: {why}: left out");
                 }
             }
         }

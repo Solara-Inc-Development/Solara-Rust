@@ -274,7 +274,7 @@ impl Game<'_> {
                             break;
                         }
                         Next::Lost => {
-                            log::warn!("Horizon: the chunk decoder stopped; a column is missing");
+                            log::warn!("Solara-Rust: the chunk decoder stopped; a column is missing");
                             continue;
                         }
                     };
@@ -480,7 +480,7 @@ impl Game<'_> {
                     if let Some(r) = self.remote.as_mut() {
                         r.decode_errors += 1;
                         if r.decode_errors <= 20 {
-                            log::warn!("Horizon: skipped undecodable packet {e}");
+                            log::warn!("Solara-Rust: skipped undecodable packet {e}");
                         }
                     }
                 }
@@ -493,7 +493,7 @@ impl Game<'_> {
                 } => {
                     self.reset_book_view();
                     log::info!(
-                        "Horizon: disconnected: {}",
+                        "Solara-Rust: disconnected: {}",
                         horizon_client::logging::one_line(&horizon_client::net::logged_reason(
                             &reason,
                             key.as_deref()

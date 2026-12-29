@@ -2062,7 +2062,7 @@ impl Game<'_> {
                 &self.world_root.join("data/minecraft/maps/last_id.dat"),
                 tag,
             ) {
-                log::warn!("Horizon: the next map id is not saved: {e}");
+                log::warn!("Solara-Rust: the next map id is not saved: {e}");
             }
         }
     }

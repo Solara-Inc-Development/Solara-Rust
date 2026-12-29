@@ -332,7 +332,7 @@ fn choose(
                     && first_file(t, candidates).is_some()
             })
             .reduce(|best, t| if newer(&best.tag, &t.tag) { best } else { t })
-            .ok_or("Horizon's releases list offers no build for this computer")?,
+            .ok_or("Solara-Rust's releases list offers no build for this computer")?,
     };
     let found = first_file(listed, candidates).ok_or_else(|| {
         format!(
@@ -792,7 +792,7 @@ pub fn command(dir: &Path, args: &[String]) -> Result<(), String> {
             if check {
                 if update_available(&release.tag, &current) {
                     println!(
-                        "Horizon {} is out; this server runs {current}. `horizon-server update` installs it.",
+                        "Solara-Rust {} is out; this server runs {current}. `horizon-server update` installs it.",
                         release.tag
                     );
                 } else {
@@ -818,7 +818,7 @@ pub fn command(dir: &Path, args: &[String]) -> Result<(), String> {
                     release.tag
                 );
             }
-            println!("Downloading Horizon {} ({})...", release.tag, release.asset);
+            println!("Downloading Solara-Rust {} ({})...", release.tag, release.asset);
             let archive = download(&install, &release)?;
             (release.tag, archive.clone(), Some(Staged(archive)))
         }

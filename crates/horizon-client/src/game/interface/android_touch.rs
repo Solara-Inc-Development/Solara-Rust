@@ -257,7 +257,7 @@ impl Game<'_> {
             }
         };
         if fire && let Err(e) = self.pad_action_from(action, down, Source::Touch) {
-            log::warn!("Horizon: touch action {action}: {e}");
+            log::warn!("Solara-Rust: touch action {action}: {e}");
         }
     }
 
@@ -366,7 +366,7 @@ impl Game<'_> {
                 Some(action) => self.touch_action(action, now),
                 None if now => {
                     if let Err(e) = self.pad_back() {
-                        log::warn!("Horizon: touch pause: {e}");
+                        log::warn!("Solara-Rust: touch pause: {e}");
                     }
                 }
                 None => {}
@@ -427,11 +427,11 @@ impl Game<'_> {
                         Err(button) => self.touch_mouse_mapping(button, down, false),
                     };
                     if let Err(e) = result {
-                        log::warn!("Horizon: touch key {token}: {e}");
+                        log::warn!("Solara-Rust: touch key {token}: {e}");
                     }
                 }
             } else {
-                log::warn!("Horizon: touch button token {token} names nothing");
+                log::warn!("Solara-Rust: touch button token {token} names nothing");
             }
         }
         let controls = &mut self.touch_play.controls;

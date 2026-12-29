@@ -146,7 +146,7 @@ impl Game<'_> {
             let instance = match pcm {
                 Some((samples, rate, channels, start)) => {
                     log::debug!(
-                        "Horizon: a client mod plays {} samples at {rate} Hz ({}), from frame {start}",
+                        "Solara-Rust: a client mod plays {} samples at {rate} Hz ({}), from frame {start}",
                         samples.len(),
                         sound.identifier
                     );

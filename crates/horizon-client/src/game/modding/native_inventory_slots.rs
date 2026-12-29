@@ -193,7 +193,7 @@ impl Game<'_> {
         }
         if hidden > 0 {
             log::warn!(
-                "Horizon: {hidden} inventory extra slot(s) too large to send to conn {conn}"
+                "Solara-Rust: {hidden} inventory extra slot(s) too large to send to conn {conn}"
             );
         }
         let snapshot = Snapshot {
@@ -204,7 +204,7 @@ impl Game<'_> {
             Ok(data) => (data, snapshot.slots),
             Err(err) => {
                 log::warn!(
-                    "Horizon: failed to encode inventory extra snapshot for conn {conn}: {err}"
+                    "Solara-Rust: failed to encode inventory extra snapshot for conn {conn}: {err}"
                 );
                 if prev_empty {
                     return;
@@ -292,7 +292,7 @@ impl Game<'_> {
         {
             (q.id, q.generation, ExtraClick::QuickMove)
         } else {
-            log::debug!("Horizon: malformed inventory extra click from conn {conn}");
+            log::debug!("Solara-Rust: malformed inventory extra click from conn {conn}");
             return;
         };
         if self.guest_window_open(conn) {

@@ -48,7 +48,7 @@ impl Game<'_> {
                 let result = result.map(|saved| saved.size);
                 self.finish_screenshot(&result, message);
             } else if let Err(error) = result {
-                log::warn!("Horizon: couldn't save the world icon: {error}");
+                log::warn!("Solara-Rust: couldn't save the world icon: {error}");
             }
         }
     }
@@ -98,7 +98,7 @@ impl Game<'_> {
         // (`tick_world_icon`): a failure tries again a second later, as
         // `tryTakeScreenshotIfNeeded` does.
         if !consumed && let Some(Err(error)) = finished {
-            log::warn!("Horizon: couldn't save the world icon: {error}");
+            log::warn!("Solara-Rust: couldn't save the world icon: {error}");
         }
     }
 

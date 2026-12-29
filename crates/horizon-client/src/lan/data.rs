@@ -98,7 +98,7 @@ pub fn client_biomes(
         return None;
     }
     log::info!(
-        "Horizon: the server has {} biomes the game lacks or changes",
+        "Solara-Rust: the server has {} biomes the game lacks or changes",
         files.len()
     );
     Some(known.with_packs(files.iter().map(|(n, v)| (*n, v))))

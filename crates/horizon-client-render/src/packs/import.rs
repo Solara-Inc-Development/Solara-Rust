@@ -93,7 +93,7 @@ pub fn import_dropped(
     for candidate in &candidates {
         outcome.copied = true;
         match copy_pack(candidate, dir) {
-            Ok(()) => log::info!("Horizon: added pack {}", candidate.display()),
+            Ok(()) => log::info!("Solara-Rust: added pack {}", candidate.display()),
             Err(error) => {
                 log::warn!(
                     "Failed to copy pack {} to {}: {error}",

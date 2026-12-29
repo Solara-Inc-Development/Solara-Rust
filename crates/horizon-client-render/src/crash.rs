@@ -127,12 +127,12 @@ struct ReportType {
     comments: &'static [&'static str],
 }
 const CRASH: ReportType = ReportType {
-    header: "Horizon Crash Report",
+    header: "Solara-Rust Crash Report",
     comments: COMMENTS,
 };
 /// `ReportType.NETWORK_PROTOCOL_ERROR`, a disconnect's report.
 const NETWORK_PROTOCOL_ERROR: ReportType = ReportType {
-    header: "Horizon Network Protocol Error Report",
+    header: "Solara-Rust Network Protocol Error Report",
     comments: NETWORK_COMMENTS,
 };
 
@@ -502,7 +502,7 @@ pub(crate) fn record_device_loss(driver: &str, reason: wgpu::DeviceLostReason, m
 /// server renders nothing: it leaves out the render settings it read from options.txt.
 pub fn system_details(side: &str) -> Vec<(String, String)> {
     let mut out = vec![
-        ("Horizon Version".to_owned(), version()),
+        ("Solara-Rust Version".to_owned(), version()),
         (
             "Minecraft Version".to_owned(),
             horizon_core::VANILLA_VERSION.to_owned(),
@@ -630,7 +630,7 @@ fn thread_name(side: &str) -> String {
 
 /// What starts the stderr line naming a saved report, the path follows: the Launch API's
 /// promise to launchers (docs/api/launch.md), so it never changes within a line of that API.
-pub const SAVED_LINE: &str = "Horizon: crash report saved to ";
+pub const SAVED_LINE: &str = "Solara-Rust: crash report saved to ";
 
 /// What runs on each report before it is saved ([`on_report`]).
 pub type ReportHook = fn(&Path, &Report);
@@ -746,7 +746,7 @@ fn deliver(home: &Path, report: Report) -> Option<PathBuf> {
             Some(path)
         }
         Err(e) => {
-            eprintln!("Horizon: could not save a crash report: {e}");
+            eprintln!("Solara-Rust: could not save a crash report: {e}");
             eprintln!("{}", report.text());
             None
         }
@@ -823,7 +823,7 @@ pub fn report_memory_limit(home: &Path, side: &'static str, message: String) {
     };
     match report.save(home) {
         Ok(path) => eprintln!("{SAVED_LINE}{}", path.display()),
-        Err(e) => eprintln!("Horizon: could not save a crash report: {e}"),
+        Err(e) => eprintln!("Solara-Rust: could not save a crash report: {e}"),
     }
 }
 

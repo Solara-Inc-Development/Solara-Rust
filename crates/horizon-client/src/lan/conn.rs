@@ -2258,7 +2258,7 @@ fn serve_login(
         match login_profile_properties(changed) {
             Some(changed) => properties = changed,
             None => log::warn!(
-                "Horizon: a mod's login profile for {name} is past the profile limits; keeping the login's own"
+                "Solara-Rust: a mod's login profile for {name} is past the profile limits; keeping the login's own"
             ),
         }
     }
@@ -3814,7 +3814,7 @@ impl io_pool::Session for PlayConn {
             .is_err()
         {
             log::warn!(
-                "Horizon: conn {}'s leave was dropped; the hub keeps its guest until a duplicate login replaces it",
+                "Solara-Rust: conn {}'s leave was dropped; the hub keeps its guest until a duplicate login replaces it",
                 self.conn
             );
         }

@@ -53,7 +53,7 @@ pub(super) fn project(body: Body, hidden: Option<i32>) -> OneOrMany {
             Ok(Some(projected)) => OneOrMany::One(Some(projected.into())),
             Ok(None) => OneOrMany::One(Some(body)),
             Err(error) => {
-                log::warn!("Horizon: cannot project block entity data for a play peer: {error}");
+                log::warn!("Solara-Rust: cannot project block entity data for a play peer: {error}");
                 OneOrMany::One(None)
             }
         },

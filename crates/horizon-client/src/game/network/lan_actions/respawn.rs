@@ -589,7 +589,7 @@ impl Game<'_> {
                     static WARNED: std::sync::Once = std::sync::Once::new();
                     WARNED.call_once(|| {
                         log::warn!(
-                            "Horizon: a mod's death message is past the network's limits; ignored"
+                            "Solara-Rust: a mod's death message is past the network's limits; ignored"
                         );
                     });
                     text = original;

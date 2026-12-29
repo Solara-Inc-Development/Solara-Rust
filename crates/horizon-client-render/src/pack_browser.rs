@@ -241,7 +241,7 @@ impl Browser {
                         }
                     }
                     // A missing icon only leaves that row without one.
-                    Err(e) => log::debug!("Horizon: pack icon {id} did not load: {e}"),
+                    Err(e) => log::debug!("Solara-Rust: pack icon {id} did not load: {e}"),
                 }
             }
         });
@@ -298,7 +298,7 @@ fn save_pack(dir: &Path, pack: DownloadedPack) -> Message {
 
 fn spawn(name: &str, work: impl FnOnce() + Send + 'static) {
     if let Err(e) = std::thread::Builder::new().name(name.into()).spawn(work) {
-        log::warn!("Horizon: {name} did not start: {e}");
+        log::warn!("Solara-Rust: {name} did not start: {e}");
     }
 }
 

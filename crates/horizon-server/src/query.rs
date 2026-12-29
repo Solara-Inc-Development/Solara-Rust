@@ -421,7 +421,7 @@ mod tests {
 
     fn info() -> Info {
         Info {
-            motd: "A Horizon Server".into(),
+            motd: "A Solara-Rust Server".into(),
             world: "world".into(),
             version: "26.3".into(),
             players: vec!["Kim0".into(), "Kim1".into()],
@@ -603,7 +603,7 @@ mod tests {
             .unwrap();
         // The session id is the handshake's, whatever the stat request carries.
         let mut expected = vec![0, 1, 2, 3, 4];
-        expected.extend(b"A Horizon Server\0SMP\0world\x002\x0020\0");
+        expected.extend(b"A Solara-Rust Server\0SMP\0world\x002\x0020\0");
         expected.extend(25565u16.to_le_bytes());
         expected.extend(b"192.168.1.10\0");
         assert_eq!(reply, expected);
@@ -624,7 +624,7 @@ mod tests {
         let mut expected = vec![0, 1, 2, 3, 4];
         expected.extend(b"splitnum\0\x80\0");
         expected.extend(
-            b"hostname\0A Horizon Server\0gametype\0SMP\0game_id\0MINECRAFT\0version\x0026.3\0plugins\0\0\
+            b"hostname\0A Solara-Rust Server\0gametype\0SMP\0game_id\0MINECRAFT\0version\x0026.3\0plugins\0\0\
               map\0world\0numplayers\x002\0maxplayers\x0020\0hostport\x0025565\0hostip\x00192.168.1.10\0",
         );
         expected.extend(b"\0\x01player_\0\0Kim0\0Kim1\0\0");
@@ -774,7 +774,7 @@ mod tests {
             .unwrap();
         let basic = ask(&stat([0, 1, 0, 1], token, 0));
         assert_eq!(basic[0], STAT);
-        assert!(basic[5..].starts_with(b"A Horizon Server\0"));
+        assert!(basic[5..].starts_with(b"A Solara-Rust Server\0"));
         let full = ask(&stat([0, 1, 0, 1], token, 4));
         assert!(full.windows(8).any(|w| w == b"numplayers"[..8].to_vec()));
         assert!(full.ends_with(b"player_\0\0Kim0\0Kim1\0\0"));

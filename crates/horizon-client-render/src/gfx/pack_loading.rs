@@ -232,7 +232,7 @@ impl Renderer {
                 s.ray_looks = Default::default();
             }
             log::info!(
-                "Horizon renderer: ray scene looks {}",
+                "Solara-Rust renderer: ray scene looks {}",
                 if rays {
                     "on".to_owned()
                 } else {
@@ -256,7 +256,7 @@ impl Renderer {
     /// game meshes the world again.
     fn set_terrain_looks(&mut self, on: bool) {
         log::info!(
-            "Horizon renderer: terrain quad looks {}",
+            "Solara-Rust renderer: terrain quad looks {}",
             if on { "on" } else { "off" }
         );
         self.terrain_looks = on;
@@ -718,7 +718,7 @@ impl Renderer {
                     && !std::mem::replace(&mut self.frame_kept_logged, true)
                 {
                     log::info!(
-                        "Horizon renderer: the {:?} frame stays until the renderer is made again; a shader pack picked or dropped since runs on it",
+                        "Solara-Rust renderer: the {:?} frame stays until the renderer is made again; a shader pack picked or dropped since runs on it",
                         self.output.frame.format
                     );
                 }
@@ -757,7 +757,7 @@ impl Renderer {
             && !std::mem::replace(&mut self.frame_kept_logged, true)
         {
             log::info!(
-                "Horizon renderer: the {:?} frame stays until the renderer is made again; a shader pack picked or dropped since runs on it",
+                "Solara-Rust renderer: the {:?} frame stays until the renderer is made again; a shader pack picked or dropped since runs on it",
                 self.output.frame.format
             );
         }

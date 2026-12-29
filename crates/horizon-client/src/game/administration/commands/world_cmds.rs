@@ -907,7 +907,7 @@ impl Game<'_> {
         }
         // Enderman.hurtServer's teleport, refused hit or not, before the command returns.
         if let Err(e) = self.settle_hurt_teleports() {
-            log::warn!("Horizon: /damage: enderman teleport: {e}");
+            log::warn!("Solara-Rust: /damage: enderman teleport: {e}");
         }
         hurt
     }

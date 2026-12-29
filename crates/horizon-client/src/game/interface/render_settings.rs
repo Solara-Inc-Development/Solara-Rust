@@ -84,7 +84,7 @@ impl Game<'_> {
             .is_some_and(Renderer::take_msaa_rebuild)
         {
             if let Err(e) = self.rebuild_renderer() {
-                log::warn!("Horizon: the renderer for 4x MSAA could not be made: {e}");
+                log::warn!("Solara-Rust: the renderer for 4x MSAA could not be made: {e}");
             }
             return;
         }
@@ -138,7 +138,7 @@ impl Game<'_> {
         // A pack picked before this one makes room for the new renderer.
         self.follow_pick();
         if let Err(e) = self.rebuild_renderer() {
-            log::warn!("Horizon: the renderer for the new frame could not be made: {e}");
+            log::warn!("Solara-Rust: the renderer for the new frame could not be made: {e}");
         }
     }
 
@@ -172,7 +172,7 @@ impl Game<'_> {
         }
         self.adopt(renderer, world_kept);
         log::info!(
-            "Horizon: the renderer was made again for the frame the settings call for in {} ms",
+            "Solara-Rust: the renderer was made again for the frame the settings call for in {} ms",
             started.elapsed().as_millis()
         );
         Ok(())

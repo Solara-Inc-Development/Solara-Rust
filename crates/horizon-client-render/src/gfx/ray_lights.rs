@@ -180,7 +180,7 @@ impl RayLights {
                 Err(e) => {
                     self.failed = Some(now);
                     if !std::mem::replace(&mut self.logged, true) {
-                        log::warn!("Horizon: the ray light sources' worker doesn't start: {e}");
+                        log::warn!("Solara-Rust: the ray light sources' worker doesn't start: {e}");
                     }
                 }
             }

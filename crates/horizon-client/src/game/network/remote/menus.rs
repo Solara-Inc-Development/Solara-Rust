@@ -26,7 +26,7 @@ impl Game<'_> {
         let snapshot = match horizon_protocol::menu_extra_inventory::decode_snapshot(data) {
             Ok(snapshot) => snapshot,
             Err(e) => {
-                log::debug!("Horizon: bad inventory extra snapshot: {e}");
+                log::debug!("Solara-Rust: bad inventory extra snapshot: {e}");
                 return;
             }
         };

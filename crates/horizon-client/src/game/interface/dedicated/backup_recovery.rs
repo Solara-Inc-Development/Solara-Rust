@@ -33,7 +33,7 @@ pub(super) fn prepare_dedicated_level_data<C>(
 fn recover_dedicated_level_data(world_dir: &Path, level_name: &str) -> Result<()> {
     if horizon_client::save::fall_back_to_level_dat_old(world_dir) {
         ::log::warn!(
-            "Horizon: level.dat of \"{}\" did not read; level.dat_old took its place",
+            "Solara-Rust: level.dat of \"{}\" did not read; level.dat_old took its place",
             world_dir.display()
         );
     }

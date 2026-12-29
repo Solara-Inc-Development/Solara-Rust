@@ -2151,7 +2151,7 @@ impl Game<'_> {
         // asked again meanwhile, the running pass is the one that answers and sends.
         if std::mem::replace(&mut self.native_commands.filtering, true) {
             log::warn!(
-                "Horizon: player_commands_sent resent a command tree while it was asked; the running pass sends it"
+                "Solara-Rust: player_commands_sent resent a command tree while it was asked; the running pass sends it"
             );
             return;
         }

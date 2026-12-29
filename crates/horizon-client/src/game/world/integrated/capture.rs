@@ -212,7 +212,7 @@ impl Game<'_> {
         side.spans_were_on = was_on;
         side.recording = Some(Recording::here(options.seconds.unwrap_or(0)));
         side.window = window;
-        log::info!("Horizon: profiling the server thread to {}", path.display());
+        log::info!("Solara-Rust: profiling the server thread to {}", path.display());
         Ok(path)
     }
 
@@ -387,7 +387,7 @@ impl Game<'_> {
 fn server_saved(side: &mut ServerSide, saved: io::Result<server_perf::Saved>) -> Option<Done> {
     if !side.owner {
         if let Err(e) = saved {
-            log::error!("Horizon: could not write the server side of the capture: {e}");
+            log::error!("Solara-Rust: could not write the server side of the capture: {e}");
         }
         return None;
     }
@@ -396,9 +396,9 @@ fn server_saved(side: &mut ServerSide, saved: io::Result<server_perf::Saved>) ->
     match saved {
         Ok(saved) => {
             for path in &saved.deleted {
-                log::info!("Horizon: removed the oldest capture {}", path.display());
+                log::info!("Solara-Rust: removed the oldest capture {}", path.display());
             }
-            log::info!("Horizon: {}", files::saved_line(&saved.path));
+            log::info!("Solara-Rust: {}", files::saved_line(&saved.path));
             let removed: Vec<String> = saved.deleted.iter().map(|p| shown(p)).collect();
             if let Some(reply) = reply {
                 let _ = reply.send(reply_text(&Stopped {
@@ -417,7 +417,7 @@ fn server_saved(side: &mut ServerSide, saved: io::Result<server_perf::Saved>) ->
             })
         }
         Err(e) => {
-            log::error!("Horizon: could not write the performance capture: {e}");
+            log::error!("Solara-Rust: could not write the performance capture: {e}");
             if let Some(reply) = reply {
                 let _ = reply.send(reply_text(&Failed {
                     error: e.to_string(),

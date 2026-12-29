@@ -65,7 +65,7 @@ fn tile(sprites: &mut Sprites, name: &str, fallback: &str) -> crate::Result<Tile
         match sprites.try_insert_limited(name, PNG_LIMIT) {
             Ok(layer) => layer,
             Err(error) => {
-                log::warn!("Horizon: Better Grass sprite {name} is unusable: {error}");
+                log::warn!("Solara-Rust: Better Grass sprite {name} is unusable: {error}");
                 sprites.insert(fallback)?
             }
         }

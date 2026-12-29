@@ -277,7 +277,7 @@ fn server_colormap(root: &ResourceSource, name: &str) -> Result<Vec<u32>> {
     let path = format!("assets/minecraft/textures/colormap/{name}.png");
     match root.read(&path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            log::info!("Horizon: no {path}: this server's biome colours are 0, as vanilla's");
+            log::info!("Solara-Rust: no {path}: this server's biome colours are 0, as vanilla's");
             Ok(vec![0; 256 * 256])
         }
         Err(e) => Err(format!("{path}: {e}").into()),

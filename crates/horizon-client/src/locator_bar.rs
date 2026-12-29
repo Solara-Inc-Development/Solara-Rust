@@ -177,7 +177,7 @@ impl WaypointStyles {
                     continue;
                 };
                 let Ok(id) = Identifier::from_parts(&namespace, name) else {
-                    log::warn!("Horizon: invalid waypoint style id {namespace}:{name}");
+                    log::warn!("Solara-Rust: invalid waypoint style id {namespace}:{name}");
                     continue;
                 };
                 if let Some(style) = root
@@ -187,7 +187,7 @@ impl WaypointStyles {
                 {
                     out.insert(id, style);
                 } else {
-                    log::warn!("Horizon: invalid waypoint style {path}");
+                    log::warn!("Solara-Rust: invalid waypoint style {path}");
                 }
             }
         }

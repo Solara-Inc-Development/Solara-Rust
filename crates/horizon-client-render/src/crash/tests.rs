@@ -446,7 +446,7 @@ fn report() -> Report {
         thread: "Render thread".into(),
         side: "client",
         details: vec![
-            ("Horizon Version".into(), "0.1.0".into()),
+            ("Solara-Rust Version".into(), "0.1.0".into()),
             ("Minecraft Version".into(), "26.3".into()),
             ("Graphics".into(), "Test GPU (Vulkan), driver 1.0".into()),
         ],
@@ -480,7 +480,7 @@ fn a_disconnect_report_is_a_network_protocol_error_report() {
     assert!(path.ends_with("debug/disconnect-2026-10-14_09.05.07-client.txt"));
     let text = std::fs::read_to_string(&path).unwrap();
     let lines: Vec<&str> = text.lines().collect();
-    assert_eq!(lines[0], "---- Horizon Network Protocol Error Report ----");
+    assert_eq!(lines[0], "---- Solara-Rust Network Protocol Error Report ----");
     assert!(lines[1].starts_with("// "));
     assert_eq!(
         lines[2],
@@ -504,7 +504,7 @@ fn file_names_are_vanillas() {
 fn the_report_reads_like_vanillas() {
     let text = report().text();
     let lines: Vec<&str> = text.lines().collect();
-    assert_eq!(lines[0], "---- Horizon Crash Report ----");
+    assert_eq!(lines[0], "---- Solara-Rust Crash Report ----");
     assert!(lines[1].starts_with("// "));
     assert_eq!(lines[3], "Time: 2026-10-14 09:05:07");
     assert_eq!(lines[4], "Description: Unexpected error");
@@ -516,7 +516,7 @@ fn the_report_reads_like_vanillas() {
     );
     assert!(text.contains("-- Head --\nThread: Render thread\n"));
     assert!(text.contains(
-        "-- System Details --\nDetails:\n\tHorizon Version: 0.1.0\n\tMinecraft Version: 26.3\n\tGraphics: Test GPU (Vulkan), driver 1.0\n"
+        "-- System Details --\nDetails:\n\tSolara-Rust Version: 0.1.0\n\tMinecraft Version: 26.3\n\tGraphics: Test GPU (Vulkan), driver 1.0\n"
     ));
     assert!(text.ends_with(
         "-- Last 1 log lines --\n[09:05:06] [Render thread/INFO]: load assets: 1.20s\n"
@@ -684,7 +684,7 @@ impl mod_api::Hooks for Lines {
     fn register(&self, r: &mut dyn mod_api::Registrar, _: &mod_api::RegistrationContext) {
         r.crash_section(
             "caches",
-            std::sync::Arc::new(Line(Some("3 caches\n\tHorizon Version: forged"))),
+            std::sync::Arc::new(Line(Some("3 caches\n\tSolara-Rust Version: forged"))),
         );
         r.crash_section("idle", std::sync::Arc::new(Line(None)));
         r.crash_section("worker", std::sync::Arc::new(Panics));
@@ -708,7 +708,7 @@ fn mod_lines_are_asked_when_the_report_is_written() {
         assert_eq!(
             lines,
             [
-                ("test: caches", "3 caches  Horizon Version: forged"),
+                ("test: caches", "3 caches  Solara-Rust Version: forged"),
                 ("test: worker", "~~ERROR~~"),
             ]
         );
@@ -720,7 +720,7 @@ fn mod_lines_are_asked_when_the_report_is_written() {
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(
             lines[..2],
-            ["---- Horizon Crash Report ----", "test: modded"]
+            ["---- Solara-Rust Crash Report ----", "test: modded"]
         );
         assert!(lines[2].starts_with("// "));
     });

@@ -23,7 +23,7 @@ pub struct EmissionStats {
 impl EmissionStats {
     pub fn new(device: &wgpu::Device, split: u32, arrays: u32) -> Self {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("Horizon HDR emission thresholds"),
+            label: Some("Solara-Rust HDR emission thresholds"),
             size: wgpu::Extent3d {
                 width: split,
                 height: arrays,
@@ -39,7 +39,7 @@ impl EmissionStats {
         });
         let view = texture.create_view(&Default::default());
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Horizon HDR emission thresholds"),
+            label: Some("Solara-Rust HDR emission thresholds"),
             source: wgpu::ShaderSource::Wgsl(shader().into()),
         });
         let mut entries: Vec<_> = (0..super::SPRITE_ARRAYS)
@@ -65,16 +65,16 @@ impl EmissionStats {
             count: None,
         });
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("Horizon HDR emission thresholds"),
+            label: Some("Solara-Rust HDR emission thresholds"),
             entries: &entries,
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("Horizon HDR emission thresholds"),
+            label: Some("Solara-Rust HDR emission thresholds"),
             bind_group_layouts: &[Some(&layout)],
             ..Default::default()
         });
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Horizon HDR emission thresholds"),
+            label: Some("Solara-Rust HDR emission thresholds"),
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
                 module: &shader,
@@ -99,7 +99,7 @@ impl EmissionStats {
             cache: None,
         });
         let params = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Horizon HDR emission threshold parameters"),
+            label: Some("Solara-Rust HDR emission threshold parameters"),
             size: 16,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
@@ -137,14 +137,14 @@ impl EmissionStats {
             resource: self.params.as_entire_binding(),
         });
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Horizon HDR emission thresholds"),
+            label: Some("Solara-Rust HDR emission thresholds"),
             layout: &self.layout,
             entries: &entries,
         });
         let mut encoder = device.create_command_encoder(&Default::default());
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("Horizon HDR emission thresholds"),
+                label: Some("Solara-Rust HDR emission thresholds"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &self.view,
                     depth_slice: None,

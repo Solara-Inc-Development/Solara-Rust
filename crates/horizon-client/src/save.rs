@@ -2216,7 +2216,7 @@ fn encode_root(
                 Some(tag) => Some((start.name.as_str().into(), tag)),
                 None => {
                     log::warn!(
-                        "Horizon: structure start {} not saved: one of its pieces cannot be",
+                        "Solara-Rust: structure start {} not saved: one of its pieces cannot be",
                         start.name
                     );
                     None
@@ -5859,7 +5859,7 @@ fn upgrade_tag(tag: &mut Tag, default: i64, what: &str, fix: impl FnOnce(&mut Ta
             put(&mut fixed, "DataVersion", Tag::Int(WORLD_DATA_VERSION));
             *tag = fixed;
         }
-        Err(_) => log::warn!("Horizon: upgrading an older {what} failed; it is read as saved"),
+        Err(_) => log::warn!("Solara-Rust: upgrading an older {what} failed; it is read as saved"),
     }
 }
 /// A `.dat` file's bytes, or why they did not read: an error when the file
@@ -6691,7 +6691,7 @@ impl DatWrites {
                 }
                 Err(error) => {
                     log::warn!(
-                        "Horizon: cannot start the world metadata writer, writing inline: {error}"
+                        "Solara-Rust: cannot start the world metadata writer, writing inline: {error}"
                     )
                 }
             }
@@ -6775,7 +6775,7 @@ impl DatWrites {
                     pending -= 1;
                 }
                 Ok(Err(error)) => {
-                    log::warn!("Horizon: {error}");
+                    log::warn!("Solara-Rust: {error}");
                     self.error = Some(error);
                     pending -= 1;
                 }
@@ -6801,7 +6801,7 @@ impl DatWrites {
                     self.pending -= 1;
                 }
                 Ok(Err(error)) => {
-                    log::warn!("Horizon: {error}");
+                    log::warn!("Solara-Rust: {error}");
                     self.error = Some(error);
                     self.pending -= 1;
                 }
@@ -7683,7 +7683,7 @@ fn stack_fits_the_file(kind: &str, tag: &Tag) -> bool {
         return true;
     }
     log::warn!(
-        "Horizon: dropping {} from {kind} slot {} in the player save: its saved data nests past the NBT depth limit; the rest of the player is saved",
+        "Solara-Rust: dropping {} from {kind} slot {} in the player save: its saved data nests past the NBT depth limit; the rest of the player is saved",
         text(tag.get("id")).unwrap_or_default(),
         number(tag.get("Slot")).unwrap_or(0),
     );
@@ -9269,7 +9269,7 @@ impl<G: ChunkGenerator> ChunkGenerator for Persistent<G> {
             .save_protos(saved, self.registry.registry, &self.biomes)
             && !e.is::<StorageFailed>()
         {
-            log::warn!("Horizon: failed to save proto chunks: {e}");
+            log::warn!("Solara-Rust: failed to save proto chunks: {e}");
         }
     }
     fn save_finished(&self, mut chunk: Chunk) {
@@ -9291,7 +9291,7 @@ impl<G: ChunkGenerator> ChunkGenerator for Persistent<G> {
         if let Err(e) = saved
             && !e.is::<StorageFailed>()
         {
-            log::warn!("Horizon: failed to save chunk {} {}: {e}", key.0, key.1);
+            log::warn!("Solara-Rust: failed to save chunk {} {}: {e}", key.0, key.1);
         }
     }
     fn decorates(&self) -> bool {

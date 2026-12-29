@@ -308,7 +308,7 @@ impl RemoteSource {
         match decode_reply(&data, &self.biomes, self.states) {
             Ok(columns) => columns.unwrap_or_default(),
             Err(e) => {
-                log::warn!("Horizon: far terrain from the server: {e}");
+                log::warn!("Solara-Rust: far terrain from the server: {e}");
                 Vec::new()
             }
         }

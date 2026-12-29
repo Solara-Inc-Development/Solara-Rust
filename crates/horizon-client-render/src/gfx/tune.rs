@@ -221,7 +221,7 @@ impl Tune {
             && faster as f32 >= pairs as f32 * AGREE
             && ratio.is_some_and(|r| r < 1.0 - self.rules.gain);
         log::info!(
-            "Horizon: {} {}: the other way took {:.3}x the GPU time, faster in {faster} of {pairs} turns",
+            "Solara-Rust: {} {}: the other way took {:.3}x the GPU time, faster in {faster} of {pairs} turns",
             self.rules.what,
             if self.chosen != switch { "on" } else { "off" },
             ratio.unwrap_or(f32::NAN),

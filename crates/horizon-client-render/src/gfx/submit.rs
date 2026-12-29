@@ -163,7 +163,7 @@ impl Queue {
                 });
                 *this.lock() = Some(Landing { done, landed: None });
             }
-            Err(e) => log::warn!("Horizon renderer: no submit thread ({e}); submitting in place"),
+            Err(e) => log::warn!("Solara-Rust renderer: no submit thread ({e}); submitting in place"),
         }
         this
     }
@@ -236,7 +236,7 @@ impl Queue {
                 Ok(submission) => submission,
                 Err(error) => {
                     self.pending.store(false, Ordering::Release);
-                    panic!("Horizon renderer: the submit thread stopped: {error}");
+                    panic!("Solara-Rust renderer: the submit thread stopped: {error}");
                 }
             };
             l.landed = submission;

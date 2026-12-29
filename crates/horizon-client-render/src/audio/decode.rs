@@ -62,7 +62,7 @@ fn warn_refused(cache: &Mutex<SoundCache>, path: &str, streamed: bool, why: &str
         .lock()
         .is_ok_and(|mut c| c.refused.insert((path.to_owned(), streamed)))
     {
-        log::warn!("Horizon: the sound {path} does not play: {why}");
+        log::warn!("Solara-Rust: the sound {path} does not play: {why}");
     }
 }
 

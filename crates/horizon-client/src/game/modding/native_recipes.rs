@@ -687,7 +687,7 @@ impl Game<'_> {
         let part = match horizon_client::lan::recipes::ContentPart::decode(data) {
             Ok(part) => part,
             Err(e) => {
-                log::warn!("Horizon: bad recipe content from the server: {e}");
+                log::warn!("Solara-Rust: bad recipe content from the server: {e}");
                 return;
             }
         };
@@ -695,7 +695,7 @@ impl Game<'_> {
         // The server is trusted to end its parts; one that never does is
         // dropped, not kept growing.
         if self.recipe_tables.incoming.len() > MAX_SYNCED_RECIPES {
-            log::warn!("Horizon: the server sent more than {MAX_SYNCED_RECIPES} recipes; dropped");
+            log::warn!("Solara-Rust: the server sent more than {MAX_SYNCED_RECIPES} recipes; dropped");
             self.recipe_tables.incoming = Vec::new();
             return;
         }
@@ -771,7 +771,7 @@ impl Game<'_> {
                 self.recipes_received_now();
                 self.recipe_book_changed_now();
             }
-            Err(e) => log::warn!("Horizon: the server's recipes were not taken: {e}"),
+            Err(e) => log::warn!("Solara-Rust: the server's recipes were not taken: {e}"),
         }
     }
 }

@@ -147,7 +147,7 @@ impl Game<'_> {
         // asked again for the next tick instead.
         if self.permission_query_state.is_active() {
             log::warn!(
-                "Horizon: the mods' commands are not rebuilt inside a permission answer; they are rebuilt at the next tick"
+                "Solara-Rust: the mods' commands are not rebuilt inside a permission answer; they are rebuilt at the next tick"
             );
             self.native_commands.refresh = true;
             return;
@@ -186,7 +186,7 @@ impl Game<'_> {
         let (mut taken, conflicts, lost) =
             resolve_claims(&claims, &self.native_commands.overrides, is_vanilla);
         for conflict in conflicts.iter().chain(&lost) {
-            log::error!("Horizon: {conflict}");
+            log::error!("Solara-Rust: {conflict}");
         }
         // A taken root keeps only its winner's usages, plain or gated, before the gate splits
         // them by node.
@@ -198,7 +198,7 @@ impl Game<'_> {
         let (usages, mut gate, gate_problems) =
             permission_gate::split_usages(&registered, &with_nodes, policy, &arguments);
         for p in gate_problems {
-            log::warn!("Horizon: a native mod's command was left out: {p}");
+            log::warn!("Solara-Rust: a native mod's command was left out: {p}");
         }
         let provenance_on = self.provenance_on();
         let anticheat_on = hub.is_some_and(|hub| hub.anticheat_command_level().is_some());
@@ -215,7 +215,7 @@ impl Game<'_> {
             &arguments,
         );
         for p in problems {
-            log::warn!("Horizon: a native mod's command was left out: {p}");
+            log::warn!("Solara-Rust: a native mod's command was left out: {p}");
         }
         // A usage the tree refused (a vanilla name, another kind, a usage that does not parse)
         // must not leave its paths gated or hidden.
@@ -234,7 +234,7 @@ impl Game<'_> {
             let kept = levels.contains_key(root);
             if !kept {
                 log::error!(
-                    "Horizon: the mod {owner} takes over /{root} but none of its usages of /{root} was accepted; vanilla's /{root} stays"
+                    "Solara-Rust: the mod {owner} takes over /{root} but none of its usages of /{root} was accepted; vanilla's /{root} stays"
                 );
             }
             kept
@@ -379,19 +379,19 @@ fn expand_aliases(
             // An alias is one root word: a space would make it a usage under another root.
             if alias.is_empty() || alias.contains(char::is_whitespace) {
                 log::warn!(
-                    "Horizon: a native mod's alias was left out: `{alias}` for `{root}` is not one word"
+                    "Solara-Rust: a native mod's alias was left out: `{alias}` for `{root}` is not one word"
                 );
                 continue;
             }
             if vanilla_root(root) {
                 log::warn!(
-                    "Horizon: a native mod's alias was left out: `{alias}` for `{root}`, which is vanilla's"
+                    "Solara-Rust: a native mod's alias was left out: `{alias}` for `{root}`, which is vanilla's"
                 );
                 continue;
             }
             if alias == root || roots.contains(alias) || !taken.insert(alias.clone()) {
                 log::warn!(
-                    "Horizon: a native mod's alias was left out: `{alias}` for `{root}` is taken"
+                    "Solara-Rust: a native mod's alias was left out: `{alias}` for `{root}` is taken"
                 );
                 continue;
             }

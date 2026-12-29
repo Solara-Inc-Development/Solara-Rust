@@ -183,7 +183,7 @@ pub fn gpu_kind(device_type: &str) -> &'static str {
 pub(crate) fn describe_adapter(adapter: &wgpu::Adapter) {
     let info = adapter.get_info();
     log::info!(
-        "Horizon renderer: {} ({:?}, {:?})",
+        "Solara-Rust renderer: {} ({:?}, {:?})",
         info.name,
         info.backend,
         info.device_type
@@ -236,7 +236,7 @@ fn swapchain_route(backend: wgpu::Backend) -> &'static str {
 pub(super) fn log_presenting(info: &wgpu::AdapterInfo, mode: wgpu::PresentMode) {
     let choice = CHOICE.lock().unwrap_or_else(|e| e.into_inner());
     let line = presenting_line(info, &choice, swapchain_route(info.backend), mode);
-    log::info!("Horizon renderer: {line}");
+    log::info!("Solara-Rust renderer: {line}");
 }
 fn presenting_line(
     info: &wgpu::AdapterInfo,
@@ -411,7 +411,7 @@ impl<'a> RendererWindow<'a> {
         if self.replace
             && let Some(recreate) = &mut self.recreate
         {
-            log::warn!("Horizon renderer: retrying surface setup on a fresh window");
+            log::warn!("Solara-Rust renderer: retrying surface setup on a fresh window");
             self.current = Target::Native(
                 recreate().map_err(|e| NoDevice::Failed(format!("creating a new window: {e}")))?,
             );
@@ -502,7 +502,7 @@ async fn open_device_search(
             Ok(opened) => {
                 if let Some(first) = &first {
                     log::warn!(
-                        "Horizon renderer: the chosen graphics API gave no GPU ({first}); {}",
+                        "Solara-Rust renderer: the chosen graphics API gave no GPU ({first}); {}",
                         if allow_cpu {
                             "rendering on the CPU, which is slow"
                         } else {
@@ -623,7 +623,7 @@ async fn open_device_with(
         }
         let name = backends_name(backends);
         if attempt > 0 {
-            log::warn!("Horizon renderer: trying {name} ({})", failures.join("; "));
+            log::warn!("Solara-Rust renderer: trying {name} ({})", failures.join("; "));
         } else {
             // The search's first driver call is this backend's own, and a hanging driver
             // blocks inside it: with nothing after this line, the log names the backend
@@ -665,7 +665,7 @@ async fn open_with_retry(
     {
         Err(NoDevice::NoAdapter(hidden)) => {
             log::warn!(
-                "Horizon renderer: {} has no conformant adapter ({hidden}); asking again for the \
+                "Solara-Rust renderer: {} has no conformant adapter ({hidden}); asking again for the \
                  ones wgpu hides as non-conformant",
                 backends_name(backends)
             );
@@ -678,7 +678,7 @@ async fn open_with_retry(
                     let info = opened.adapter.get_info();
                     if is_broken_haswell_vulkan(&info) {
                         log::warn!(
-                            "Horizon renderer: skipping {} on Vulkan because Mesa hasvk suffers from \
+                            "Solara-Rust renderer: skipping {} on Vulkan because Mesa hasvk suffers from \
                              vertex corruption on Haswell; falling back to next backend",
                             info.name
                         );
@@ -688,7 +688,7 @@ async fn open_with_retry(
                         ));
                     }
                     log::warn!(
-                        "Horizon renderer: using {} although its driver reports no Vulkan \
+                        "Solara-Rust renderer: using {} although its driver reports no Vulkan \
                          conformance version",
                         info.name
                     );
@@ -803,7 +803,7 @@ async fn open_backend(
     };
     if skip_vulkan_for_old_nvidia(policy_api, std::env::consts::OS, &adapter_info) {
         log::warn!(
-            "Horizon renderer: skipping {} on Vulkan: NVIDIA driver {} is older than 430 and \
+            "Solara-Rust renderer: skipping {} on Vulkan: NVIDIA driver {} is older than 430 and \
              crashes in the driver; trying the next backend",
             adapter_info.name,
             adapter_info.driver_info.trim()
@@ -932,7 +932,7 @@ async fn open_backend(
             .flatten();
         let Some(next) = next else {
             log::warn!(
-                "Horizon renderer: skipping {} on {name}: {what} ({why}), and no other {name} \
+                "Solara-Rust renderer: skipping {} on {name}: {what} ({why}), and no other {name} \
                  adapter can stand in",
                 info.name
             );
@@ -943,7 +943,7 @@ async fn open_backend(
         };
         adapter = others[next].clone();
         log::warn!(
-            "Horizon renderer: skipping {} on {name}: {what} ({why}); trying {}",
+            "Solara-Rust renderer: skipping {} on {name}: {what} ({why}); trying {}",
             info.name,
             adapter.get_info().name
         );
@@ -1021,7 +1021,7 @@ async fn open_dxc(
 )> {
     let Some(dll) = dx12_compiler::bundled_dll() else {
         log::info!(
-            "Horizon renderer: no {} beside the game; DirectX 12 compiles shaders with FXC",
+            "Solara-Rust renderer: no {} beside the game; DirectX 12 compiles shaders with FXC",
             dx12_compiler::DLL
         );
         return None;
@@ -1030,7 +1030,7 @@ async fn open_dxc(
     let why = match surface_and_adapter(&instance, window, None).await {
         Ok((surface, adapter)) if dx12_compiler::same_adapter(fxc, &adapter.get_info()) => {
             log::info!(
-                "Horizon renderer: DirectX 12 compiles shaders with DXC ({}) on this {:?}",
+                "Solara-Rust renderer: DirectX 12 compiles shaders with DXC ({}) on this {:?}",
                 dll.display(),
                 fxc.device_type
             );
@@ -1040,7 +1040,7 @@ async fn open_dxc(
         Err(NoDevice::Failed(e) | NoDevice::NoAdapter(e)) => e,
     };
     log::warn!(
-        "Horizon renderer: DXC from {} didn't load ({why}); DirectX 12 compiles shaders with FXC",
+        "Solara-Rust renderer: DXC from {} didn't load ({why}); DirectX 12 compiles shaders with FXC",
         dll.display()
     );
     None

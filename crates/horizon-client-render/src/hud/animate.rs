@@ -94,7 +94,7 @@ fn pipeline(device: &wgpu::Device) -> Option<(wgpu::ComputePipeline, wgpu::BindG
     match internal.or(pollster::block_on(validation.pop())) {
         None => Some((pipeline, layout)),
         Some(e) => {
-            log::warn!("Horizon renderer: animated HUD sprites drawn on the CPU ({e})");
+            log::warn!("Solara-Rust renderer: animated HUD sprites drawn on the CPU ({e})");
             None
         }
     }
@@ -298,7 +298,7 @@ impl HudGpuAnimator {
 
         let memory = pollster::block_on(memory.pop());
         if let Some(e) = memory.or(pollster::block_on(validation.pop())) {
-            log::warn!("Horizon renderer: animated HUD sprites drawn on the CPU ({e})");
+            log::warn!("Solara-Rust renderer: animated HUD sprites drawn on the CPU ({e})");
             return None;
         }
 

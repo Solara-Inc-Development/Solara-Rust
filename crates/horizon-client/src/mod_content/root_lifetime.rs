@@ -72,7 +72,7 @@ fn lock_shared_from(root: &Path, mut opened: Option<fs::File>) -> Option<fs::Fil
     let lock = lock_path(root);
     let failed = |e: std::io::Error| {
         log::warn!(
-            "Horizon: other games may prune mod content root {}: {e}",
+            "Solara-Rust: other games may prune mod content root {}: {e}",
             root.display()
         );
     };
@@ -236,7 +236,7 @@ pub(super) fn prune_roots(roots: &Path, current: &Path, keep: std::time::Duratio
             Ok(None) => continue,
             Err(e) => {
                 log::warn!(
-                    "Horizon: an old mod content root stays: {}: {e}",
+                    "Solara-Rust: an old mod content root stays: {}: {e}",
                     path.display()
                 );
                 continue;
@@ -251,7 +251,7 @@ pub(super) fn prune_roots(roots: &Path, current: &Path, keep: std::time::Duratio
             && e.kind() != std::io::ErrorKind::NotFound
         {
             log::warn!(
-                "Horizon: an old mod content root stays: {}: {e}",
+                "Solara-Rust: an old mod content root stays: {}: {e}",
                 doomed.display()
             );
         }

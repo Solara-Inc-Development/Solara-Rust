@@ -113,7 +113,7 @@ impl Game<'_> {
         let mut list = match servers::ServerList::load_for_update(&file) {
             Ok(list) => list,
             Err(e) => {
-                log::warn!("Horizon: could not read {}: {e}", file.display());
+                log::warn!("Solara-Rust: could not read {}: {e}", file.display());
                 return;
             }
         };
@@ -130,7 +130,7 @@ impl Game<'_> {
             }
         }
         if found && let Err(e) = list.save() {
-            log::warn!("Horizon: could not save {}: {e}", file.display());
+            log::warn!("Solara-Rust: could not save {}: {e}", file.display());
         }
     }
 

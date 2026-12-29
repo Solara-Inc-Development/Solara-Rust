@@ -68,7 +68,7 @@ impl Game<'_> {
                 None => Ok(()),
             };
             if let Err(e) = result {
-                log::warn!("Horizon: on-screen keyboard: {e}");
+                log::warn!("Solara-Rust: on-screen keyboard: {e}");
             }
         } else if self.prompt_open() {
             // The keyboard can still be up for one poll after a prompt covers its field.
@@ -148,7 +148,7 @@ impl Game<'_> {
                 None => self.options_key(key.expect("a key"), None),
             };
             if let Err(e) = result {
-                log::warn!("Horizon: on-screen keyboard: {e}");
+                log::warn!("Solara-Rust: on-screen keyboard: {e}");
             }
         } else if self.title_input_active() {
             match key {

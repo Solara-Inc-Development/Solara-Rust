@@ -25,7 +25,7 @@ use {
 pub fn directory(world: &Path) -> PathBuf {
     let dir = directory_path(world);
     if let Err(e) = std::fs::create_dir_all(&dir) {
-        log::warn!("Horizon: {} is not created: {e}", dir.display());
+        log::warn!("Solara-Rust: {} is not created: {e}", dir.display());
     }
     dir
 }
@@ -107,7 +107,7 @@ pub fn load_disk(
 /// Keep local paths in the server log. Send a readable reason even to
 /// clients without Horizon's translation keys.
 pub fn load_failure(error: std::io::Error) -> String {
-    log::error!("Horizon: refusing player login: {error}");
+    log::error!("Solara-Rust: refusing player login: {error}");
     const KEY: &str = "horizon.storage.player_read_failed";
     crate::lang::current()
         .and_then(|lang| lang.get(KEY).map(str::to_owned))
@@ -194,7 +194,7 @@ pub fn save_owner(guest: &Guest, level: &mut Level, world: &Path) -> bool {
     // file the owner loads next is the one just written. Rewriting it drops a legacy
     // `Data.Player`, which the file now replaces.
     if let Err(e) = level.write_without_player(world) {
-        log::warn!("Horizon: the owner's playerdata is not saved: {e}");
+        log::warn!("Solara-Rust: the owner's playerdata is not saved: {e}");
     }
     true
 }
@@ -224,7 +224,7 @@ pub fn try_migrate_owner(
         return Ok(false);
     };
     if let Err(e) = migration.apply(world, level) {
-        log::warn!("Horizon: {e}");
+        log::warn!("Solara-Rust: {e}");
         return Ok(false);
     }
     Ok(true)
@@ -545,7 +545,7 @@ fn save_disk_fenced(
     match write_fenced(&file, tag, provenance, abandoned) {
         Ok(()) => true,
         Err(e) => {
-            log::warn!("Horizon: {} is not saved: {e}", file.display());
+            log::warn!("Solara-Rust: {} is not saved: {e}", file.display());
             false
         }
     }
@@ -668,7 +668,7 @@ impl Autosaves {
                 }) {
                 Ok(thread) => self.writer = Some(PlayerWriter { send, done, thread }),
                 Err(error) => {
-                    log::warn!("Horizon: cannot start player writer, saving inline: {error}")
+                    log::warn!("Solara-Rust: cannot start player writer, saving inline: {error}")
                 }
             }
         }
@@ -704,7 +704,7 @@ impl Autosaves {
                 true
             }
             Err(error) => {
-                log::warn!("Horizon: {error}");
+                log::warn!("Solara-Rust: {error}");
                 self.error = Some(error);
                 self.landed(uuid, false);
                 false
@@ -743,7 +743,7 @@ impl Autosaves {
                 }
                 Err(error) => {
                     let error = format!("{error} (player {} is not saved)", guest.name);
-                    log::warn!("Horizon: {error}");
+                    log::warn!("Solara-Rust: {error}");
                     self.error = Some(error);
                 }
             }
@@ -787,7 +787,7 @@ impl Autosaves {
                     match result {
                         Ok(player) => saved.push(player),
                         Err(error) => {
-                            log::warn!("Horizon: {error}");
+                            log::warn!("Solara-Rust: {error}");
                             self.error = Some(error);
                         }
                     }
@@ -796,7 +796,7 @@ impl Autosaves {
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     self.lost = true;
                     self.error = Some("the player writer stopped".into());
-                    log::warn!("Horizon: the player writer stopped");
+                    log::warn!("Solara-Rust: the player writer stopped");
                     self.pending = 0;
                     if let Some(writer) = self.writer.take() {
                         drop(writer.send);

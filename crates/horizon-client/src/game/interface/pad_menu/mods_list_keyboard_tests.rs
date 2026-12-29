@@ -46,6 +46,6 @@ fn the_keyboard_selects_the_mods_row_it_lands_on() {
 
         draw(game, 2);
         assert!(game.key_focus_key(&NoEventLoop, KeyCode::ArrowUp));
-        assert_eq!(shown(game).as_deref(), Some("Horizon"));
+        assert_eq!(shown(game).as_deref(), Some("Solara-Rust"));
     });
 }

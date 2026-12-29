@@ -102,13 +102,13 @@ pub(super) fn network_recipes(
             .filter(|(memo, _)| memo == key)
             .map(|(_, built)| built.clone())
     {
-        log::info!("Horizon: the network recipes of this process are reused");
+        log::info!("Solara-Rust: the network recipes of this process are reused");
         #[cfg(test)]
         TEST_HITS.set(TEST_HITS.get() + 100);
         return Ok(found);
     }
     log::info!(
-        "Horizon: the network recipes are built ({} pack files, inert packs: {})",
+        "Solara-Rust: the network recipes are built ({} pack files, inert packs: {})",
         overlay.files.len(),
         overlay_is_inert(overlay)
     );
@@ -341,7 +341,7 @@ fn key_with(
     }
     mark(&h, "recipes");
     if in_memory {
-        log::info!("Horizon: network recipes key:{marks}");
+        log::info!("Solara-Rust: network recipes key:{marks}");
     }
     Some(h.0.finalize().into())
 }

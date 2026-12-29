@@ -13,7 +13,7 @@ impl Renderer {
         // The last frame, landed now, given up on the submit thread or not (#13624).
         if self.queue.copies_lost() {
             panic!(
-                "Horizon renderer: video memory is full: the section copies could not be                  submitted, and their terrain cannot be drawn again (#13624)"
+                "Solara-Rust renderer: video memory is full: the section copies could not be                  submitted, and their terrain cannot be drawn again (#13624)"
             );
         }
         let lost_there = self.queue.take_lost();
