@@ -1,29 +1,29 @@
 /* Solara-Rust server panel — crisp system UI fonts (zero bundled Horizon fonts). */
 
 :root {
-  --accent: #6b4bff;
-  --accent-soft: #a9a9ff;
-  --on-accent: #ffffff;
-  --base: #1b1830;
-  --page: #0a0919;
+  --accent: #14b8d4;
+  --accent-soft: #3dd6f5;
+  --on-accent: #04131c;
+  --base: #0b2234;
+  --page: #06131f;
   --live: #4ade80;
-  --warn: #f2c46b;
+  --warn: #ffb55a;
   --danger: #ff8a8a;
-  --plate: rgba(78, 76, 95, 0.267);
-  --plate-float: rgba(32, 28, 54, 0.82);
-  --ink: #ffffff;
-  --ink-80: rgba(255, 255, 255, 0.8);
-  --ink-60: rgba(255, 255, 255, 0.6);
-  --ink-45: rgba(255, 255, 255, 0.45);
+  --plate: rgba(14, 38, 56, 0.42);
+  --plate-float: rgba(8, 25, 38, 0.88);
+  --ink: #f4f8fc;
+  --ink-80: rgba(244, 248, 252, 0.82);
+  --ink-60: rgba(244, 248, 252, 0.62);
+  --ink-45: rgba(244, 248, 252, 0.45);
   --fill-hover: rgba(255, 255, 255, 0.05);
   --fill-field: rgba(255, 255, 255, 0.07);
   --fill-button: rgba(255, 255, 255, 0.08);
-  --fill-selected: rgba(255, 255, 255, 0.1);
+  --fill-selected: rgba(61, 214, 245, 0.14);
   --fill-active: rgba(255, 255, 255, 0.12);
-  --rule: rgba(255, 255, 255, 0.07);
-  --well: rgba(6, 5, 16, 0.82);
-  --sky-0: #07061a; --sky-1: #140f38; --sky-2: #2a1656; --sky-3: #5b2a78; --sky-4: #b0477d; --sky-5: #f08a5d;
-  --ridge-far: #2a1a55; --ridge-mid: #1c1240; --ridge-near: #110b2a;
+  --rule: rgba(155, 205, 232, 0.11);
+  --well: rgba(4, 14, 22, 0.86);
+  --sky-0: #040d16; --sky-1: #071929; --sky-2: #0c2b42; --sky-3: #14435c; --sky-4: #245f6f; --sky-5: #406b6a;
+  --ridge-far: #103249; --ridge-mid: #0a2334; --ridge-near: #061622;
   --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
   --heading: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
