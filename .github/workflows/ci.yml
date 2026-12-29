@@ -40,12 +40,29 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
-      - name: Run Clippy (Default Online-Only & All Features)
+      - name: Check both feature sets and run tests
+        shell: bash
+        env:
+          CARGO_TERM_COLOR: never
+          RUST_TEST_THREADS: 1
         run: |
-          cargo clippy --workspace --all-targets -- -D warnings
-          cargo clippy --workspace --all-targets --all-features -- -D warnings
-      - name: Run Tests
-        run: cargo test --workspace --all-features --verbose
+          run_check() {
+            local log="$RUNNER_TEMP/solara-check.log"
+            if ! "$@" > "$log" 2>&1; then
+              tail -60 "$log"
+              python - "$log" <<'PY'
+          import pathlib, sys
+          lines = pathlib.Path(sys.argv[1]).read_text(errors="replace").splitlines()
+          for line in [s for s in lines if any(k in s for k in ("error", "FAILED", "panicked at", "expected <", "assertion", "left:", "right:"))][:12]:
+              print("::error::" + line[:400].replace("%", "%25"))
+          PY
+              exit 1
+            fi
+            tail -8 "$log"
+          }
+          run_check cargo clippy --workspace --all-targets -- -D warnings
+          run_check cargo clippy --workspace --all-targets --all-features -- -D warnings
+          run_check cargo test --workspace --all-features
       - name: Build Default Binaries
         run: cargo build --bin solara-client --bin solara-server --bin solara-codegen
       - name: Smoke Check Binaries (--help)
