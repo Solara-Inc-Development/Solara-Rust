@@ -279,12 +279,16 @@ pub(crate) fn backdrop(batch: &mut HudBatch, atlas: &HudAtlas, in_world: bool) {
     style::veil_over(batch, atlas, [0.0, 0.0, w, h], in_world);
 }
 
-/// The mark and the screen's name over the search field.
+/// The Solara-Rust mark and the screen's name over the search field.
 pub(crate) fn mark(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, title: &str) {
     let (x, y) = (cols.side_x, cols.side_y);
-    style::fill(batch, atlas, [x, y + 2.0, 6.0, 6.0], style::accent());
-    let horizon = Text::literal("Horizon");
-    batch.text_styled(atlas, &horizon, x + 10.0, y, style::WHITE, true);
+    if atlas.sprites.contains_key(crate::mark_sprite::SPRITE) {
+        batch.sprite(atlas, crate::mark_sprite::SPRITE, x, y);
+    } else {
+        style::fill(batch, atlas, [x, y + 2.0, 6.0, 6.0], style::accent());
+    }
+    let brand = Text::literal("Solara-Rust");
+    batch.text_styled(atlas, &brand, x + 11.0, y, style::WHITE, true);
     let title = Text::literal(title);
     batch.text_styled(atlas, &title, x, y + 10.0, style::muted(), true);
 }
