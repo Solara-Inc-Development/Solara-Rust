@@ -18,8 +18,8 @@
 | **2** | Protocol `779`, Asset Preparation & Packaging | `6` | `~132K` | Medium | Done |
 | **3** | Chunk Storage, Codecs, Items & Command Engine | `5` | `~85K` | Medium | Done |
 | **4** | World Generation, Simulation & Gameplay Core | `4` | `~344K` | High | Done |
-| **5** | Dedicated Server, Anti-Cheat, Anti-Dupe & Control CLI | `10` | `~85K` | Medium | Ready |
-| **6** | Renderer (`wgpu`), Shaders, HDR & OptiFine/Polytone | `6` | `~615K` | High | Planned |
+| **5** | Dedicated Server, Anti-Cheat, Anti-Dupe & Control CLI | `10` | `~85K` | Medium | Done |
+| **6** | Renderer (`wgpu`), Shaders, HDR & OptiFine/Polytone | `6` | `~615K` | High | Ready |
 | **7** | Input, Audio, Accessibility, Friends & Social | `13` | `~42K` | Low–Med | Planned |
 | **8** | Modding Platform, WASM Sandbox & SDK v2 | `23` | `~386K` | High | Planned |
 | **9** | Client Monolith Decomposition & Rewrite (`solara-client`) | `5` | `~1.90M` | Very High | Planned |

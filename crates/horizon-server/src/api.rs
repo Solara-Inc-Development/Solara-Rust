@@ -628,7 +628,8 @@ impl Shared {
         } else {
             if horizon_platform::world::world_storage::is_native(&world) {
                 return Err(
-                    "Native Solara-Rust worlds can only be backed up with the server stopped".into(),
+                    "Native Solara-Rust worlds can only be backed up with the server stopped"
+                        .into(),
                 );
             }
             let mut game = match phase {

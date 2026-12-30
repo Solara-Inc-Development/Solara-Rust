@@ -1,5 +1,6 @@
 // The Horizon server panel (docs/server.md, section 6). It polls the control API once a second through the
-// panel's session, sent in the X-Horizon-Session header; every request carries the X-Horizon header too. Text from the server is only ever set with
+// panel's session, sent in the X-Solara-Session header (X-Horizon-Session accepted for compat);
+// every request carries X-Solara: 1 (X-Horizon: 1 accepted for compat). Text from the server is only ever set with
 // textContent, never as HTML.
 "use strict";
 
@@ -40,7 +41,7 @@ function dropSession() {
 }
 
 function headers(extra) {
-  return { "X-Horizon": "1", ...(session ? { "X-Horizon-Session": session } : {}), ...extra };
+  return { "X-Solara": "1", ...(session ? { "X-Solara-Session": session } : {}), ...extra };
 }
 
 async function api(method, path, body) {

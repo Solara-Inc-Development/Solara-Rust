@@ -25,7 +25,22 @@ use std::{
 };
 
 /// The header that carries the session on every request the page makes.
-const SESSION_HEADER: &str = "x-horizon-session";
+const SESSION_HEADER: &str = "x-solara-session";
+/// Legacy session header kept during the X-Horizon -> X-Solara transition.
+const LEGACY_SESSION_HEADER: &str = "x-horizon-session";
+/// CSRF header sent by Solara-Rust's panel (and legacy X-Horizon accepted during transition).
+const CSRF_HEADER: &str = "x-solara";
+const LEGACY_CSRF_HEADER: &str = "x-horizon";
+
+fn session_header(request: &Request) -> Option<&str> {
+    request
+        .header(SESSION_HEADER)
+        .or_else(|| request.header(LEGACY_SESSION_HEADER))
+}
+
+fn has_csrf_header(request: &Request) -> bool {
+    request.header(CSRF_HEADER) == Some("1") || request.header(LEGACY_CSRF_HEADER) == Some("1")
+}
 /// How long a login link works.
 const LINK_LIFE: Duration = Duration::from_secs(600);
 /// Failed logins allowed per minute before the panel refuses them for a while.
@@ -151,13 +166,11 @@ impl Auth {
     }
 
     fn signed_in(&mut self, request: &Request) -> bool {
-        request
-            .header(SESSION_HEADER)
-            .is_some_and(|s| self.use_session(s, Instant::now()))
+        session_header(request).is_some_and(|s| self.use_session(s, Instant::now()))
     }
 
     fn sign_out(&mut self, request: &Request) {
-        if let Some(s) = request.header(SESSION_HEADER) {
+        if let Some(s) = session_header(request) {
             self.sessions.retain(|t| !api::same_token(&t.token, s));
         }
     }
@@ -194,7 +207,7 @@ fn reachable(address: SocketAddr) -> SocketAddr {
 
 fn page_error(status: u16, message: &str) -> Response {
     let body = format!(
-        "<!doctype html><meta charset=utf-8><title>Horizon server</title>\
+        "<!doctype html><meta charset=utf-8><title>Solara-Rust server</title>\
          <link rel=stylesheet href=/panel.css><main class=message><p>{}</p></main>",
         message
             .replace('&', "&amp;")
@@ -311,8 +324,8 @@ fn handle(shared: &Arc<Shared>, address: SocketAddr, request: &Request) -> Respo
         }
         _ => {}
     }
-    if method != "GET" && request.header("x-horizon") != Some("1") {
-        return Response::error(403, "missing the X-Horizon header");
+    if method != "GET" && !has_csrf_header(request) {
+        return Response::error(403, "missing the X-Solara header");
     }
     if (method, path) == ("POST", "/logout") {
         shared.panel.lock().unwrap().sign_out(request);
@@ -456,7 +469,7 @@ mod tests {
             query: String::new(),
             headers: vec![
                 ("Host".into(), address.to_string()),
-                ("X-Horizon".into(), "1".into()),
+                ("X-Solara".into(), "1".into()),
             ],
             body: br#"{"action":"allow","id":"audit"}"#.to_vec(),
         };
@@ -490,7 +503,7 @@ mod tests {
             query: String::new(),
             headers: vec![
                 ("Host".into(), local.to_string()),
-                ("X-Horizon".into(), "1".into()),
+                ("X-Solara".into(), "1".into()),
                 (SESSION_HEADER.into(), session),
             ],
             // Only a local request should reach the review body parser.
@@ -683,6 +696,46 @@ mod tests {
         assert!(get(&path, "").0.starts_with("HTTP/1.1 200"));
         assert!(get("/login?code=nope", "").0.starts_with("HTTP/1.1 429"));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn panel_dual_accepts_x_solara_and_legacy_x_horizon_headers() {
+        let shared = Shared::with_install(std::path::Path::new("."), None);
+        let session = shared.panel.lock().unwrap().open_session(Instant::now());
+        let local: SocketAddr = "127.0.0.1:8130".parse().unwrap();
+        let make = |csrf: Option<(&str, &str)>, sess_name: &str| {
+            let mut headers = vec![
+                ("Host".into(), local.to_string()),
+                (sess_name.into(), session.clone()),
+            ];
+            if let Some((k, v)) = csrf {
+                headers.push((k.into(), v.into()));
+            }
+            Request {
+                method: "POST".into(),
+                path: "/api/v1/panel/login".into(),
+                query: String::new(),
+                headers,
+                body: Vec::new(),
+            }
+        };
+        // Missing CSRF header is refused with 403 ("missing the X-Solara header").
+        let missing = handle(&shared, local, &make(None, SESSION_HEADER));
+        assert_eq!(missing.status, 403);
+        assert!(missing.body.contains("X-Solara"));
+        // Both X-Solara and legacy X-Horizon pass CSRF and reach the signed-in route check.
+        for (csrf, sess) in [
+            (("X-Solara", "1"), "X-Solara-Session"),
+            (("X-Horizon", "1"), "X-Horizon-Session"),
+        ] {
+            let resp = handle(&shared, local, &make(Some(csrf), sess));
+            assert_eq!(resp.status, 403);
+            assert!(
+                resp.body.contains("login links come from"),
+                "unexpected body for {csrf:?}/{sess}: {}",
+                resp.body
+            );
+        }
     }
 
     #[test]

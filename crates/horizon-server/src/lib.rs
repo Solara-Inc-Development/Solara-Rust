@@ -1,4 +1,4 @@
-//! `horizon-server`: host a Horizon server (docs/server.md). It keeps the server's settings in `server.toml`,
+//! `horizon-server`: host a Solara-Rust server (docs/server.md). It keeps the server's settings in `server.toml`,
 //! runs the game headless as the engine, and manages the vanilla files around it.
 
 mod admin;
@@ -46,7 +46,7 @@ const VERSION: &str = match option_env!("HORIZON_VERSION") {
 };
 
 const HELP: &str = "\
-horizon-server: host a Horizon (Minecraft Java Edition 26.4.1) server
+horizon-server: host a Solara-Rust (Minecraft Java Edition 26.4.1) server
 
 Usage: horizon-server [--dir DIR] [--backups-path DIR] <command>
 
@@ -88,7 +88,7 @@ Usage: horizon-server [--dir DIR] [--backups-path DIR] <command>
   panel       A one-time login link for the web panel ([panel] in server.toml; 127.0.0.1:8130 by
               default)
   update [--check [--json]] [--version TAG] [--timeout SECONDS]
-              Install the newest release in Horizon's signed list, back up the world and restart on
+              Install the newest release in Solara-Rust's signed list, back up the world and restart on
               it; goes back by itself if the game isn't up within the timeout (300 s).
               --archive FILE --version NAME installs an archive you have, unverified
   rollback    Back to the release used before the update
@@ -134,6 +134,11 @@ Usage: horizon-server [--dir DIR] [--backups-path DIR] <command>
 
 Settings live in server.toml; the server writes server.properties from it before every start.
 ";
+
+/// Solara-Rust's dedicated server supervisor facade.
+pub mod solara_server {
+    pub use super::main;
+}
 
 /// Run the server CLI with the process's arguments.
 pub fn main() -> ExitCode {
