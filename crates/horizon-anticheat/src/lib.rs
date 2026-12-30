@@ -39,6 +39,20 @@ pub use fp_guard::{
 pub use messages::{EnglishCatalog, MessageCatalog, MessageKey};
 pub use recorder::RecorderConfig;
 
+/// Solara-Rust's server anticheat facade.
+pub mod solara_anticheat {
+    pub use super::{
+        Actions, AlertDecision, AnticheatHook, BreakerTrip, BudgetConfig, CHECKS, Case, CaseLabel,
+        CaseStore, Check, CheckEvidence, CheckFamily, CheckMode, CircuitBreaker,
+        CircuitBreakerConfig, Config, EnglishCatalog, ExportConfig, ExportEnvelope, ExportEvent,
+        Exporter, FlagContext, FlagReport, GraceConfig, GraceReason, GraceState, HistoryRing,
+        HistorySample, JitterConfig, LabelDecision, MessageCatalog, MessageKey, Player,
+        PlayerProfile, PunishmentConfig, RecommendedAction, RecorderConfig, RuledOutFactors,
+        Severity, SignalKind, SkipMetrics, Verdict, autoclicker, cases, combat, export, fp_guard,
+        inventory, messages, packets, recorder, rotation, shadow, timer, unix_ms, world,
+    };
+}
+
 #[cfg(test)]
 mod fuzz_tests;
 
