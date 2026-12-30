@@ -18,6 +18,11 @@ pub static RUNNER: PregenRunner = PregenRunner;
 
 pub struct PregenRunner;
 
+/// Solara-Rust's `/pregen` task runner facade.
+pub mod solara_pregen {
+    pub use super::{PregenRunner, RUNNER, register};
+}
+
 /// Registers the `/pregen` task runner with `horizon-hooks`.
 pub fn register() -> Result<(), TooLate> {
     horizon_hooks::pregen::register(&RUNNER)
@@ -167,7 +172,7 @@ impl Task for PregenTask {
             let row = host.first_row();
             let stall = host.unstick_row(&row);
             host.warn(&format!(
-                "Horizon: pregeneration waits on row {:?}: {} not loaded, {} being lit, \
+                "Solara-Rust: pregeneration waits on row {:?}: {} not loaded, {} being lit, \
                  {} unlit with no light job (queued again), {} not post-processed; {}",
                 row.first(),
                 stall.missing,
