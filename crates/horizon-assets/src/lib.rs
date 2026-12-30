@@ -19,3 +19,13 @@ pub mod resource_source;
 pub mod zip;
 
 pub use json::DecodeError;
+
+/// Solara-Rust's resource, model, blockstate, and pack-source decoding facade.
+pub mod solara_assets {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub use super::zip;
+    pub use super::{
+        DecodeError, animation, bake, blockstate, component_codec, item_bake, item_model, math,
+        model, model_loaders, obj, palette, resolve, resource_source,
+    };
+}
