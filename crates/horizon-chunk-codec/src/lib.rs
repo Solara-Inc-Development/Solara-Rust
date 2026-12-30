@@ -262,3 +262,44 @@ fn native_payload(record: &[u8]) -> io::Result<Cow<'_, [u8]>> {
 
 #[cfg(all(test, feature = "chunk"))]
 mod tests;
+
+/// Solara-Rust's chunk record codec facade.
+pub mod solara_chunk_codec {
+    #[cfg(feature = "chunk")]
+    pub use super::{
+        BlockMap, ChunkCodec, DeltaCodec, DurableLoad, MAX_MAP_BYTES, NameMap, PreparedSave,
+        SavePlan, SaveRecord, TableResolver, TableSnapshots, encode_entity_tag, table_snapshots,
+    };
+    pub use super::{
+        Codec, encode_tag, is_native_record, read_tag, read_tag_for_position, read_tag_with_delta,
+    };
+}
+
+#[cfg(test)]
+mod solara_codec_tests {
+    use super::*;
+    use horizon_core::nbt::{Compound, Tag};
+
+    #[test]
+    fn nbt_codec_round_trip_and_corruption_rejected() {
+        let named = NamedTag {
+            name: "".into(),
+            tag: Tag::Compound(Compound::from([
+                ("xPos".into(), Tag::Int(-3)),
+                ("zPos".into(), Tag::Int(7)),
+            ])),
+        };
+        for codec in [Codec::None, Codec::Lz4, Codec::Zstd { level: 1 }] {
+            let encoded = encode_tag(&named, codec).unwrap();
+            let decoded = read_tag_for_position(&encoded, None, -3, 7).unwrap();
+            assert_eq!(decoded, named);
+            assert!(read_tag_for_position(&encoded, None, 0, 7).is_err());
+
+            let mut flipped = encoded.clone();
+            flipped[0] ^= 0xFF;
+            assert!(read_tag(&flipped).is_err());
+        }
+        assert!(read_tag(&[]).is_err());
+        assert!(read_tag(&[0x23, 0x00]).is_err());
+    }
+}
