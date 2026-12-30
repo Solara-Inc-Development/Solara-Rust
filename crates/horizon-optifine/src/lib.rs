@@ -38,3 +38,12 @@ pub use properties::Properties;
 
 #[cfg(test)]
 mod resource_tests;
+
+/// Solara-Rust's OptiFine/CTM/CEM resource-pack format facade.
+pub mod solara_optifine {
+    pub use super::{
+        BlockMatch, IdList, Name, Properties, RangeList, better_grass, blink, cem, cit, color, ctm,
+        emissive, fusion, lightmap, matchers, mob_textures, paths, properties, properties_files,
+        properties_files_in, random, random_textures, resolve, sky, valid,
+    };
+}
