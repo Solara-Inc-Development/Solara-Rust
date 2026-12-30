@@ -325,6 +325,15 @@ fn error(id: Value, code: i64, message: String, data: Option<Value>) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "error": error })
 }
 
+/// Solara-Rust's Model Context Protocol (MCP) JSON-RPC facade.
+pub mod solara_mcp {
+    pub use super::{
+        CACHE_SCOPE, CLIENT_CAPABILITIES_KEY, DISCOVER_TTL_MS, LEGACY, LEGACY_VERSIONS,
+        LIST_TTL_MS, MODERN, SERVER_INFO_KEY, Server, UNSUPPORTED_PROTOCOL_VERSION,
+        UNTRUSTED_NOTICE, VERSION_KEY, VERSIONS, mark_untrusted, negotiate_legacy,
+    };
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
