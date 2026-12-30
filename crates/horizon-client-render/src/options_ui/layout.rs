@@ -135,9 +135,8 @@ impl OptionsUi {
                 let entries = [
                     ("options.skinCustomisation", Some(Page::Skin)),
                     ("options.sounds", Some(Page::Sound)),
-                    // Video Settings... opens Horizon's graphics screen, which holds every
-                    // video option, as Sodium's replaces vanilla's.
-                    ("options.video", Some(Page::Graphics)),
+                    // Video Settings... opens vanilla Minecraft's VideoSettingsScreen layout.
+                    ("options.video", Some(Page::Video)),
                     ("options.controls", Some(Page::Controls)),
                     (
                         "options.language",

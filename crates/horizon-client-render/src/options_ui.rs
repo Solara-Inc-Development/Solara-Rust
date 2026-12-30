@@ -5858,9 +5858,9 @@ mod tests {
             vec![Event::ButtonClick, Event::OpenModFolder]
         );
         // Config does nothing until a native mod with settings is picked from the list
-        // (Horizon, Minecraft, then Native).
+        // (Minecraft, Native, then Solara-Rust).
         assert!(click(&mut ui, &mut s, 397.0, 192.0).is_empty());
-        assert!(click(&mut ui, &mut s, 61.0, 104.0).is_empty());
+        assert!(click(&mut ui, &mut s, 61.0, 76.0).is_empty());
         let events = click(&mut ui, &mut s, 397.0, 192.0);
         // Its labels were made with the list, maybe in another language.
         assert_eq!(events, vec![Event::ButtonClick, Event::NativeSettings(0)]);
@@ -9121,8 +9121,7 @@ mod tests {
                     // Benchmark actions and measurements are not settings.
                     Item::Benchmark(_) => continue,
                 };
-                graphics_rows.insert(id.clone());
-                put(id, "Graphics");
+                graphics_rows.insert(id);
             }
         }
         for &opt in crate::pvp::Opt::ALL {
@@ -9165,7 +9164,7 @@ mod tests {
         }
         // Vanilla's own: the same option on two of its screens.
         let vanilla_repeats: BTreeMap<&str, &[&str]> = [
-            ("MenuBlur", &["Accessibility", "Graphics"][..]),
+            ("MenuBlur", &["Accessibility", "Video"][..]),
             ("ShowSubtitles", &["Accessibility", "Sound"][..]),
             ("Narrator", &["Accessibility", "Chat"][..]),
             ("ChatOpacity", &["Accessibility", "Chat"][..]),
@@ -9194,8 +9193,8 @@ mod tests {
             "{ways_in:?}"
         );
         assert!(
-            !seen.contains("Video"),
-            "vanilla's own layout has no way in"
+            seen.contains("Video"),
+            "Video Settings opens vanilla's VideoSettingsScreen"
         );
         // Every row of vanilla's Video Settings is on the graphics screen.
         ui.stack = vec![Page::Video];
@@ -9249,8 +9248,8 @@ mod tests {
             &main[main.len() - 3..],
             [Page::Horizon, Page::Mods, Page::Credits]
         );
-        // Video Settings... is the graphics screen, as Sodium's.
-        assert!(main.contains(&Page::Graphics) && !main.contains(&Page::Video));
+        // Video Settings... opens vanilla's VideoSettingsScreen layout (`Page::Video`).
+        assert!(main.contains(&Page::Video) && !main.contains(&Page::Graphics));
         ui.push(Page::Horizon);
         assert_eq!(
             pushes(&mut ui),

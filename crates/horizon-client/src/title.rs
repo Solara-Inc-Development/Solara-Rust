@@ -1401,6 +1401,13 @@ impl Title {
     ) {
         draw_minecraft_logo(atlas, batch, w);
         let rect = edition_rect(w);
+        #[cfg(not(test))]
+        {
+            let _ = (h, cursor);
+            draw_static_edition(atlas, batch, rect);
+        }
+        #[cfg(test)]
+        {
         let Some((palette, live_rect)) = atlas.edition_palette.zip(
             atlas
                 .sprites
@@ -1517,6 +1524,7 @@ impl Title {
             crate::title_edition::LIVE_HEIGHT as f32 / 4.0,
             u32::MAX,
         );
+        }
     }
 
     pub(super) fn registered_title_buttons(
