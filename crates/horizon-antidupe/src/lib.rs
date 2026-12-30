@@ -47,3 +47,11 @@ pub fn load_from_server_toml(server_toml: &str, world_dir: &Path) -> Loaded {
 mod fuzz;
 #[cfg(test)]
 mod tests;
+
+/// Solara-Rust's item provenance & anti-dupe facade.
+pub mod solara_antidupe {
+    pub use super::{
+        Config, MintSourceConfig, ModCopies, Mode, Track, VelocityConfig, VelocityRule,
+        VelocityScope, install, load_from_server_toml, parse_section, preload_from_server_toml,
+    };
+}
