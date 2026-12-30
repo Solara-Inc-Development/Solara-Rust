@@ -2516,13 +2516,14 @@ mod tests {
         press(&mut ui, &mut s, (gamma[0] + 4.0, gamma[1] + 4.0));
         assert!(ui.changes_value());
         let before = ui.scroll_amount();
-        ui.scroll(&s, SIZE, -1.0);
-        assert_eq!(ui.scroll_amount(), before + 18.0);
-        assert_eq!(s.gamma, 0.25);
         let cols = Columns::of(SIZE.0, SIZE.1);
         let (_, content) = ui.lines_at(&s, SIZE);
+        let max_scroll = (content - (cols.bottom - cols.top)).max(0.0);
+        ui.scroll(&s, SIZE, -1.0);
+        assert_eq!(ui.scroll_amount(), (before + 18.0).min(max_scroll));
+        assert_eq!(s.gamma, 0.25);
         ui.scroll(&s, SIZE, -1000.0);
-        assert_eq!(ui.scroll_amount(), content - (cols.bottom - cols.top));
+        assert_eq!(ui.scroll_amount(), max_scroll);
         ui.scroll(&s, SIZE, 1000.0);
         assert_eq!(ui.scroll_amount(), 0.0);
     }
@@ -2747,11 +2748,8 @@ mod tests {
         assert_eq!(item.label(&s, &NONE).plain(), "LOD Distance: Off");
         assert_eq!(item.slider(&s), Some(0.0));
         let items: Vec<_> = items().into_iter().map(|(_, i)| i).collect();
-        let render = items
-            .iter()
-            .position(|i| *i == Item::Vanilla(Opt::RenderDistance))
-            .unwrap();
-        assert_eq!(items[render + 1], item);
+        // Distant Terrain LOD UI is hidden from Video Settings while the setting remains valid.
+        assert!(!items.contains(&item));
         // Every stop is reachable and reads back as the same position.
         for (i, &distance) in LOD_STEPS.iter().enumerate() {
             let at = i as f32 / (LOD_STEPS.len() - 1) as f32;
@@ -3796,7 +3794,7 @@ mod tests {
         };
         lang::scoped(lang::Language::load(&[], "en_us"), || {
             let normal = strip(48, 0);
-            assert!(normal.starts_with("Full-detail terrain range."));
+            assert!(normal.starts_with("Full-detail terrain render distance."));
             let warning = strip(49, 0);
             assert!(warning.contains("~2 GB"), "{warning}");
             assert!(warning.contains("LOD Distance"), "{warning}");

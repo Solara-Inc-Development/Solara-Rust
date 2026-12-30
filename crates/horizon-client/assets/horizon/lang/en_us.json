@@ -1506,5 +1506,6 @@
   "Timed out (skipped)": "Timed out (skipped)",
   "Interrupted (skipped)": "Interrupted (skipped)",
   "Unavailable or incomplete": "Unavailable or incomplete",
-  "Solara-Rust switched to OpenGL after graphics crashes.": "Solara-Rust switched to OpenGL after graphics crashes."
+  "Solara-Rust switched to OpenGL after graphics crashes.": "Solara-Rust switched to OpenGL after graphics crashes.",
+  "Full-detail terrain render distance.": "Full-detail terrain render distance."
 }
