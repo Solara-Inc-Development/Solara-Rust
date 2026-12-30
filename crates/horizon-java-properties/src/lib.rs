@@ -413,9 +413,39 @@ pub fn date_string(millis: i64) -> String {
     )
 }
 
+/// Solara-Rust's facade for strict `java.util.Properties` parsing and writing.
+pub mod solara_java_properties {
+    pub use super::{
+        Malformed, Properties, civil_from_days, date_string, days_from_civil, line_separator,
+        now_millis,
+    };
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejects_malformed_unicode_escapes_and_reports_line_numbers() {
+        assert_eq!(
+            Properties::load_file_locating(b"a=1\nb=\\u12\n"),
+            Err((Malformed, 2))
+        );
+        assert_eq!(
+            Properties::load_file_locating(b"a=\\uZZZZ\n"),
+            Err((Malformed, 1))
+        );
+        assert_eq!(
+            Properties::load_file_locating(b"a=1\\\n2\nb=\\u00GG\n"),
+            Err((Malformed, 3))
+        );
+    }
+
+    #[test]
+    fn latin1_fallback_handles_non_utf8_bytes() {
+        let p = Properties::load_file(b"motd=caf\xe9\n").unwrap();
+        assert_eq!(p.get("motd"), Some("café"));
+    }
     fn load(s: &str) -> Properties {
         Properties::load(&s.chars().collect::<Vec<_>>()).unwrap()
     }

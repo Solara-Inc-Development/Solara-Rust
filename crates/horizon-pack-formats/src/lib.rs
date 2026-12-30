@@ -7,3 +7,8 @@
 pub mod pack_formats;
 
 pub use pack_formats::install;
+
+/// Solara-Rust's facade for non-vanilla resource pack format hooks (OptiFine/Polytone).
+pub mod solara_pack_formats {
+    pub use super::{install, pack_formats};
+}
