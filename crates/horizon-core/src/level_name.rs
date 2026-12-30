@@ -58,33 +58,39 @@ impl LevelName {
     };
 
     /// The name `name`, interned the first time it is met. The three vanilla names take no lock.
-    pub fn new(name: &str) -> Self {
+    /// Returns `None` only if more than `u32::MAX` unique level names have been interned.
+    pub fn try_new(name: &str) -> Option<Self> {
         match name {
-            "minecraft:overworld" => return Self::OVERWORLD,
-            "minecraft:the_nether" => return Self::NETHER,
-            "minecraft:the_end" => return Self::END,
+            "minecraft:overworld" => return Some(Self::OVERWORLD),
+            "minecraft:the_nether" => return Some(Self::NETHER),
+            "minecraft:the_end" => return Some(Self::END),
             _ => {}
         }
         let read = TABLE.read().unwrap_or_else(|e| e.into_inner());
         if let Some(&id) = read.ids.get(name) {
-            return Self {
+            return Some(Self {
                 id,
                 name: read.names[id as usize],
-            };
+            });
         }
         drop(read);
         let mut table = TABLE.write().unwrap_or_else(|e| e.into_inner());
         if let Some(&id) = table.ids.get(name) {
-            return Self {
+            return Some(Self {
                 id,
                 name: table.names[id as usize],
-            };
+            });
         }
-        let id = u32::try_from(table.names.len()).expect("fewer than 2^32 level names");
+        let id = u32::try_from(table.names.len()).ok()?;
         let leaked: &'static str = Box::leak(name.to_owned().into_boxed_str());
         table.names.push(leaked);
         table.ids.insert(leaked, id);
-        Self { id, name: leaked }
+        Some(Self { id, name: leaked })
+    }
+
+    /// The name `name`, interned the first time it is met. The three vanilla names take no lock.
+    pub fn new(name: &str) -> Self {
+        Self::try_new(name).expect("fewer than 2^32 level names")
     }
 
     /// The name's id: the same for every copy of the same text in this process, and 0, 1 and 2

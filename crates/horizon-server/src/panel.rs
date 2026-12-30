@@ -40,11 +40,11 @@ const PAGE: &str = include_str!("../panel/index.html");
 const SCRIPT: &str = include_str!("../panel/panel.js");
 const STYLE: &str = include_str!("../panel/panel.css");
 
-/// The mark the panel uses, from horizon-theme. System UI fonts are used (zero bundled Horizon TTFs).
+/// The mark the panel uses, from horizon-theme. System UI fonts are used (zero bundled TTFs).
 const ASSETS: [(&str, &str, &[u8]); 1] = [(
     "/mark.png",
     "image/png",
-    include_bytes!("../../horizon-theme/icons/horizon-64.png"),
+    include_bytes!("../../horizon-theme/icons/solara-64.png"),
 )];
 
 /// A file built into the binary, written after the head.

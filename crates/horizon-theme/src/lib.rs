@@ -10,16 +10,26 @@ use std::time::Duration;
 pub mod bitmap_font;
 pub const FONT: &str = "system-ui";
 pub const MONO: &str = "ui-monospace";
-pub mod glass;
-pub mod night;
 
 pub const PIXEL: &str = "Solara Pixel";
 
-/// The glass look's icons: Hugeicons' free set (MIT, `icons/glass/LICENSE-hugeicons.txt`), the
-/// ones the mockup uses, 24 unit outlines stroked 1.6 in `currentColor`, by Hugeicons' name
-/// (`"folder-01"`, `"more-vertical"`…). `github` is GitHub's mark, drawn for Horizon (filled,
-/// its cat cut out by a mask), beside the links to GitHub Sponsors. `sparkles` (Home's What's
-/// new) is drawn for Horizon in the same 1.6 stroke.
+/// Solara-Rust's clean-room theme facade.
+pub mod solara_theme {
+    pub use super::{
+        BACKDROP_MUTED, BLOCK_BEVEL, BLOCK_LIP, BLOCK_OUTLINE, BLOCKS_DARK, BLOCKS_LIGHT,
+        BRIGHT_BACKDROP, Blocks, CONTROL, CONTROL_LARGE, DARK, DISABLED, ENTER, FIELD, FONT,
+        GUTTER, GUTTER_NARROW, HOME_VEIL, ICON_PNG, INDEX, LIGHT, MEASURE, MONO, MOTION, MOVE,
+        Motion, PIXEL, PLATE_BLEED, PRESSED, Palette, QUICK, RADIUS, RADIUS_PILL, RADIUS_PLATE,
+        RISE, ROW, ROW_WEB, RULE, SEGMENT, SPACE, STAGGER, Step, TILE_SHADES, TILE_TEXEL,
+        TILE_TEXELS, TYPE, VEIL, Web, bezier, bitmap_font, contrast, css, ease_out_cubic,
+        ease_out_quint, glass_icons, icons,
+    };
+}
+
+/// The panel's outline icons: Hugeicons' free set (MIT, `icons/glass/LICENSE-hugeicons.txt`),
+/// 24 unit outlines stroked 1.6 in `currentColor`, by Hugeicons' name
+/// (`"folder-01"`, `"more-vertical"`…). `github` is GitHub's mark (filled,
+/// its cat cut out by a mask). `sparkles` is drawn in the same 1.6 stroke.
 pub mod glass_icons {
     macro_rules! icons {
         ($($name:literal),* $(,)?) => {
@@ -126,7 +136,7 @@ pub mod icons {
         "search",
         "server",
         "sliders",
-        // Not Pixelarticons': drawn for Horizon's ratings, in the same 2-unit grid.
+        // Not Pixelarticons': drawn in the same 2-unit grid.
         "star",
         "terminal",
         "trash",
@@ -140,9 +150,9 @@ pub mod icons {
     }
 }
 
-/// Horizon's icon at 64 px (PNG), for window title bars and task bars at run time. Rendered from
+/// Solara-Rust's icon at 64 px (PNG), for window title bars and task bars at run time. Rendered from
 /// `docs/media/brand/icon.svg` by `cargo run -p xtask -- icons`.
-pub const ICON_PNG: &[u8] = include_bytes!("../icons/horizon-64.png");
+pub const ICON_PNG: &[u8] = include_bytes!("../icons/solara-64.png");
 
 /// How a type step sizes on the web.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -601,10 +611,6 @@ pub fn css() -> String {
             "  color-scheme: {};",
             if p.dark { "dark" } else { "light" }
         );
-        // The launcher's night look, for pages that wear it.
-        s.push_str(&if p.dark { night::NIGHT } else { night::DAWN }.css());
-        // The launcher's glass look, the same in both appearances.
-        s.push_str(&glass::Glass::default_look().css());
     };
     s.push_str(
         "/* Generated from crates/horizon-theme by `cargo run -p xtask -- tokens`; do not edit.\n   \
@@ -613,10 +619,7 @@ pub fn css() -> String {
     colors(&mut s, &BLOCKS_LIGHT);
     let _ = writeln!(
         s,
-        "  --font: \"{FONT}\", ui-sans-serif, system-ui, sans-serif;\n  --mono: \"{MONO}\", ui-monospace, monospace;\n  --pixel: \"{PIXEL}\", \"{FONT}\", ui-sans-serif, sans-serif;\n  --night-font: \"{}\", \"{FONT}\", ui-sans-serif, sans-serif;\n  --night-display-font: \"{}\", \"{}\", ui-sans-serif, sans-serif;",
-        night::FONT,
-        night::DISPLAY_FONT,
-        night::FONT
+        "  --font: \"{FONT}\", ui-sans-serif, system-ui, sans-serif;\n  --mono: \"{MONO}\", ui-monospace, monospace;\n  --pixel: \"{PIXEL}\", \"{FONT}\", ui-sans-serif, sans-serif;"
     );
     for (name, v) in [
         ("block-outline", BLOCK_OUTLINE),
@@ -625,7 +628,7 @@ pub fn css() -> String {
     ] {
         let _ = writeln!(s, "  --{name}: {}px;", num(v));
     }
-    for step in TYPE.iter().chain(&night::TYPE) {
+    for step in TYPE.iter() {
         let size = match step.web {
             Web::Fixed => format!("{}px", num(step.px)),
             Web::Fluid(min, max) => format!(
@@ -661,9 +664,6 @@ pub fn css() -> String {
         ("index", INDEX),
         ("plate-bleed", PLATE_BLEED),
         ("rise", RISE),
-        ("night-pixel-corner", night::PIXEL_CORNER),
-        ("night-radius-control", night::RADIUS_CONTROL),
-        ("night-play", night::PLAY),
     ] {
         let _ = writeln!(s, "  --{name}: {}px;", num(v));
     }
@@ -738,12 +738,7 @@ mod tests {
     /// main action's label too, and the focus ring (the accent) reaches 3:1 (WCAG 1.4.11).
     #[test]
     fn blocks_text_meets_wcag_aa_in_both_appearances() {
-        for p in [
-            BLOCKS_DARK,
-            BLOCKS_LIGHT,
-            night::NIGHT.blocks(),
-            night::DAWN.blocks(),
-        ] {
+        for p in [BLOCKS_DARK, BLOCKS_LIGHT] {
             let theme = if p.dark { "dark" } else { "light" };
             let backgrounds = [
                 ("page", p.page),

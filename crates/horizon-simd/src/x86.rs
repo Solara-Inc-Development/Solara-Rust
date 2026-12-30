@@ -25,7 +25,7 @@ use crate::{Isa, Simd, WithSimd, private};
 #[inline(always)]
 pub(crate) fn prefetch(at: *const u8) {
     // SAFETY: a prefetch is a hint that reads nothing and cannot fault, whatever the address;
-    // SSE is part of every x86 target Horizon builds for.
+    // SSE is part of every x86 target Solara-Rust builds for.
     unsafe { _mm_prefetch::<_MM_HINT_T0>(at.cast()) }
 }
 

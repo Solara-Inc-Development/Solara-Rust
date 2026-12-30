@@ -45,6 +45,82 @@ pub mod test_game_dir;
 pub mod unwind;
 pub mod work;
 
+/// Solara-Rust's thread scheduling facade and bounded pool-layout planner.
+pub mod solara_threads {
+    #[cfg(target_os = "linux")]
+    pub use super::isolate_audio_thread;
+    pub use super::{
+        alloc_count, allocator_stats, available_parallelism, behind_server, catch_stop_signals,
+        chunk_decoder_current, default_workers, far_terrain_behind, far_terrain_current,
+        far_thread_cap, favour_current, idle_current, jobs, memory_budget, process_memory,
+        put_helpers_behind, server_core, sizing, sleep_high_res, stack_dump, stop_requests,
+        unfavour_current, unwind, work, worker_count,
+    };
+
+    /// Bounded thread-pool budget separating network I/O, blocking disk I/O, parallel world /
+    /// meshing workers, far-terrain background workers, and the dedicated audio thread.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct PoolLayout {
+        pub net_io: usize,
+        pub disk_io: usize,
+        pub world_workers: usize,
+        pub far_workers: usize,
+        pub audio: usize,
+    }
+
+    impl PoolLayout {
+        /// Computes a bounded, non-zero layout from the available worker budget and optional
+        /// far-terrain cap.
+        pub fn from_budget(total_workers: usize, far_cap: Option<usize>) -> Self {
+            let total = total_workers.max(1);
+            let net_io = (total / 4).clamp(1, 4);
+            let disk_io = (total / 4).clamp(1, 4);
+            let world_workers = total.saturating_sub(1).max(1);
+            let raw_far = (total / 3).max(1);
+            let far_workers = far_cap.map_or(raw_far, |cap| raw_far.min(cap.max(1)));
+            Self {
+                net_io,
+                disk_io,
+                world_workers,
+                far_workers,
+                audio: 1,
+            }
+        }
+
+        /// Computes the layout for the current host process.
+        pub fn detect() -> Self {
+            Self::from_budget(worker_count(), far_thread_cap())
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn pool_layout_stays_bounded_and_separates_subsystems() {
+            let small = PoolLayout::from_budget(1, None);
+            assert_eq!(small.net_io, 1);
+            assert_eq!(small.disk_io, 1);
+            assert_eq!(small.world_workers, 1);
+            assert_eq!(small.far_workers, 1);
+            assert_eq!(small.audio, 1);
+
+            let desktop = PoolLayout::from_budget(16, Some(2));
+            assert_eq!(desktop.net_io, 4);
+            assert_eq!(desktop.disk_io, 4);
+            assert_eq!(desktop.world_workers, 15);
+            assert_eq!(desktop.far_workers, 2);
+            assert_eq!(desktop.audio, 1);
+
+            let huge = PoolLayout::from_budget(128, None);
+            assert_eq!(huge.net_io, 4);
+            assert_eq!(huge.disk_io, 4);
+            assert_eq!(huge.audio, 1);
+        }
+    }
+}
+
 use std::sync::{
     OnceLock,
     atomic::{AtomicBool, Ordering},
@@ -1127,7 +1203,7 @@ pub fn release_summary() -> String {
         format!("; silent for two asks: {stale}")
     };
     format!(
-        "Horizon: release ask {ask}, answered by {now} of {watchers} watchers now and {previous} \
+        "Solara-Rust: release ask {ask}, answered by {now} of {watchers} watchers now and {previous} \
          within a poll{stale}; commit {:.0} MB (peak {:.0} MB), {allocator}",
         commit as f64 / MB,
         peak as f64 / MB,

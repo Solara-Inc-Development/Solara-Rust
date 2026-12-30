@@ -8,7 +8,7 @@
 //! says how often the machine slept: no tick of a 1 Hz thread lasts [`SLEEP_GAP`], so a larger gap
 //! between two of them is a suspend the game slept through (#18240).
 //!
-//! Nothing here decides anything. Horizon's Battery Mode stays the player's own setting
+//! Nothing here decides anything. Solara-Rust's Battery Mode stays the player's own setting
 //! (`horizon_client_render::graphics::Graphics::battery`); this channel only says what the OS is
 //! doing, so the game can tell the player instead of leaving them to guess.
 

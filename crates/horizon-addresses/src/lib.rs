@@ -2,8 +2,8 @@
 //! (docs/layers.md#built-in-addresses). `tools/check_addresses.py` keeps new ones from going
 //! anywhere else.
 //!
-//! This is a Horizon-layer crate: the engine and the platform never depend on it. Platform code
-//! that talks to a service gets the address passed in from a Horizon crate.
+//! This is a Solara-layer crate: the engine and the platform never depend on it. Platform code
+//! that talks to a service gets the address passed in from a Solara crate.
 
 /// Solara-Rust's official survival server (SMP), offered once at the top of the server list by the
 /// game and the launcher.
@@ -114,3 +114,101 @@ pub const HORIZON_MIXINS_SOURCE: &str = "https://rust.solara-inc.in/mixins/tar.g
 
 /// Mod SDK downloads (`HORIZON_SDK_BASE` overrides it).
 pub const SDK_RELEASES: &str = "https://rust.solara-inc.in/sdk/download";
+
+/// Solara-Rust's typed facade over the single source of truth in this crate.
+pub mod solara_addresses {
+    pub use super::{
+        CARGO_CRATES_IO_SOURCE, COMMUNITY_DISCORD, COSMETICS_API, CURSEFORGE, DIST_BASES,
+        FRIENDS_HELP, GITHUB_RAW_REPO_PREFIX, GITHUB_REPO_PREFIX, GITLAB_REPO_PREFIX,
+        HORIZON_GITHUB_REPO, HORIZON_MIXINS_SOURCE, HOSTING_PARTNER, ISSUES, LAUNCHER_ABOUT,
+        LAUNCHER_DOWNLOAD, LAUNCHER_README, MICROSOFT_FAMILY, MINECRAFT_ISSUES, MINECRAFT_WEBSITE,
+        MODPACK_DOWNLOAD_HOSTS, MODRINTH_API, MODRINTH_SITE, OFFICIAL_SERVER,
+        OFFICIAL_SERVER_PREVIOUS, OFFICIAL_SERVER_STATUS, PERF_CAPTURES, PERF_VIEWER, SDK_RELEASES,
+        SHOP, STUN_SERVERS, TELEMETRY, WEBSITE, WITHDRAWN_PARTNER_SERVER,
+    };
+
+    /// Primary Solara-Rust domain serving API, distribution, telemetry, and community endpoints.
+    pub const SOLARA_HOST: &str = "rust.solara-inc.in";
+
+    /// Typed bundle of the core Solara-Rust service endpoints.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct Endpoints {
+        pub official_server: &'static str,
+        pub official_server_status: &'static str,
+        pub website: &'static str,
+        pub launcher_download: &'static str,
+        pub cosmetics_api: &'static str,
+        pub telemetry: &'static str,
+        pub perf_viewer: &'static str,
+        pub perf_captures: &'static str,
+        pub sdk_releases: &'static str,
+        pub dist_bases: &'static [&'static str],
+    }
+
+    /// Returns the built-in Solara-Rust endpoints rooted at [`SOLARA_HOST`].
+    pub const fn endpoints() -> Endpoints {
+        Endpoints {
+            official_server: OFFICIAL_SERVER,
+            official_server_status: OFFICIAL_SERVER_STATUS,
+            website: WEBSITE,
+            launcher_download: LAUNCHER_DOWNLOAD,
+            cosmetics_api: COSMETICS_API,
+            telemetry: TELEMETRY,
+            perf_viewer: PERF_VIEWER,
+            perf_captures: PERF_CAPTURES,
+            sdk_releases: SDK_RELEASES,
+            dist_bases: DIST_BASES,
+        }
+    }
+
+    /// Returns `true` when `url` is an HTTPS URL hosted directly on [`SOLARA_HOST`].
+    pub fn is_solara_endpoint(url: &str) -> bool {
+        url.strip_prefix("https://").is_some_and(|rest| {
+            let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+            let host = authority.split(':').next().unwrap_or("");
+            host.eq_ignore_ascii_case(SOLARA_HOST)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::solara_addresses;
+
+    #[test]
+    fn solara_endpoints_share_single_source_of_truth() {
+        let ep = solara_addresses::endpoints();
+        assert_eq!(ep.official_server, solara_addresses::SOLARA_HOST);
+        assert!(ep.official_server_status.starts_with(ep.official_server));
+        for url in [
+            ep.website,
+            ep.launcher_download,
+            ep.cosmetics_api,
+            ep.telemetry,
+            ep.perf_viewer,
+            ep.perf_captures,
+            ep.sdk_releases,
+        ] {
+            assert!(
+                solara_addresses::is_solara_endpoint(url),
+                "unexpected host in {url}"
+            );
+        }
+        assert!(
+            !ep.dist_bases.is_empty()
+                && ep
+                    .dist_bases
+                    .iter()
+                    .all(|u| solara_addresses::is_solara_endpoint(u))
+        );
+        assert!(!solara_addresses::is_solara_endpoint(
+            "https://evil.example/api"
+        ));
+        assert!(!solara_addresses::is_solara_endpoint(
+            "http://rust.solara-inc.in/api"
+        ));
+        assert!(!solara_addresses::is_solara_endpoint(
+            "https://rust.solara-inc.in.evil.example/"
+        ));
+    }
+}

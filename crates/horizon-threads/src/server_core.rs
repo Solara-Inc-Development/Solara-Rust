@@ -298,7 +298,7 @@ fn take_worker_quota_for(limit: usize) -> Option<WorkerQuota> {
     let cpus = quota_worker_set(&cores, &allowed, limit)?;
     if cpus.len() == 1 {
         eprintln!(
-            "Horizon: ignoring HORIZON_SERVER_QUOTA_CPUS because pinning all region workers to one CPU can delay ticks"
+            "Solara-Rust: ignoring HORIZON_SERVER_QUOTA_CPUS because pinning all region workers to one CPU can delay ticks"
         );
         return None;
     }

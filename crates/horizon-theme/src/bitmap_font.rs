@@ -1,6 +1,6 @@
 //! Clean-room 5x7 pixel bitmap font for pre-resource boot screens and headless PNG rendering.
 //!
-//! Zero external font files, zero allocations, and zero Horizon font dependencies. Once Minecraft
+//! Zero external font files, zero allocations, and zero bundled TTF dependencies. Once Minecraft
 //! resources load, the client always renders overlays and menus with the player's own vanilla font.
 
 /// Width of one glyph cell in font pixels (5 lit columns + 1 column spacing = 6 px advance).

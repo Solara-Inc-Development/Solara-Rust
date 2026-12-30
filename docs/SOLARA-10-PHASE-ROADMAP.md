@@ -14,8 +14,8 @@
 
 | Phase | Focus Area | Crate Count | Approx. LOC | Risk | Status |
 | :---: | :--- | :---: | :---: | :---: | :---: |
-| **1** | Foundation, Branding, System, Platform, SIMD & Threads | `7` | `~106K` | Low | Ready |
-| **2** | Protocol `779`, Asset Preparation & Packaging | `6` | `~132K` | Medium | Planned |
+| **1** | Foundation, Branding, System, Platform, SIMD & Threads | `7` | `~106K` | Low | Done |
+| **2** | Protocol `779`, Asset Preparation & Packaging | `6` | `~132K` | Medium | Ready |
 | **3** | Chunk Storage, Codecs, Items & Command Engine | `5` | `~85K` | Medium | Planned |
 | **4** | World Generation, Simulation & Gameplay Core | `4` | `~344K` | High | Planned |
 | **5** | Dedicated Server, Anti-Cheat, Anti-Dupe & Control CLI | `10` | `~85K` | Medium | Planned |

@@ -4,7 +4,7 @@ version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "The platform's public API: what the Horizon layer and mods may use of the engine (docs/layers.md#platform)"
+description = "The platform's public API: what the Solara layer and mods may use of the engine (docs/layers.md#platform)"
 
 [features]
 # Each part of the engine a Horizon crate may reach, so a crate builds only the engine it uses.

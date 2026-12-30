@@ -3,7 +3,7 @@
 //! # Architecture & Comparison Against Google Highway
 //!
 //! This crate isolates all hardware SIMD `unsafe` intrinsics behind a safe, capability-token API
-//! so Horizon's engine crates (`horizon-core`, `horizon-world`, `horizon-client-render`,
+//! so Solara-Rust's engine crates (`horizon-core`, `horizon-world`, `horizon-client-render`,
 //! `horizon-client`) retain `#![forbid(unsafe_code)]`.
 //!
 //! Key design choices audited against Google Highway (`google/highway`):
@@ -71,6 +71,21 @@ pub use x86::{Avx2Token, Avx512FToken, Sse2Token, Sse41Token};
 /// Environment variable overriding runtime ISA selection (`auto`, `avx512`, `avx2`, `sse41`,
 /// `sse2`, `neon`, `wasm128`, `scalar`).
 pub const SIMD_ENV_VAR: &str = "HORIZON_SIMD";
+
+/// Solara-Rust's portable SIMD & CPU dispatch facade.
+pub mod solara_simd {
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    pub use super::NeonToken;
+    pub use super::ScalarToken;
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+    pub use super::Wasm128Token;
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    pub use super::{Avx2Token, Avx512FToken, Sse2Token, Sse41Token};
+    pub use super::{
+        F32, Isa, Mask32, SIMD_ENV_VAR, Simd, U32, Wisdom, WithSimd, closest, dispatch,
+        dispatch_with, light, nibble, pack, prefetch, swar, testing, unpack,
+    };
+}
 
 mod private {
     pub trait Sealed {}
@@ -891,10 +906,10 @@ macro_rules! kernel {
             $(, $arg : $arg_ty)*
         ) $(-> $ret)? {
             #[allow(non_camel_case_types)]
-            struct __HorizonSimdKernel<$($lt),*> {
+            struct __SolaraSimdKernel<$($lt),*> {
                 $($arg: $arg_ty,)*
             }
-            impl<$($lt),*> $crate::WithSimd for __HorizonSimdKernel<$($lt),*> {
+            impl<$($lt),*> $crate::WithSimd for __SolaraSimdKernel<$($lt),*> {
                 type Output = $crate::__kernel_ret!($($ret)?);
                 #[inline(always)]
                 fn with_simd<$simd_ty: $crate::Simd>(self, $simd_arg: $simd_ty) -> Self::Output {
@@ -904,7 +919,7 @@ macro_rules! kernel {
             }
             $crate::dispatch_with(
                 ::core::convert::Into::into(target),
-                __HorizonSimdKernel { $($arg,)* },
+                __SolaraSimdKernel { $($arg,)* },
             )
         }
     };
@@ -1722,5 +1737,89 @@ mod tests {
                 },
             );
         }
+    }
+
+    #[test]
+    fn solara_simd_ops_are_bit_exact_across_isas() {
+        kernel! {
+            fn eval_mix<'a, S: Simd>(
+                s: S,
+                a: &'a [f32],
+                b: &'a [f32],
+                t: &'a [f32],
+                out: &'a mut [f32],
+            ) {
+                let n = S::F32_LANES;
+                let mut i = 0;
+                while i + n <= a.len() {
+                    let va = F32::load(s, &a[i..i + n]);
+                    let vb = F32::load(s, &b[i..i + n]);
+                    let vt = F32::load(s, &t[i..i + n]);
+                    let blended = vt.lerp(va, vb);
+                    let sum = (va + vb) * (va - vb);
+                    let chosen = blended.lt(sum).select(blended.abs(), -sum);
+                    chosen.store(&mut out[i..i + n]);
+                    i += n;
+                }
+                while i < a.len() {
+                    let blended = t[i] * (b[i] - a[i]) + a[i];
+                    let sum = (a[i] + b[i]) * (a[i] - b[i]);
+                    out[i] = if blended < sum { blended.abs() } else { -sum };
+                    i += 1;
+                }
+            }
+        }
+
+        let a: [f32; 19] = [
+            -0.0,
+            0.0,
+            1.5,
+            -2.25,
+            3.75,
+            f32::MIN_POSITIVE,
+            -f32::MIN_POSITIVE,
+            100.0,
+            -100.0,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::NAN,
+            0.125,
+            -0.25,
+            4.0,
+            8.0,
+            -16.0,
+            0.333_333_34,
+            -7.5,
+        ];
+        let b: [f32; 19] = [
+            0.0,
+            -0.0,
+            -1.5,
+            2.5,
+            -3.0,
+            f32::MIN_POSITIVE,
+            f32::MIN_POSITIVE,
+            -50.0,
+            50.0,
+            1.0,
+            -1.0,
+            0.5,
+            2.0,
+            -4.0,
+            0.25,
+            -0.5,
+            16.0,
+            0.666_666_7,
+            7.5,
+        ];
+        let t: [f32; 19] = [
+            0.0, 0.5, 1.0, -0.5, 0.25, 0.75, 0.1, 0.9, 1.5, 0.5, 0.5, 0.5, 0.0, 1.0, 0.3, 0.7, 0.5,
+            0.2, 0.8,
+        ];
+        testing::assert_all_isas_bit_exact("solara_simd_ops", None, |isa| {
+            let mut out = vec![0.0_f32; a.len()];
+            eval_mix(isa, &a, &b, &t, &mut out);
+            out
+        });
     }
 }

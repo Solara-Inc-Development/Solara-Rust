@@ -4,7 +4,7 @@
 //! (`session.lock`, `level.dat_new`, a region's `.mcc` temporary), planted to send the write to a
 //! file outside it. Vanilla writes through a fresh temporary file renamed into place
 //! (`Files.createTempFile`, `Util.safeReplaceFile`), which replaces a link at the final name rather
-//! than writing where it points; these are the two opens that keep that true for Horizon's own
+//! than writing where it points; these are the two opens that keep that true for Solara-Rust's own
 //! temporaries and in-place files.
 use std::fs::{self, File, OpenOptions};
 use std::io;

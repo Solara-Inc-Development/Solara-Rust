@@ -2,7 +2,7 @@
 //! start: the OS and its version, the CPU, memory, the drive under the game folder, power and
 //! form, plus the GPU's maker and memory ([`gpu_vendor`], [`vram_mb`]). The crash report and the
 //! renderer's GPU info read it; the platform re-exports it (`horizon_platform::system`) for the
-//! Horizon layer (docs/layers.md#engine).
+//! Solara-Rust layer (docs/layers.md#engine).
 //!
 //! Only what explains performance: no serial number, host name, user name or path is read. The
 //! slower probes (a command to run) are read once per process. [`scrub`] reads the user name only
@@ -12,6 +12,14 @@ use std::sync::OnceLock;
 
 pub mod power;
 pub mod scrub;
+
+/// Solara-Rust's hardware detection facade.
+pub mod solara_system {
+    pub use super::{
+        Machine, command_output, cpu, linux_cpu_name, load_average, machine_arch, power, ram_bytes,
+        rss_bytes, scrub, storage, vram_mb, windows_cpu, windows_version,
+    };
+}
 
 /// What `program args` prints, trimmed, when it succeeds and prints something. On Windows the
 /// program opens no console window: a GUI launcher or a game started without one would flash a
@@ -164,7 +172,7 @@ pub fn linux_cpu_name(cpuinfo: &str) -> Option<String> {
     field(cpuinfo, "Model").filter(|n| !n.is_empty())
 }
 
-/// `lscpu`'s `hw_implementer` and `arm_part` tables, for the cores that run Horizon.
+/// `lscpu`'s `hw_implementer` and `arm_part` tables, for the cores that run Solara-Rust.
 fn arm_core_name(implementer: u32, part: u32) -> String {
     let (vendor, core) = match (implementer, part) {
         (0x41, 0xd01) => ("ARM", "Cortex-A32"),

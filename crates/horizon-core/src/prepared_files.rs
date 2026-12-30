@@ -218,14 +218,28 @@ impl PreparedFiles {
         let size = file.metadata()?.len();
         let mut header = [0; HEADER];
         file.read_exact(&mut header)?;
-        let u32_at = |at: usize| u32::from_le_bytes(header[at..at + 4].try_into().unwrap());
-        let u64_at = |at: usize| u64::from_le_bytes(header[at..at + 8].try_into().unwrap());
-        if header[..8] != MAGIC || u32_at(8) != VERSION {
+        let u32_at = |at: usize| -> Option<u32> {
+            let bytes: [u8; 4] = header.get(at..at + 4)?.try_into().ok()?;
+            Some(u32::from_le_bytes(bytes))
+        };
+        let u64_at = |at: usize| -> Option<u64> {
+            let bytes: [u8; 8] = header.get(at..at + 8)?.try_into().ok()?;
+            Some(u64::from_le_bytes(bytes))
+        };
+        if header[..8] != MAGIC || u32_at(8) != Some(VERSION) {
             return Ok(None);
         }
-        let (count, root_len, source_len, pool_len) =
-            (u32_at(12) as u64, u64_at(16), u64_at(24), u64_at(32));
-        let index_len = count * ENTRY as u64;
+        let (Some(count), Some(root_len), Some(source_len), Some(pool_len)) = (
+            u32_at(12).map(u64::from),
+            u64_at(16),
+            u64_at(24),
+            u64_at(32),
+        ) else {
+            return Ok(None);
+        };
+        let Some(index_len) = count.checked_mul(ENTRY as u64) else {
+            return Ok(None);
+        };
         // The header is attacker-controlled (a pack's or mod's mirror root):
         // every length is checked before it sizes a read or a split, and any
         // overflow or overrun refuses the file instead of panicking.
@@ -287,8 +301,9 @@ impl PreparedFiles {
         // Every name in the pool, in strict order; every file's bytes inside the file.
         let mut last: Option<&str> = None;
         for e in files.entries.iter() {
-            let (at, len) = (e.name.0 as usize, e.name.1 as usize);
-            let name = files.names.get(at..at + len);
+            let name = (e.name.0 as usize)
+                .checked_add(e.name.1 as usize)
+                .and_then(|end| files.names.get(e.name.0 as usize..end));
             let in_file = e
                 .data
                 .0
@@ -728,6 +743,20 @@ mod tests {
             fs::write(root.join(FILE_NAME), &bytes).unwrap();
             assert!(PreparedFiles::open_as(&root, b"crafted").unwrap().is_none());
         }
+        // Crafted entry whose name offset + length overflows u32 and usize on 32-bit targets.
+        let root_bytes = b"crafted";
+        let source_bytes = fs::read(root.join(SOURCE)).unwrap();
+        let mut crafted = header(1, root_bytes.len() as u64, source_bytes.len() as u64, 0);
+        crafted.extend_from_slice(root_bytes);
+        crafted.resize(crafted.len().next_multiple_of(8), 0);
+        crafted.extend_from_slice(&source_bytes);
+        crafted.resize(crafted.len().next_multiple_of(8), 0);
+        crafted.extend_from_slice(&u32::MAX.to_le_bytes()); // name offset
+        crafted.extend_from_slice(&u32::MAX.to_le_bytes()); // name length
+        crafted.extend_from_slice(&0u64.to_le_bytes()); // data offset
+        crafted.extend_from_slice(&0u64.to_le_bytes()); // data length
+        fs::write(root.join(FILE_NAME), &crafted).unwrap();
+        assert!(PreparedFiles::open_as(&root, b"crafted").unwrap().is_none());
         let _ = fs::remove_dir_all(&root);
     }
 

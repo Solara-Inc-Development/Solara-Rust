@@ -1,5 +1,5 @@
-//! The platform's public API: what the Horizon layer, mods and ports may use of the engine
-//! (docs/layers.md#platform). The Horizon layer depends on the platform only, never on an engine
+//! The platform's public API: what the Solara layer, mods and ports may use of the engine
+//! (docs/layers.md#platform). The Solara layer depends on the platform only, never on an engine
 //! crate, so it can build from another repository; when it needs something the engine has, it
 //! comes through here.
 //!
@@ -66,7 +66,7 @@ pub use horizon_server_files as server_files;
 pub use horizon_java_properties as java_properties;
 
 /// Plugging into the game (`horizon-hooks`): implement [`hooks::Hooks`] and
-/// [`hooks::register`] it before the game starts (docs/layers.md, "How a Horizon crate plugs
+/// [`hooks::register`] it before the game starts (docs/layers.md, "How a Solara crate plugs
 /// in"). The engine's dispatch side is not part of the API.
 pub mod hooks {
     /// The players the game shows (`horizon_hooks::players`): the views [`Hooks::frame`] and
@@ -172,3 +172,26 @@ pub mod pack_browser {
 pub use horizon_guest_stack::prepare_main as prepare_main_stack;
 /// Run an executable's whole `main` on a main thread stack the guest fits on.
 pub use horizon_guest_stack::run_main;
+
+/// Solara-Rust's platform abstraction facade.
+pub mod solara_platform {
+    #[cfg(feature = "mod-build")]
+    pub use super::mod_build;
+    #[cfg(feature = "mod-package")]
+    pub use super::mod_package;
+    #[cfg(all(feature = "mod-package", feature = "mod-build"))]
+    pub use super::patch_fit;
+    #[cfg(feature = "prepare")]
+    pub use super::prepare;
+    #[cfg(feature = "world")]
+    pub use super::world;
+    pub use super::{
+        actions, bench, hooks, hud, lang, look, mod_links, no_ai, pack_browser, pages, perf_format,
+        prepare_main_stack, prepared_files, run_main, screens, settings, settings_file, sound,
+        system, title, version,
+    };
+    #[cfg(feature = "server-files")]
+    pub use super::{java_properties, server_files};
+    #[cfg(feature = "protocol")]
+    pub use super::{protocol, servers};
+}

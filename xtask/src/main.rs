@@ -326,9 +326,9 @@ fn icons() -> Result<(), String> {
         .map(|&(kind, s)| render(&macos, (s, s)).map(|png| (kind, png)))
         .collect::<Result<Vec<_>, _>>()?;
     write(&packaging.join("horizon.icns"), &icns(&entries))?;
-    // The window icon the game and the launcher set at run time (X11 and Windows title bars).
+    // The window icon the game sets at run time (X11 and Windows title bars).
     write(
-        &repo.join("crates/horizon-theme/icons/horizon-64.png"),
+        &repo.join("crates/horizon-theme/icons/solara-64.png"),
         &render(&square, (64, 64))?,
     )?;
     // Avatars, and the website's icons (horizon-site copies docs/media/brand/web/ into its public/).

@@ -1,6 +1,6 @@
 # `horizon-simd`
 
-Zero-dependency, Google Highway-inspired portable SIMD and FFTW3-style CPU dispatcher for Horizon.
+Zero-dependency, Google Highway-inspired portable SIMD and FFTW3-style CPU dispatcher for Solara-Rust.
 
 `horizon-simd` isolates all hardware SIMD `unsafe` intrinsics behind sealed, zero-sized runtime capability tokens so engine crates (`horizon-core`, `horizon-world`, `horizon-client-render`, `horizon-client`) stay `#![forbid(unsafe_code)]`.
 
