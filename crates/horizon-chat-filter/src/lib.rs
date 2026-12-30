@@ -674,3 +674,11 @@ fn parse_uuid(s: &str) -> Option<u128> {
 
 #[cfg(test)]
 mod tests;
+
+/// Solara-Rust's bounded, Unicode-safe chat moderation facade.
+pub mod solara_chat_filter {
+    pub use super::{
+        Action, Config, DEFAULT_WORDS, Filter, Guard, MUTES_FILE, Mute, Run, Text, append_log,
+        duration_text, install, load, log_line, now_millis, utc,
+    };
+}
