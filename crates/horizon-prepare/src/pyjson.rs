@@ -566,9 +566,11 @@ mod tests {
             let nested = |depth: usize| format!("{}1{}", open.repeat(depth), close.repeat(depth));
             // The number is a level of its own.
             assert!(loads(&nested(MAX_DEPTH - 1)).is_ok());
-            assert!(loads(&nested(MAX_DEPTH))
-                .unwrap_err()
-                .starts_with("Nested too deeply"));
+            assert!(
+                loads(&nested(MAX_DEPTH))
+                    .unwrap_err()
+                    .starts_with("Nested too deeply")
+            );
             assert!(loads(&open.repeat(1_000_000)).is_err());
         }
         // Side by side is not nested.

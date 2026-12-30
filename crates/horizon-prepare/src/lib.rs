@@ -1,4 +1,4 @@
-//! Prepares Horizon's resources from the player's own Minecraft Java Edition: imports the pinned
+//! Prepares Solara-Rust's resources from the player's own Minecraft Java Edition: imports the pinned
 //! client jar, libraries and version JSON from their official launcher install and the server
 //! jar they downloaded (each checked against research-lock.json), copies the game's assets and
 //! data, and runs the vanilla exporters (mods/horizon/src/test/java/dev/horizonlab/parity), which
@@ -24,9 +24,9 @@ mod sounds;
 mod survival;
 mod worker;
 
-pub use check::{check, missing_extras, STAMP};
+pub use check::{STAMP, check, missing_extras};
 pub use files::{clone_link_or_copy, clone_or_copy};
-pub use sounds::{add_assets, fonts, languages, packs, panorama, sounds, BUILT_IN_PACKS};
+pub use sounds::{BUILT_IN_PACKS, add_assets, fonts, languages, packs, panorama, sounds};
 
 use pyjson::Value;
 use sha2::Digest;
@@ -49,6 +49,39 @@ const STAGES: u32 = 19;
 /// jar, so the client jar is the server side; the sides still compile and run separately).
 const SERVER_SIDE: usize = 0;
 const CLIENT_SIDE: usize = 1;
+
+/// Solara-Rust's Launch API `v0.1.3` resource preparer facade.
+pub mod solara_prepare {
+    pub use super::{
+        ADOPTS_DATA_FILE, BUILT_IN_PACKS, LOCK, Log, OUTPUT_VERSION, Options, Progress,
+        REPLACES_SHARED_FILES, SCHEMA, SOURCES_SHA256, STAMP, add_assets, artifacts, check,
+        clone_link_or_copy, clone_or_copy, compile_exporters, exporters, facts, fonts, java,
+        languages, launch_api, missing_extras, packs, panorama, prepare, prepare_with_progress,
+        pyjson, resources_dir, sounds, sources_sha256,
+    };
+
+    /// Validates an archive member path against traversal and unsafe prefixes.
+    pub fn validate_member_path(name: &str) -> Result<std::path::PathBuf, String> {
+        super::member_path(name, &format!("unsafe archive member path: {name:?}"))
+    }
+}
+
+#[cfg(test)]
+mod solara_prepare_tests {
+    use super::solara_prepare::validate_member_path;
+
+    #[test]
+    fn rejects_unsafe_archive_member_paths() {
+        assert!(validate_member_path("assets/minecraft/lang/en_us.json").is_ok());
+        assert!(validate_member_path("").is_err());
+        assert!(validate_member_path("/etc/passwd").is_err());
+        assert!(validate_member_path("../outside.json").is_err());
+        assert!(validate_member_path("assets/../../escape.json").is_err());
+        assert!(validate_member_path("assets\\windows.json").is_err());
+        assert!(validate_member_path("C:drive.json").is_err());
+        assert!(validate_member_path("nul\0byte.json").is_err());
+    }
+}
 
 /// The manifest's `schema`: the prepared files' layout, which the launcher compares.
 pub const SCHEMA: i64 = 7;
@@ -433,11 +466,20 @@ fn json_resources(archive: &mut Jar, prefix: &str) -> Result<Value, String> {
     Ok(resources)
 }
 
-/// A relative member path with no `..` and not absolute (Python's `Path(name)` checks).
+/// A relative member path with no `..`, not absolute, no backslashes, no NUL bytes, and no
+/// Windows drive-letter prefix.
 fn member_path(name: &str, what: &str) -> Result<PathBuf, String> {
+    let bytes = name.as_bytes();
+    if name.is_empty()
+        || bytes.iter().any(|&b| b == 0)
+        || name.contains('\\')
+        || name.starts_with('/')
+        || (bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':')
+    {
+        return Err(what.to_string());
+    }
     let path = Path::new(name);
     if path.is_absolute()
-        || name.starts_with('/')
         || path.components().any(|c| {
             !matches!(
                 c,
@@ -1431,7 +1473,7 @@ fn extract_member(client: &mut Jar, name: &str, target: &Path) -> Result<(), Str
     // (`clone_link_or_copy`).
     match fs::remove_file(target) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-            return Err(format!("{}: {e}", target.display()))
+            return Err(format!("{}: {e}", target.display()));
         }
         _ => {}
     }
@@ -1840,10 +1882,12 @@ mod tests {
                 read(&reports.join(name)).unwrap()
             );
         }
-        assert!(read_json(&root.join("items.json"))
-            .unwrap()
-            .get("minecraft:stone")
-            .is_some());
+        assert!(
+            read_json(&root.join("items.json"))
+                .unwrap()
+                .get("minecraft:stone")
+                .is_some()
+        );
         assert!(root.join("biome-parameters/overworld.json").is_file());
         // An extra file that can't be read is no reason to run the generator again.
         write(&root.join("biome-parameters/backup.json"), b"").unwrap();

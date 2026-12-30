@@ -703,17 +703,21 @@ mod tests {
             "horizon-facts-unfinished-{}.zip",
             std::process::id()
         ));
-        assert!(pack_facts(&unfinished, &out, &empty_log)
-            .unwrap_err()
-            .contains("not a finished preparation"));
+        assert!(
+            pack_facts(&unfinished, &out, &empty_log)
+                .unwrap_err()
+                .contains("not a finished preparation")
+        );
         let foreign = preparation("foreign", "c");
         write(
             &foreign.join("horizon-prepare.json"),
             b"{\"output_version\": 0}",
         );
-        assert!(pack_facts(&foreign, &out, &empty_log)
-            .unwrap_err()
-            .contains("prepare again"));
+        assert!(
+            pack_facts(&foreign, &out, &empty_log)
+                .unwrap_err()
+                .contains("prepare again")
+        );
         fs::remove_dir_all(&unfinished).unwrap();
         fs::remove_dir_all(&foreign).unwrap();
     }
@@ -874,12 +878,14 @@ mod tests {
             fs::read(out.join("facts.json")).unwrap(),
             b"{\"states\": []}"
         );
-        assert!(out
-            .join("assets/minecraft/textures/block/stone.png")
-            .is_file());
-        assert!(out
-            .join("data/minecraft/tags/block/mineable/pickaxe.json")
-            .is_file());
+        assert!(
+            out.join("assets/minecraft/textures/block/stone.png")
+                .is_file()
+        );
+        assert!(
+            out.join("data/minecraft/tags/block/mineable/pickaxe.json")
+                .is_file()
+        );
         assert!(pyjson::loads(&fs::read_to_string(out.join("block-tags.json")).unwrap()).is_ok());
         // The registry text preparation exports is recreated from the jar, not taken from the
         // tables: the preparation's copies are not in the archive.
@@ -896,9 +902,10 @@ mod tests {
         assert!(damage_types.get("minecraft:fall").is_some());
         // The world generator's bundle and its structure template, from the jar.
         assert!(out.join("worldgen/biomes.json").is_file());
-        assert!(out
-            .join("worldgen/structure/minecraft/fossil/spine_1.nbt")
-            .is_file());
+        assert!(
+            out.join("worldgen/structure/minecraft/fossil/spine_1.nbt")
+                .is_file()
+        );
         // The asset index's extras.
         assert!(out.join("assets/minecraft/lang/fr_fr.json").is_file());
         assert!(out.join("assets/pack.mcmeta").is_file());
