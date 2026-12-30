@@ -7,6 +7,19 @@
 //! describes the library this module ports.
 #![forbid(unsafe_code)]
 pub use horizon_client_core::suggestion::{Range, Suggestion};
+
+/// Solara-Rust's Brigadier-compatible command engine facade.
+pub mod solara_command {
+    pub use super::{
+        Arg, ArgType, CmdResult, CommandError, Context, CustomArgument, CustomArgumentKind,
+        CustomCompletionAction, CustomSuggestion, Dispatcher, MOD_COMMAND, Node, NodeKind,
+        PROFILER_COMMAND, ParseResults, ParsedArg, Range, Reader, Registries, RegistryIds,
+        Suggestion, SuggestionsBuilder, Suggests, args, block, codec, compare_ignore_case,
+        component, context_start, item, java_index, merge_suggestions, modify_custom_completions,
+        network, packrat, selector, snbt, tree_data, tree_execute, tree_extra, tree_misc,
+        tree_scoreboard, tree_world, vanilla,
+    };
+}
 pub mod args;
 pub mod block;
 pub mod codec;
