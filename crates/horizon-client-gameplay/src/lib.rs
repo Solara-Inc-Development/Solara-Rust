@@ -8,3 +8,11 @@ pub mod occlusion_culling;
 pub mod particle_culling;
 pub mod section_scene;
 pub mod transient_blocks;
+
+/// Solara-Rust's client-side gameplay facade (occlusion culling, leads, transient blocks).
+pub mod solara_client_gameplay {
+    pub use super::{
+        boat_models, entity_occlusion, leads, occlusion_culling, particle_culling, section_scene,
+        transient_blocks,
+    };
+}
