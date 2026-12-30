@@ -120,3 +120,29 @@ pub trait RecordStore: Send + Sync {
         }
     }
 }
+
+/// Solara-Rust's crash-safe chunk record store facade.
+pub mod solara_chunk_store {
+    pub use super::{
+        KIND_CHUNK, KIND_ENTITIES, KIND_PART, KIND_POI, Key, RecordStore, StoreStats, Write,
+        sector, vfs,
+    };
+}
+
+#[cfg(test)]
+mod solara_store_tests {
+    use super::*;
+
+    #[test]
+    fn key_region_and_slot_handle_negative_coordinates() {
+        let k = Key::chunk(-1, -33);
+        assert_eq!(k.region(), (-1, -2));
+        assert_eq!(k.slot(), 31 + 31 * 32);
+        let origin = Key::chunk(0, 0);
+        assert_eq!(origin.region(), (0, 0));
+        assert_eq!(origin.slot(), 0);
+        let edge = Key::chunk(31, 31);
+        assert_eq!(edge.region(), (0, 0));
+        assert_eq!(edge.slot(), 1023);
+    }
+}
