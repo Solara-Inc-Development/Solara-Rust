@@ -22,3 +22,12 @@ mod target;
 pub use attributes::{Argument, Attributes, Layer, Modifier, normalize_attribute};
 pub use modifiers::{BiomeModifier, DimensionModifier};
 pub use target::{Target, Targets, implicit_id};
+
+/// Solara-Rust's Polytone colormap & expression format facade.
+pub mod solara_polytone {
+    pub use super::{
+        Argument, Attributes, BiomeModifier, DimensionModifier, Layer, Modifier, Target, Targets,
+        colors, creative_tabs, expr, implicit_id, normalize_attribute, pack, particles, shaders,
+        sprites,
+    };
+}
