@@ -85,3 +85,26 @@ pub use translate::{
     translate_composite, translate_compute, translate_gbuffers, translate_geometry,
     translate_shadow,
 };
+
+/// Solara-Rust's shader pack pipeline facade.
+pub mod solara_shaders {
+    pub use super::{
+        AlphaTest, BUFFERS, Blend, BlockIds, BlockLayers, Buffer, BufferObject, BufferSize,
+        CELESTIAL_BLEND, ComputeProgram, Config, Custom, CustomImage, CustomTexture, DRAW_UNIFORMS,
+        DepthPrepassShaders, Diagnostic, EVERY_STAGE, Entry, Error, Factor, Format, Found,
+        GLSL_NESTING_LIMIT, GLSL_PARSE_STACK, GameInputs, GbuffersInputs, GeometryInputs, Group,
+        HALF_LIVES, Image, ImageSize, IndirectDispatch, Interface, KillSliceStats, Kind, Lang,
+        MC_VERSION, Macros, ModPassSlot, ModPostProgram, ModProgramRequest, Note, Origin, Pack,
+        PackError, PackOption, Parts, PlainIds, Post, PostProgram, Preprocessed, Program,
+        Properties, RENDER_STAGES, RenderLayer, STARS_BLEND, Sampler, ScreenItem, Screens, Shadow,
+        ShadowCulling, SkyVisibility, TRANSLUCENT_BLEND, Target, Texels, Texture, TextureDim,
+        TextureSource, Uniform, Val, WATER_MASK, WATER_PATCHES, apply_options, biome_category,
+        biome_pack_id, biome_precipitation, buffer_index, build_depth_prepass, chosen_file,
+        chosen_text, decode_png, dimension_folder, dimension_folder_named, discover, draw_buffers,
+        eval_condition, load_post, load_textures, module_mip_read_bindings, module_uses_subgroup,
+        on_glsl_stack, options, parse_chosen, parse_glsl, post_overwrite_locations, preprocess,
+        properties_macros, read_properties, render_stage, resolve_resources, shadow_color,
+        spawn_on_glsl_stack, switches_on, translate_composite, translate_compute,
+        translate_gbuffers, translate_geometry, translate_shadow, value_options, with_options,
+    };
+}
