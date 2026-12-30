@@ -42,3 +42,15 @@ pub mod village_siege;
 pub mod villager_level;
 pub mod villagers;
 pub mod wandering_trader;
+
+/// Solara-Rust's shared survival & logical-server gameplay facade.
+pub mod solara_gameplay {
+    pub use super::{
+        allays, api_values, block_entity_ticks, boats, cat_spawner, cauldron_contents, class_tags,
+        commands, custom_spawner, dedicated, dim, execution_role, fireworks, foxes, initial_spawn,
+        interaction_shapes, item_areas, lan, leads, minecarts, mob_index, mob_level, mob_looting,
+        paintings, panda_level, pandas, permission_service, piglin_level, piglins, seats, stats,
+        storage, tick_profile, tnt, trident, vehicle_teleport, village_siege, villager_level,
+        villagers, wandering_trader,
+    };
+}
