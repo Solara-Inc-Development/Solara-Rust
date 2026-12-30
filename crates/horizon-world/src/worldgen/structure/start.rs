@@ -398,7 +398,7 @@ fn warn_unprovided(what: &str, name: &str, kind: &str, ty: &str) {
         .unwrap_or_else(|e| e.into_inner())
         .insert(line.clone());
     if first {
-        log::warn!("Horizon: {line}");
+        log::warn!("Solara-Rust: {line}");
     }
 }
 impl StructureRegistry {
@@ -2429,8 +2429,8 @@ mod tests {
         assert_eq!(
             said,
             [
-                "Horizon: structure t:lost won't generate: nothing provides its type t:gone",
-                "Horizon: structure set t:lost_set won't generate: \
+                "Solara-Rust: structure t:lost won't generate: nothing provides its type t:gone",
+                "Solara-Rust: structure set t:lost_set won't generate: \
                  nothing provides its placement type t:nowhere",
             ]
         );

@@ -410,7 +410,7 @@ impl Game<'_> {
         if self.export.is_none()
             && let Err(e) = self.advance_studio_replay()
         {
-            log::warn!("Horizon Studio replay: {e}");
+            log::warn!("Solara-Rust Studio replay: {e}");
         }
     }
     /// The renderer dropped every section and far tile (its looks changed

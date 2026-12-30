@@ -395,7 +395,7 @@ fn convert_world_refuses_non_current_data_version_and_incompatible_series() {
                     map.insert("DataVersion".into(), Tag::Int(DATA_VERSION - 1));
                 }
             }),
-            "open the world in Horizon first",
+            "open the world in Solara-Rust first",
         ),
         (
             "newer DataVersion",
@@ -443,7 +443,7 @@ fn convert_world_refuses_non_current_data_version_and_incompatible_series() {
                     );
                 }
             }),
-            "newer than Horizon DataVersion",
+            "newer than Solara-Rust DataVersion",
         ),
     ];
     for (label, mutate, expected) in &cases {

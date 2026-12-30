@@ -62,7 +62,7 @@ impl Readbacks {
         let checks = GpuChecks::push(device);
         for _ in 0..SLOTS {
             let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("Horizon export readback"),
+                label: Some("Solara-Rust export readback"),
                 size: bytes,
                 usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
                 mapped_at_creation: false,

@@ -74,7 +74,7 @@ impl Haptics {
                 }
             });
         if let Err(e) = started {
-            log::warn!("Horizon: DualSense haptics: {e}");
+            log::warn!("Solara-Rust: DualSense haptics: {e}");
         }
         Haptics {
             queue,
@@ -110,7 +110,7 @@ impl Haptics {
                 |e| log::debug!("DualSense haptics: {e}"),
                 None,
             )
-            .map_err(|e| log::info!("Horizon: DualSense haptics unavailable: {e}"))
+            .map_err(|e| log::info!("Solara-Rust: DualSense haptics unavailable: {e}"))
             .ok()?;
         stream.play().ok()?;
         log::info!("DualSense HD haptics through its audio device");

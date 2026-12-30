@@ -60,7 +60,7 @@ impl DualSense {
             None if bluetooth_allowed() => wireless.first()?,
             None => {
                 if !wireless.is_empty() && !SKIPPED.swap(true, Ordering::Relaxed) {
-                    log::info!("Horizon: no DualSense output over Bluetooth on this system");
+                    log::info!("Solara-Rust: no DualSense output over Bluetooth on this system");
                 }
                 return None;
             }
@@ -183,7 +183,7 @@ impl Link {
                 writer(shown, worker.stop.clone(), rx);
             });
         if let Err(e) = started {
-            log::warn!("Horizon: DualSense output: {e}");
+            log::warn!("Solara-Rust: DualSense output: {e}");
         }
         Link {
             tx: Some(tx),
@@ -419,7 +419,7 @@ impl Writer {
         let found = match api {
             Ok(api) => DualSense::open(api),
             Err(e) => {
-                log::warn!("Horizon: DualSense output: {e}");
+                log::warn!("Solara-Rust: DualSense output: {e}");
                 None
             }
         };
@@ -442,7 +442,7 @@ impl Writer {
             }
             Some(Err(e)) => {
                 // No access (Linux without a udev rule): vibration stays with gilrs.
-                log::info!("Horizon: the DualSense can't be opened for output: {e}");
+                log::info!("Solara-Rust: the DualSense can't be opened for output: {e}");
                 self.scans_left = 0;
             }
             None => {}
@@ -603,7 +603,7 @@ impl Writer {
         } else {
             self.scans_left = 0;
             log::warn!(
-                "Horizon: the DualSense opens for output and fails at once; \
+                "Solara-Rust: the DualSense opens for output and fails at once; \
                  it is left alone until a controller comes or goes"
             );
         }

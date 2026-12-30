@@ -119,7 +119,9 @@ pub fn main_with(
     install_native_profile_spans();
     // Platform instrumentation must precede registration and the first mod guard.
     if let Err(error) = mod_api::__private::initialize() {
-        eprintln!("Horizon: refusing startup because mod instrumentation is unavailable: {error}");
+        eprintln!(
+            "Solara-Rust: refusing startup because mod instrumentation is unavailable: {error}"
+        );
         std::process::exit(1);
     }
     if let Err(error) = horizon_engine_slots::install_platform(horizon_engine_slots::Platform {
@@ -136,7 +138,7 @@ pub fn main_with(
         profiler_trace_take: mod_api::__private::profiler::trace_take,
         profiler_set_turn: mod_api::__private::profiler::set_turn,
     }) {
-        eprintln!("Horizon: {error}");
+        eprintln!("Solara-Rust: {error}");
         std::process::exit(1);
     }
     let exe = std::env::current_exe();
@@ -149,7 +151,7 @@ pub fn main_with(
     let mut native = match native {
         Ok(native) => native,
         Err(error) => {
-            eprintln!("Horizon: {error}");
+            eprintln!("Solara-Rust: {error}");
             std::process::exit(1);
         }
     };
@@ -165,7 +167,7 @@ pub fn main_with(
             }
             Err(error) => {
                 eprintln!(
-                    "Horizon: built-in mod {} manifest invalid: {error}",
+                    "Solara-Rust: built-in mod {} manifest invalid: {error}",
                     builtin.built.id
                 );
                 std::process::exit(1);
@@ -193,7 +195,7 @@ pub fn main_with(
                 &builtin_manifests,
                 &builtins,
             ) {
-                eprintln!("Horizon: cannot migrate built-in mod preferences: {error}");
+                eprintln!("Solara-Rust: cannot migrate built-in mod preferences: {error}");
                 std::process::exit(1);
             }
             // The native code mods this executable runs: a wasm mod may depend on one of them,
@@ -236,7 +238,7 @@ pub fn main_with(
                     {
                         wasm.report(&compiled);
                         eprintln!(
-                            "Horizon: mod load refused: {}: {why}; it patches the game, so the game can't start without it",
+                            "Solara-Rust: mod load refused: {}: {why}; it patches the game, so the game can't start without it",
                             manifest.id
                         );
                         horizon_client::logging::flush();
@@ -309,7 +311,7 @@ pub fn main_with(
                     .collect();
                 let stop = |error: String| -> ! {
                     wasm.report(&compiled);
-                    eprintln!("Horizon: mod load refused: {error}");
+                    eprintln!("Solara-Rust: mod load refused: {error}");
                     horizon_client::logging::flush();
                     std::process::exit(1);
                 };
@@ -363,7 +365,7 @@ pub fn main_with(
                 wasm.initialize(&inventory)?;
                 wasm.report(&compiled);
                 for warning in &order.warnings {
-                    log::warn!("Horizon: {warning}");
+                    log::warn!("Solara-Rust: {warning}");
                 }
                 // What every level.dat this game saves records (`fml.LoadingModList`), and the
                 // built-in client mods it leaves out, which stay loaded for the missing-mod check.
@@ -394,7 +396,9 @@ pub fn main_with(
             };
             let (packages, wasm, dispatched, refused_native) = settle(&bundled, load, start)
                 .unwrap_or_else(|(id, why)| {
-                    eprintln!("Horizon: mod load refused: {id}: {why}; leaving it out didn't help");
+                    eprintln!(
+                        "Solara-Rust: mod load refused: {id}: {why}; leaving it out didn't help"
+                    );
                     horizon_client::logging::flush();
                     std::process::exit(1);
                 });

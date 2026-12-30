@@ -260,7 +260,7 @@ pub fn main() {
             .map_err(StartupError::Executable)
             .and_then(|exe| load(exe.parent().expect("executable parent")));
         let libraries = result.unwrap_or_else(|error| {
-            eprintln!("Horizon: refusing native startup: {error}");
+            eprintln!("Solara-Rust: refusing native startup: {error}");
             std::process::exit(1);
         });
         let mut entries = Vec::new();

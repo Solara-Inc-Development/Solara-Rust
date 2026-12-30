@@ -95,7 +95,7 @@ impl Default for Metadata {
             file_format: "MCPR".to_owned(),
             file_format_version: 14,
             protocol: Some(horizon_protocol::PROTOCOL_VERSION),
-            generator: "Horizon Studio".to_owned(),
+            generator: "Solara-Rust Studio".to_owned(),
             self_id: 1,
             players: Vec::new(),
         }

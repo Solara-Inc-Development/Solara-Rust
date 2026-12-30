@@ -261,7 +261,7 @@ fn step_for(snapshot: Option<Arc<Publication>>, horizon_client: bool, generation
     };
     if !horizon_client {
         return if snapshot.has_required {
-            Step::Refuse("This server requires Horizon to sync its mod data maps.".into())
+            Step::Refuse("This server requires Solara-Rust to sync its mod data maps.".into())
         } else {
             Step::Nothing
         };

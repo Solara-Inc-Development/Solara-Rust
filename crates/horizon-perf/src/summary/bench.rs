@@ -19,7 +19,7 @@ pub(super) fn lines(view: &View, side: Side) -> Section {
         };
         let scenario = report.conditions.scenario.as_deref().unwrap_or("run");
         out.push(Line::body(format!(
-            "bench   {scenario} · Horizon {}",
+            "bench   {scenario} · Solara-Rust {}",
             report.app.version
         )));
         let mut phases: Vec<&str> = Vec::new();

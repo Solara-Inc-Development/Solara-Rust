@@ -25,7 +25,7 @@ fn insert(
     buffers: impl IntoIterator<Item = wgpu::CommandBuffer>,
 ) {
     let rest = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-        label: Some("Horizon frame after a mod's commands"),
+        label: Some("Solara-Rust frame after a mod's commands"),
     });
     head.push(std::mem::replace(encoder, rest).finish());
     head.extend(buffers);

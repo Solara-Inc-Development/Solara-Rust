@@ -430,7 +430,7 @@ impl Hdr {
             );
         }
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Horizon HDR"),
+            label: Some("Solara-Rust HDR"),
             source: wgpu::ShaderSource::Wgsl(source.into()),
         });
         // hdr.wgsl's bindings: the textures at `textures`, and its `Params` at 2 if `params`.
@@ -503,7 +503,7 @@ impl Hdr {
         let layout_bindings: &[u32] = if coverage { &[0, 3, 4, 5] } else { &[0, 3] };
         let display = layout("Solara-Rust HDR bindings", layout_bindings, true);
         let pipeline_for =
-            |format, dither| pass("Horizon HDR", &display, entry_point, format, dither);
+            |format, dither| pass("Solara-Rust HDR", &display, entry_point, format, dither);
         let params = || {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("Solara-Rust HDR parameters"),
@@ -520,7 +520,13 @@ impl Hdr {
             };
             let hud = super::hud_coverage::HUD_FORMAT;
             Layered {
-                tonemap: with("Solara-Rust HDR tone curve", &[1], true, "fs_tonemap", format),
+                tonemap: with(
+                    "Solara-Rust HDR tone curve",
+                    &[1],
+                    true,
+                    "fs_tonemap",
+                    format,
+                ),
                 keep: with("Solara-Rust HDR HUD backdrop", &[0], false, "fs_keep", hud),
                 composite: with(
                     "Solara-Rust HDR composite",

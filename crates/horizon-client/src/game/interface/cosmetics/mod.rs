@@ -137,7 +137,7 @@ fn check_owner() -> Result<bool, String> {
 fn http() -> horizon_cosmetics::Http {
     let api =
         std::env::var("HORIZON_COSMETICS_API").unwrap_or_else(|_| horizon_cosmetics::API.into());
-    horizon_cosmetics::Http::new(&api, &format!("Horizon/{}", env!("CARGO_PKG_VERSION")))
+    horizon_cosmetics::Http::new(&api, &format!("Solara-Rust/{}", env!("CARGO_PKG_VERSION")))
 }
 
 /// Sending one of the account's switches: the wish it last looked at, the request on its way,
@@ -233,7 +233,7 @@ impl Cosmetics {
         }
         let api = std::env::var("HORIZON_COSMETICS_API")
             .unwrap_or_else(|_| horizon_cosmetics::API.to_owned());
-        let agent = format!("Horizon/{}", env!("CARGO_PKG_VERSION"));
+        let agent = format!("Solara-Rust/{}", env!("CARGO_PKG_VERSION"));
         // Beside the downloaded skins (`assets/skins` in the game folder).
         let cache = std::env::current_dir()
             .unwrap_or_default()

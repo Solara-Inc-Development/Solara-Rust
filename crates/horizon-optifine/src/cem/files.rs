@@ -62,18 +62,18 @@ pub fn texture_files(root: &ResourceSource) -> Vec<(String, String)> {
 /// parsed.
 pub fn load_jem(root: &ResourceSource, path: &str) -> Option<EntityModel> {
     let Some(text) = read_small(root, path) else {
-        log::warn!("Horizon: custom entity model {path}: unreadable or over {MAX_BYTES} bytes");
+        log::warn!("Solara-Rust: custom entity model {path}: unreadable or over {MAX_BYTES} bytes");
         return None;
     };
     let jem = match parse_jem(path, &text, &mut |p: &str| read_part(root, p)) {
         Ok(jem) => jem,
         Err(e) => {
-            log::warn!("Horizon: custom entity model {e}");
+            log::warn!("Solara-Rust: custom entity model {e}");
             return None;
         }
     };
     for warning in &jem.warnings {
-        log::warn!("Horizon: custom entity model {warning}");
+        log::warn!("Solara-Rust: custom entity model {warning}");
     }
     // `texture` resolves under `assets/<namespace>/` by construction (`paths::resolve`), so the
     // atlas always names it; only a missing file keeps it out.
@@ -81,7 +81,7 @@ pub fn load_jem(root: &ResourceSource, path: &str) -> Option<EntityModel> {
         && !root.contains(texture)
     {
         log::warn!(
-            "Horizon: custom entity model {path}: its texture {texture} doesn't exist, \
+            "Solara-Rust: custom entity model {path}: its texture {texture} doesn't exist, \
              so not in the atlas: the vanilla one draws"
         );
     }

@@ -387,7 +387,7 @@ impl Hub {
         let level = sink.alert_level();
         for alert in alerts {
             let line = format!(
-                "Horizon antidupe: {:?} {:?} {} (tick {}, actor {:?}, post-crash {}): {}",
+                "Solara-Rust antidupe: {:?} {:?} {} (tick {}, actor {:?}, post-crash {}): {}",
                 alert.kind,
                 alert.id,
                 alert.item,

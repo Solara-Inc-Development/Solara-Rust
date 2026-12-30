@@ -59,7 +59,7 @@ impl Features {
         format: wgpu::TextureFormat,
     ) -> Self {
         let entity_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Horizon improved transparency features"),
+            label: Some("Solara-Rust improved transparency features"),
             source: wgpu::ShaderSource::Wgsl(
                 (super::entity_shader()
                     + include_str!("../oit.wgsl")
@@ -68,7 +68,7 @@ impl Features {
             ),
         });
         let border_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Horizon improved transparency world border"),
+            label: Some("Solara-Rust improved transparency world border"),
             source: wgpu::ShaderSource::Wgsl(
                 (super::border_shader()
                     + include_str!("../oit.wgsl")

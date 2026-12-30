@@ -58,7 +58,7 @@ struct ErrorDetail {
 
 fn agent() -> ureq::Agent {
     ureq::AgentBuilder::new()
-        .user_agent("Horizon/0.1")
+        .user_agent("Solara-Rust/0.1")
         .timeout(Duration::from_secs(60))
         .redirects(0)
         .build()

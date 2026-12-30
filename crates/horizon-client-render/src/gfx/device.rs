@@ -557,8 +557,8 @@ pub(super) fn arm_search_watchdog(
 /// up (#16769).
 pub(super) fn device_search_timed_out(waited: Duration) -> String {
     format!(
-        "Horizon could not get a graphics device: the graphics driver stopped answering while \
-         the game was picking a GPU ({waited:?}). The last \"Horizon renderer:\" line in the \
+        "Solara-Rust could not get a graphics device: the graphics driver stopped answering while \
+         the game was picking a GPU ({waited:?}). The last \"Solara-Rust renderer:\" line in the \
          log names the graphics API it was asking. Update your GPU driver and start again; to \
          try another API meanwhile, set graphicsApi to opengl, dx12 or vulkan in options.txt, \
          or start the game with HORIZON_GRAPHICS_API=opengl (or dx12, or vulkan)"
@@ -623,7 +623,10 @@ async fn open_device_with(
         }
         let name = backends_name(backends);
         if attempt > 0 {
-            log::warn!("Solara-Rust renderer: trying {name} ({})", failures.join("; "));
+            log::warn!(
+                "Solara-Rust renderer: trying {name} ({})",
+                failures.join("; ")
+            );
         } else {
             // The search's first driver call is this backend's own, and a hanging driver
             // blocks inside it: with nothing after this line, the log names the backend
@@ -991,7 +994,7 @@ async fn surface_and_adapter(
             return Ok((surface, picked));
         }
         log::warn!(
-            "Horizon Vulkan interop: adapter picker returned VkPhysicalDevice {target_phys:#x}, \
+            "Solara-Rust Vulkan interop: adapter picker returned VkPhysicalDevice {target_phys:#x}, \
              which matched no compatible Vulkan adapter; falling back to default selection"
         );
     }
@@ -1049,13 +1052,13 @@ async fn open_dxc(
 /// Vulkan is loaded at run time (the game links no graphics library), so a
 /// missing driver shows here rather than as a missing-DLL dialog.
 #[cfg(target_os = "windows")]
-const NO_GPU_DRIVER: &str = "No graphics driver with Vulkan, DirectX 12 or OpenGL found: Horizon needs \
+const NO_GPU_DRIVER: &str = "No graphics driver with Vulkan, DirectX 12 or OpenGL found: Solara-Rust needs \
      a GPU driver with one of them. Install the latest driver for your NVIDIA, AMD or Intel GPU and \
      start the game again";
 #[cfg(target_vendor = "apple")]
 const NO_GPU_DRIVER: &str = "No Metal graphics device found";
 #[cfg(not(any(target_os = "windows", target_vendor = "apple")))]
-const NO_GPU_DRIVER: &str = "No Vulkan or OpenGL graphics driver found: Horizon needs the Vulkan loader \
+const NO_GPU_DRIVER: &str = "No Vulkan or OpenGL graphics driver found: Solara-Rust needs the Vulkan loader \
      (libvulkan.so.1) and a Vulkan driver for your GPU (Mesa's, or NVIDIA's), or OpenGL through EGL";
 
 /// Privacy-safe JSON diagnostic report for `--gpu-diag`: enumerates wgpu adapters,

@@ -434,7 +434,7 @@ fn resolve_dimension(dimension: &Path) -> Result<(PathBuf, PathBuf, Option<Strin
 
 fn world_context(root: &Path) -> Result<Option<(&Path, Option<String>)>> {
     if world_files(root) || root.ends_with("DIM-1") || root.ends_with("DIM1") {
-        return Err("legacy dimension layout; open the world in Horizon once to migrate its layout before converting".into());
+        return Err("legacy dimension layout; open the world in Solara-Rust once to migrate its layout before converting".into());
     }
     let mut nearest = None;
     let mut location = None;

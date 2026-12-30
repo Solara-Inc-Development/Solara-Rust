@@ -393,7 +393,7 @@ fn by_name(
             checked.map_err(|e| why = e).ok()
         })
         .ok_or_else(|| {
-            format!("release {tag} isn't in Horizon's list or signed on its hosts ({why})")
+            format!("release {tag} isn't in Solara-Rust's list or signed on its hosts ({why})")
         })?;
     let (asset, sha256) = candidates
         .iter()
@@ -818,7 +818,10 @@ pub fn command(dir: &Path, args: &[String]) -> Result<(), String> {
                     release.tag
                 );
             }
-            println!("Downloading Solara-Rust {} ({})...", release.tag, release.asset);
+            println!(
+                "Downloading Solara-Rust {} ({})...",
+                release.tag, release.asset
+            );
             let archive = download(&install, &release)?;
             (release.tag, archive.clone(), Some(Staged(archive)))
         }

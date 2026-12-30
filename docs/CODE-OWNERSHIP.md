@@ -22,3 +22,5 @@ This document tracks which modules are Solara-Rust original implementations and 
 4. **Core Engine Crates:** Replace subsystems incrementally behind existing differential parity tests so worldgen, networking, physics, and rendering stay 100% vanilla-accurate.
 
 > Attribution & license notices (`LICENSE`, `LICENSES/`, `THIRD_PARTY_NOTICES.md`) remain intact under `LGPL-3.0-or-later`.
+>
+> See [`SOLARA-10-PHASE-ROADMAP.md`](SOLARA-10-PHASE-ROADMAP.md) for the complete 10-phase rewrite plan covering all `87` workspace crates (`3.75M` LOC).

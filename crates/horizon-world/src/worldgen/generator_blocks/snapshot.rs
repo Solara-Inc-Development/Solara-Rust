@@ -128,7 +128,9 @@ fn read_from(cache: &Path, dir: &Path, registry: &'static BlockRegistry) -> Opti
     match snapshot.restore(registry) {
         Ok(tables) => Some(tables),
         Err(e) => {
-            log::warn!("Horizon: worldgen block table snapshot unusable, reading the tables: {e}");
+            log::warn!(
+                "Solara-Rust: worldgen block table snapshot unusable, reading the tables: {e}"
+            );
             None
         }
     }
@@ -155,11 +157,11 @@ pub(super) fn store(
         .spawn(move || {
             let _pending = pending;
             if let Err(e) = write_to(cache, &dir, registry, &snapshot, &before) {
-                log::debug!("Horizon: worldgen block table snapshot not written: {e}");
+                log::debug!("Solara-Rust: worldgen block table snapshot not written: {e}");
             }
         });
     if let Err(e) = spawned {
-        log::debug!("Horizon: worldgen block table snapshot not written: {e}");
+        log::debug!("Solara-Rust: worldgen block table snapshot not written: {e}");
     }
 }
 

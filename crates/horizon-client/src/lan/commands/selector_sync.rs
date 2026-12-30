@@ -39,7 +39,7 @@ pub fn decode(data: &[u8]) -> Result<Snapshot> {
     }
     if data.len() > 256 * 1024 {
         return Err(Error::new(
-            "selector tokens: Horizon's 256 KiB metadata limit exceeded",
+            "selector tokens: Solara-Rust's 256 KiB metadata limit exceeded",
         ));
     }
     let count = r.varint()?;

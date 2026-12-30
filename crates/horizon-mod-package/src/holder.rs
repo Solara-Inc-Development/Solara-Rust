@@ -301,7 +301,7 @@ pub fn enter() {
     // here, such as a wrapper that can't start, left only "exit status: 78".
     if let Err(error) = &result {
         use io::Write;
-        let _ = writeln!(io::stderr(), "Horizon: {error}");
+        let _ = writeln!(io::stderr(), "Solara-Rust: {error}");
     }
     // These claims are deliberately still owned when ExitProcess/exit closes the process.
     std::process::exit(result.map_or(78, |status| status.code().unwrap_or(1)));
@@ -348,7 +348,7 @@ fn busy(path: Option<&Path>) -> String {
         |path| format!("{} is", shown(path)),
     );
     format!(
-        "{what} being cleaned up by the launcher. Wait for it to finish, then start Horizon again."
+        "{what} being cleaned up by the launcher. Wait for it to finish, then start Solara-Rust again."
     )
 }
 fn lease_error(error: crate::runtime_leases::Error) -> io::Error {

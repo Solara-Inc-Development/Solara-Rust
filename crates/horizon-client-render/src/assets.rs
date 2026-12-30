@@ -246,7 +246,7 @@ impl Assets {
         let manifest: Manifest =
             horizon_world::json_file::read(&root.join("horizon-resources.json"))?;
         if manifest.data_version != i64::from(DATA_VERSION) {
-            return Err(invalid("resources do not match Horizon's pinned data version").into());
+            return Err(invalid("resources do not match Solara-Rust's pinned data version").into());
         }
         let (registry, flags) = horizon_world::level::data::load_registry_with_flags(root)?;
         // Parse the bundle straight into its string map instead of a `Value`

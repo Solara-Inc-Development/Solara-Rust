@@ -53,8 +53,9 @@ pub fn read(home: &Path, pin: Option<&Pin>) -> Result<String, String> {
         Some(pin) => (pin.clone(), None),
         None => {
             let lock = lock_home(home).map_err(|e| format!("{}: {e}", home.display()))?;
-            let record = stored(home)?
-                .ok_or("Horizon's registry list isn't here yet: open the launcher to fetch it.")?;
+            let record = stored(home)?.ok_or(
+                "Solara-Rust's registry list isn't here yet: open the launcher to fetch it.",
+            )?;
             (record.index, Some(lock))
         }
     };

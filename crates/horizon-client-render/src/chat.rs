@@ -1225,7 +1225,7 @@ impl Chat {
         if x < 0.0 {
             return None;
         }
-        for (c, style) in line.resolve_legacy().chars() {
+        for (c, style) in line.resolved().chars() {
             x -= f64::from(font.advance(c, style));
             if x < 0.0 {
                 return Some(style.clone());
@@ -1409,7 +1409,7 @@ impl Chat {
         if x < 0.0 {
             return None;
         }
-        let content = line.content.resolve_legacy();
+        let content = line.content.resolved();
         for span in &content.spans {
             for c in span.text.chars() {
                 x -= f64::from(font.advance(c, &span.style));

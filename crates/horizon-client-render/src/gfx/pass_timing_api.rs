@@ -32,7 +32,7 @@ pub(super) fn after_culling_pass<'e>(
     timestamp_writes: Option<wgpu::RenderPassTimestampWrites<'_>>,
 ) -> wgpu::RenderPass<'e> {
     encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-        label: Some("Horizon world, after culling"),
+        label: Some("Solara-Rust world, after culling"),
         timestamp_writes,
         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
             view,

@@ -233,7 +233,7 @@ pub struct Measure<'a>(pub &'a Font);
 impl Measure<'_> {
     /// `Font.width`.
     pub fn width(&self, t: &Text) -> i32 {
-        self.0.width_text(&t.resolve_legacy()) as i32
+        self.0.width_text(t) as i32
     }
     /// `Font.width(FormattedCharSequence)` of a sequence drawn as it is: a
     /// `§` in the text counts as the glyph it is drawn as.

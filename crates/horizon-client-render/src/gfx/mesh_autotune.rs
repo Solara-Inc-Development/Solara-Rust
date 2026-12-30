@@ -285,7 +285,7 @@ impl TuneDirective {
                         return Self::Forced(cfg);
                     }
                     log::warn!(
-                        "Horizon mesh autotune: ignoring invalid {TUNE_ENV_VAR}={val:?} \
+                        "Solara-Rust mesh autotune: ignoring invalid {TUNE_ENV_VAR}={val:?} \
                          (expected auto|default|rebench|<8|16|32>,<16|32|64>,<cull|nocull>[,<hiz|nohiz>] \
                          with slice_quads <= wg_size <= 2 * slice_quads)"
                     );
@@ -531,7 +531,7 @@ fn resolve_forced_config(
         return Some((cfg, "env-override"));
     }
     log::warn!(
-        "Horizon mesh autotune: forced config {} via {TUNE_ENV_VAR} exceeds device limits \
+        "Solara-Rust mesh autotune: forced config {} via {TUNE_ENV_VAR} exceeds device limits \
          (max_verts={}, max_prims={}, max_lds={}, max_wg={}); falling back to checked default",
         cfg.tag(),
         limits.max_mesh_output_vertices,
@@ -641,13 +641,13 @@ pub(in crate::gfx) fn resolve_mesh_tune(
         TuneDirective::Forced(cfg) => {
             let Some((resolved, source)) = resolve_forced_config(cfg, &limits, info) else {
                 log::warn!(
-                    "Horizon mesh autotune: no mesh shader config fits opened device limits; \
+                    "Solara-Rust mesh autotune: no mesh shader config fits opened device limits; \
                      disabling mesh terrain backend"
                 );
                 return None;
             };
             log::info!(
-                "Horizon mesh autotune: using config {} ({source})",
+                "Solara-Rust mesh autotune: using config {} ({source})",
                 resolved.tag()
             );
             return Some(unmeasured(resolved, TerrainBackend::Mesh, source));
@@ -655,13 +655,13 @@ pub(in crate::gfx) fn resolve_mesh_tune(
         TuneDirective::DefaultOnly => {
             let Some(cfg) = analytical_default(&limits, info) else {
                 log::warn!(
-                    "Horizon mesh autotune: no mesh shader config fits opened device limits; \
+                    "Solara-Rust mesh autotune: no mesh shader config fits opened device limits; \
                      disabling mesh terrain backend"
                 );
                 return None;
             };
             log::info!(
-                "Horizon terrain autotune: using analytical default {} ({TUNE_ENV_VAR}=default)",
+                "Solara-Rust terrain autotune: using analytical default {} ({TUNE_ENV_VAR}=default)",
                 cfg.tag()
             );
             return Some(unmeasured(cfg, TerrainBackend::Mdi, "analytical-default"));
@@ -676,7 +676,7 @@ pub(in crate::gfx) fn resolve_mesh_tune(
         && config_fits_limits(profile.winner, &limits)
     {
         log::info!(
-            "Horizon terrain autotune: cache hit {} (backend={}, mdi={:?}ns, \
+            "Solara-Rust terrain autotune: cache hit {} (backend={}, mdi={:?}ns, \
              hiz={:?}/{:?}ns) for {} ({:?}, rev {rev}, calibrated in {} ms)",
             profile.winner.tag(),
             profile.recommended_backend.as_str(),
@@ -702,7 +702,7 @@ pub(in crate::gfx) fn resolve_mesh_tune(
     let candidates = prune_candidates(&limits, info);
     if candidates.is_empty() {
         log::warn!(
-            "Horizon mesh autotune: no mesh shader config fits opened device limits; \
+            "Solara-Rust mesh autotune: no mesh shader config fits opened device limits; \
              disabling mesh terrain backend"
         );
         return None;
@@ -710,7 +710,7 @@ pub(in crate::gfx) fn resolve_mesh_tune(
     if !device.features().contains(wgpu::Features::TIMESTAMP_QUERY) {
         let cfg = analytical_default(&limits, info)?;
         log::info!(
-            "Horizon terrain autotune: TIMESTAMP_QUERY unavailable; using analytical default {}",
+            "Solara-Rust terrain autotune: TIMESTAMP_QUERY unavailable; using analytical default {}",
             cfg.tag()
         );
         return Some(unmeasured(
@@ -765,7 +765,7 @@ pub(in crate::gfx) fn resolve_mesh_tune(
             _ => "n/a".to_owned(),
         };
         log::info!(
-            "Horizon terrain autotune: calibrated in {} ms on {} ({:?}) -> backend={} \
+            "Solara-Rust terrain autotune: calibrated in {} ms on {} ({:?}) -> backend={} \
              (mdi={}, mesh={}, hiz={hiz_text}) [{}]",
             calibration_ms,
             info.name,
@@ -790,13 +790,13 @@ pub(in crate::gfx) fn resolve_mesh_tune(
             };
             if let Err(err) = save_cached_profile(cache_path, &profile) {
                 log::warn!(
-                    "Horizon terrain autotune: failed to save profile cache to {}: {err}",
+                    "Solara-Rust terrain autotune: failed to save profile cache to {}: {err}",
                     cache_path.display()
                 );
             }
         } else {
             log::warn!(
-                "Horizon terrain autotune: skipping cache save because calibration was incomplete \
+                "Solara-Rust terrain autotune: skipping cache save because calibration was incomplete \
                  (shootout_complete={}, mesh_shootout={}, mdi={})",
                 report.shootout_complete,
                 report.mesh_shootout.is_some(),
@@ -816,7 +816,7 @@ pub(in crate::gfx) fn resolve_mesh_tune(
     } else {
         let cfg = analytical_default(&limits, info)?;
         log::warn!(
-            "Horizon terrain autotune: calibration produced no valid timings; caching analytical \
+            "Solara-Rust terrain autotune: calibration produced no valid timings; caching analytical \
              fallback {}",
             cfg.tag()
         );
@@ -834,7 +834,7 @@ pub(in crate::gfx) fn resolve_mesh_tune(
         };
         if let Err(err) = save_cached_profile(cache_path, &profile) {
             log::warn!(
-                "Horizon terrain autotune: failed to save fallback profile cache to {}: {err}",
+                "Solara-Rust terrain autotune: failed to save fallback profile cache to {}: {err}",
                 cache_path.display()
             );
         }

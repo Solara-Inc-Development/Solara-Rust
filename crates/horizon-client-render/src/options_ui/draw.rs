@@ -338,7 +338,11 @@ impl OptionsUi {
         // The list's narration: the language list is an ObjectSelectionList,
         // the others ContainerObjectSelectionLists whose rows' widgets are
         // recorded as they are drawn.
-        let list_key = crate::widgets::key_of(&format!("options/{page:?}/list"));
+        let list_key = if crate::widgets::narrating() {
+            crate::widgets::key_of(&format!("options/{page:?}/list"))
+        } else {
+            0
+        };
         let framebuffer = [(w * batch.scale) as i32, (h * batch.scale) as i32];
         if list {
             self.narrate_list(widgets, list_key, (top, bottom), w, cursor);
@@ -455,18 +459,16 @@ impl OptionsUi {
                         // keybind name) cannot run into the buttons after it.
                         let m = crate::screen_draw::Measure(&atlas.font);
                         let max = wd.w as i32;
-                        let shown = if max <= 0 || m.width(text) <= max {
-                            if max <= 0 {
-                                Text::empty()
-                            } else {
-                                text.clone()
-                            }
+                        if max <= 0 {
+                            batch.text_styled(atlas, &Text::empty(), wd.x, wd.y, *color, true);
+                        } else if m.width(text) <= max {
+                            batch.text_styled(atlas, text, wd.x, wd.y, *color, true);
                         } else if max < m.width_str("...") {
-                            Text::empty()
+                            batch.text_styled(atlas, &Text::empty(), wd.x, wd.y, *color, true);
                         } else {
-                            crate::screen_draw::clip(&m, text, max)
-                        };
-                        batch.text_styled(atlas, &shown, wd.x, wd.y, *color, true);
+                            let shown = crate::screen_draw::clip(&m, text, max);
+                            batch.text_styled(atlas, &shown, wd.x, wd.y, *color, true);
+                        }
                     }
                 }
                 WKind::Header { text } => {
@@ -584,7 +586,7 @@ impl OptionsUi {
             }
         }
         if self.page() == Page::Language {
-            let mut search = self.language_search.clone();
+            let search = &mut self.language_search;
             if self.focus == Some(FocusId::Search) {
                 search.focused = true;
             }
@@ -603,23 +605,23 @@ impl OptionsUi {
                     true,
                 );
             }
-            self.language_search = search;
         }
         if matches!(
             self.page(),
             Page::Video | Page::Controls | Page::KeyBinds | Page::ModBrowser
         ) {
-            let mut search = self.settings_search.clone();
-            if self.focus == Some(FocusId::Search) {
-                search.focused = true;
-            }
-            let hovered = search.hovered_at(cursor);
-            search.draw_hovered(batch, atlas, None, hovered);
             let hint = match self.page() {
                 Page::ModBrowser => "horizon.mods.browse.search",
                 _ => "horizon.options.search",
             };
-            // Horizon's search box sits in the header, before the list.
+            let focus_search = self.focus == Some(FocusId::Search);
+            let search = &mut self.settings_search;
+            if focus_search {
+                search.focused = true;
+            }
+            let hovered = search.hovered_at(cursor);
+            search.draw_hovered(batch, atlas, None, hovered);
+            // Solara-Rust's search box sits in the header, before the list.
             crate::widgets::last_narratable(|n| {
                 n.order = -1;
                 if let crate::widgets::What::EditBox { message, .. } = &mut n.what {
@@ -636,7 +638,6 @@ impl OptionsUi {
                     true,
                 );
             }
-            self.settings_search = search;
         }
         FrameDraw::Tooltip(tooltip, tooltip_rect)
     }

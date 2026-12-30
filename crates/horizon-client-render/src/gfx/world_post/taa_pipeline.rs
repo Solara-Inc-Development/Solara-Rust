@@ -97,7 +97,7 @@ fn rounding(
     let (pipeline, pixel, result) = checked(device, || {
         let pipeline = make(device, shader, None, false, None);
         let pixel = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("Horizon TAA precision"),
+            label: Some("Solara-Rust TAA precision"),
             size,
             mip_level_count: 1,
             sample_count: 1,
@@ -108,7 +108,7 @@ fn rounding(
             texture_binding_view_dimension: None,
         });
         let result = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Horizon TAA precision"),
+            label: Some("Solara-Rust TAA precision"),
             size: 8,
             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
@@ -175,7 +175,7 @@ pub(super) fn make(
     };
     let targets = [Some(target(HISTORY_FORMAT)), screen.map(target)];
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("Horizon TAA"),
+        label: Some("Solara-Rust TAA"),
         layout,
         vertex: wgpu::VertexState {
             module: shader,

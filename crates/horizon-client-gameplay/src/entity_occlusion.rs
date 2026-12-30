@@ -434,7 +434,9 @@ impl EntityOcclusion {
                 match AsyncOcclusionCuller::new() {
                     Ok(culler) => self.asynchronous = Some(Box::new(culler)),
                     Err(error) => {
-                        log::warn!("Horizon: cannot start world-occlusion-culling worker: {error}");
+                        log::warn!(
+                            "Solara-Rust: cannot start world-occlusion-culling worker: {error}"
+                        );
                         self.async_failed = true;
                     }
                 }

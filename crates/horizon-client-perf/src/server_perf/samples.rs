@@ -48,7 +48,7 @@ mod linux {
         ) -> Option<Self> {
             if !sampler::sampled_thread(thread) {
                 log::warn!(
-                    "Horizon: this platform cannot sample the {thread} thread; capturing without samples"
+                    "Solara-Rust: this platform cannot sample the {thread} thread; capturing without samples"
                 );
                 return None;
             }
@@ -81,7 +81,7 @@ mod linux {
                 )),
                 Err(e) => {
                     log::warn!(
-                        "Horizon: could not start the sampler ({e}); capturing without samples"
+                        "Solara-Rust: could not start the sampler ({e}); capturing without samples"
                     );
                     None
                 }
@@ -106,7 +106,7 @@ mod linux {
             match self.0.stop() {
                 Ok(profile) => Some(Stopped(profile, heap)),
                 Err(e) => {
-                    log::warn!("Horizon: the sampler failed ({e}); the capture has no samples");
+                    log::warn!("Solara-Rust: the sampler failed ({e}); the capture has no samples");
                     None
                 }
             }

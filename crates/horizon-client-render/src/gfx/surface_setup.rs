@@ -271,7 +271,7 @@ pub(super) async fn open_adapter(
         limits.max_texture_array_layers,
     ));
     let desc = wgpu::DeviceDescriptor {
-        label: Some("Horizon device"),
+        label: Some("Solara-Rust device"),
         required_features: features,
         required_limits: limits,
         memory_hints: MEMORY_HINTS,

@@ -725,14 +725,14 @@ impl Session {
             if !self.warned_writer_closed {
                 self.warned_writer_closed = true;
                 log::warn!(
-                    "Horizon: capture writer for {} closed early; profiler definitions and samples are being dropped",
+                    "Solara-Rust: capture writer for {} closed early; profiler definitions and samples are being dropped",
                     self.path.display()
                 );
             }
         } else if !self.warned_def_drop {
             self.warned_def_drop = true;
             log::warn!(
-                "Horizon: capture definition queue overflowed for {} ({} definitions dropped so far)",
+                "Solara-Rust: capture definition queue overflowed for {} ({} definitions dropped so far)",
                 self.path.display(),
                 self.tx.dropped_definitions(self.side),
             );
@@ -893,12 +893,12 @@ impl Session {
             let done = stopped.finish(self.side, self.unit, &self.block_names, &mut self.strings);
             if !self.strings.flush_blocking(self.side, &self.tx) {
                 log::warn!(
-                    "Horizon: capture writer closed while flushing sample string definitions for {}; CPU/allocation samples were lost",
+                    "Solara-Rust: capture writer closed while flushing sample string definitions for {}; CPU/allocation samples were lost",
                     self.path.display()
                 );
             } else if !self.tx.send_blocking(Field::Samples(done.samples)) {
                 log::warn!(
-                    "Horizon: capture writer closed while writing CPU/allocation samples for {}",
+                    "Solara-Rust: capture writer closed while writing CPU/allocation samples for {}",
                     self.path.display()
                 );
             }
@@ -912,7 +912,7 @@ impl Session {
             };
         } else if !self.strings.flush_blocking(self.side, &self.tx) {
             log::warn!(
-                "Horizon: capture writer closed while flushing pending string definitions for {}",
+                "Solara-Rust: capture writer closed while flushing pending string definitions for {}",
                 self.path.display()
             );
         }
@@ -925,7 +925,7 @@ impl Session {
         let dropped_defs = self.tx.dropped_definitions(self.side);
         if dropped_defs > 0 {
             log::warn!(
-                "Horizon: capture {} dropped {dropped_defs} definition fields while the writer channel was saturated",
+                "Solara-Rust: capture {} dropped {dropped_defs} definition fields while the writer channel was saturated",
                 self.path.display()
             );
         }
@@ -955,7 +955,10 @@ impl Session {
             });
         };
         if let Err(e) = writer.finish() {
-            log::warn!("Horizon: capture writer failed for {}: {e}", path.display());
+            log::warn!(
+                "Solara-Rust: capture writer failed for {}: {e}",
+                path.display()
+            );
             return Err(FinishError::Writer(e));
         }
         let deleted = match dir {
@@ -967,7 +970,7 @@ impl Session {
             Ok(()) => true,
             Err(e) => {
                 log::warn!(
-                    "Horizon: could not save summary for {}: {e}",
+                    "Solara-Rust: could not save summary for {}: {e}",
                     path.display()
                 );
                 false

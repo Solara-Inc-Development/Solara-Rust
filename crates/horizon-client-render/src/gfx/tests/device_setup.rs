@@ -114,7 +114,7 @@ fn a_search_that_answers_inside_the_grace_runs_on() {
 #[test]
 fn the_timeout_message_names_the_stuck_api_and_the_remedy() {
     let message = super::device_search_timed_out(Duration::from_secs(30));
-    assert!(message.contains("Horizon renderer:"), "{message}");
+    assert!(message.contains("Solara-Rust renderer:"), "{message}");
     assert!(message.contains("HORIZON_GRAPHICS_API"), "{message}");
 }
 

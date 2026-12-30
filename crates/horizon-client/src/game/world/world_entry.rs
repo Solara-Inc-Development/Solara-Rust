@@ -459,7 +459,7 @@ impl Game<'_> {
             Some(PendingWorldEntry::StudioReplay(path)) => {
                 let path_str = path.to_string_lossy().to_string();
                 if let Err(e) = self.open_studio_replay(&path_str) {
-                    log::warn!("Horizon Studio: could not open {path_str}: {e}");
+                    log::warn!("Solara-Rust Studio: could not open {path_str}: {e}");
                 }
             }
             Some(PendingWorldEntry::PreparedReplay { driver, origin }) => {

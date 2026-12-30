@@ -380,7 +380,7 @@ impl LiveFeatures {
                 {
                     Ok(f) => Some(Arc::new(f)),
                     Err(e) => {
-                        eprintln!("Horizon: feature {name} cannot be placed: {e}");
+                        eprintln!("Solara-Rust: feature {name} cannot be placed: {e}");
                         None
                     }
                 }
@@ -398,7 +398,7 @@ impl LiveFeatures {
                 {
                     Ok(f) => Some(Arc::new(f)),
                     Err(e) => {
-                        eprintln!("Horizon: placed feature {name} cannot be placed: {e}");
+                        eprintln!("Solara-Rust: placed feature {name} cannot be placed: {e}");
                         None
                     }
                 }
@@ -429,7 +429,7 @@ impl LiveFeatures {
         match self.decode_inline(json) {
             Ok(feature) => Some(feature),
             Err(e) => {
-                eprintln!("Horizon: inline feature cannot be placed: {e}");
+                eprintln!("Solara-Rust: inline feature cannot be placed: {e}");
                 None
             }
         }
@@ -459,7 +459,7 @@ impl LiveFeatures {
         match feature.place(world, random, origin, self.blocks) {
             Ok(placed) => placed,
             Err(e) => {
-                eprintln!("Horizon: placing {label} failed: {e}");
+                eprintln!("Solara-Rust: placing {label} failed: {e}");
                 false
             }
         }
@@ -501,7 +501,7 @@ impl LiveFeatures {
                 super::placement::PlacementQueryError::MissingTopFeature,
             )) => PlacedFeatureOutcome::BiomeFilter,
             Err(e) => {
-                eprintln!("Horizon: placing {name} failed: {e}");
+                eprintln!("Solara-Rust: placing {name} failed: {e}");
                 PlacedFeatureOutcome::Placed(false)
             }
         }

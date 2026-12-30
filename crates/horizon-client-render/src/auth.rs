@@ -305,7 +305,7 @@ pub(crate) fn agent() -> ureq::Agent {
     let agent = ureq::AgentBuilder::new()
         .timeout(Duration::from_secs(15))
         .max_idle_connections_per_host(8)
-        .user_agent(&format!("Horizon/{}", horizon_core::release::VERSION))
+        .user_agent(&format!("Solara-Rust/{}", horizon_core::release::VERSION))
         .build();
     *shared = Some((agent.clone(), Instant::now()));
     agent

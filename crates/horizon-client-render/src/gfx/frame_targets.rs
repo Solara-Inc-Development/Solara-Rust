@@ -279,7 +279,7 @@ impl super::Renderer {
         let mut encoder = encoder.unwrap_or_else(|| {
             self.device
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("Horizon frame given up"),
+                    label: Some("Solara-Rust frame given up"),
                 })
         });
         if let Some(surface) = &frame.surface {

@@ -151,16 +151,16 @@ impl Xbox {
             };
             match &opened {
                 Some(Ok(xbox)) => log::info!(
-                    "Horizon: controller: pad {who}: {:?} over {:?}",
+                    "Solara-Rust: controller: pad {who}: {:?} over {:?}",
                     xbox.frame,
                     xbox.transport
                 ),
-                Some(Err(e)) => log::info!("Horizon: controller: pad {who} did not open: {e}"),
+                Some(Err(e)) => log::info!("Solara-Rust: controller: pad {who} did not open: {e}"),
                 None => {
                     // Scanning runs every few seconds; say "no pad" once, not each time.
                     static NO_PAD: AtomicBool = AtomicBool::new(false);
                     if !NO_PAD.swap(true, Ordering::Relaxed) {
-                        log::info!("Horizon: controller: no pad for {who}");
+                        log::info!("Solara-Rust: controller: no pad for {who}");
                     }
                 }
             }
@@ -209,7 +209,7 @@ impl Xbox {
         let takes_report = |transport| frame == Frame::Dualshock || output_supported(transport);
         let skipped = chosen.is_some_and(|info| !takes_report(transport(info)));
         if skipped && !SKIPPED.swap(true, Ordering::Relaxed) {
-            log::info!("Horizon: a wired Xbox pad has no output on this system");
+            log::info!("Solara-Rust: a wired Xbox pad has no output on this system");
         }
         #[cfg(windows)]
         if frame == Frame::Gip {
@@ -247,7 +247,7 @@ impl Xbox {
                     }));
                 }
                 Ok(None) => {}
-                Err(e) => log::debug!("Horizon: Windows.Gaming.Input: {e}"),
+                Err(e) => log::debug!("Solara-Rust: Windows.Gaming.Input: {e}"),
             }
         }
         if let Some(info) = chosen {
@@ -312,7 +312,7 @@ impl Xbox {
     pub fn write(&mut self, motors: Motors, light: Option<[u8; 3]>) -> Result<()> {
         if std::env::var_os("HORIZON_CONTROLLER_LOG").is_some() {
             log::info!(
-                "Horizon: controller: {:?} over {:?}: handles {}/{} (GIP {}/100 {}), triggers {}/{}, light {:?}",
+                "Solara-Rust: controller: {:?} over {:?}: handles {}/{} (GIP {}/100 {}), triggers {}/{}, light {:?}",
                 self.frame,
                 self.transport,
                 motors.strong,
@@ -353,7 +353,7 @@ impl Xbox {
                             write_bluetooth(device, &usb).map_err(|_| first)?;
                             self.report = Report::Usb;
                             log::info!(
-                                "Horizon: controller: this pad's Bluetooth collection declares report 0x05, not 0x11: it takes the USB report with the CRC"
+                                "Solara-Rust: controller: this pad's Bluetooth collection declares report 0x05, not 0x11: it takes the USB report with the CRC"
                             );
                         }
                     }
@@ -364,7 +364,7 @@ impl Xbox {
                             write_bluetooth(device, &layout).map_err(|_| first)?;
                             self.report = Report::UsbInSony;
                             log::info!(
-                                "Horizon: controller: this pad's Bluetooth collection declares report 0x11, not 0x05: it takes Sony's report with the USB layout inside it"
+                                "Solara-Rust: controller: this pad's Bluetooth collection declares report 0x11, not 0x05: it takes Sony's report with the USB layout inside it"
                             );
                         }
                     }
@@ -414,7 +414,7 @@ fn send_bluetooth<E: std::fmt::Display>(
                 static FELL_BACK: AtomicBool = AtomicBool::new(false);
                 if !FELL_BACK.swap(true, Ordering::Relaxed) {
                     log::info!(
-                        "Horizon: controller: a Bluetooth report took the control pipe: {interrupt}"
+                        "Solara-Rust: controller: a Bluetooth report took the control pipe: {interrupt}"
                     );
                 }
                 Ok(())
@@ -438,7 +438,7 @@ fn write_bluetooth(device: &HidDevice, report: &[u8]) -> std::result::Result<(),
 #[cfg(windows)]
 fn probe_bluetooth(device: &HidDevice) {
     log::info!(
-        "Horizon: controller: probe: four reports, 1.5 s each. Note which one buzzes or changes the lightbar: 1 = red, 2 = green, 3 = blue, 4 = white"
+        "Solara-Rust: controller: probe: four reports, 1.5 s each. Note which one buzzes or changes the lightbar: 1 = red, 2 = green, 3 = blue, 4 = white"
     );
     let steps = [
         (false, false, [255, 0, 0]),
@@ -454,7 +454,7 @@ fn probe_bluetooth(device: &HidDevice) {
             (true, false) => "the USB layout on the interrupt pipe",
             _ => "the USB layout on the control pipe",
         };
-        log::info!("Horizon: controller: probe {step}/4: {what}, lightbar {colour:?}");
+        log::info!("Solara-Rust: controller: probe {step}/4: {what}, lightbar {colour:?}");
         let buzz = Motors {
             strong: 255,
             weak: 255,
@@ -462,13 +462,13 @@ fn probe_bluetooth(device: &HidDevice) {
             right_trigger: 0,
         };
         let sent = probe_write(device, buzz, colour, usb_layout, control_pipe);
-        log::info!("Horizon: controller: probe {step}/4: write -> {sent:?}");
+        log::info!("Solara-Rust: controller: probe {step}/4: write -> {sent:?}");
         std::thread::sleep(Duration::from_millis(1500));
         let stopped = probe_write(device, Motors::STOP, colour, usb_layout, control_pipe);
-        log::info!("Horizon: controller: probe {step}/4: stop -> {stopped:?}");
+        log::info!("Solara-Rust: controller: probe {step}/4: stop -> {stopped:?}");
         std::thread::sleep(Duration::from_millis(1500));
     }
-    log::info!("Horizon: controller: probe: done");
+    log::info!("Solara-Rust: controller: probe: done");
 }
 
 /// One probe report, on the pipe and in the layout the caller names.
@@ -508,7 +508,7 @@ fn log_open(info: &hidapi::DeviceInfo, frame: Frame, transport: Transport, repor
         return;
     }
     log::info!(
-        "Horizon: controller: opened {:04x}:{:04x} usage page {} usage {} interface {} as {:?} over {:?}",
+        "Solara-Rust: controller: opened {:04x}:{:04x} usage page {} usage {} interface {} as {:?} over {:?}",
         info.vendor_id(),
         info.product_id(),
         info.usage_page(),
@@ -532,7 +532,7 @@ fn log_open(info: &hidapi::DeviceInfo, frame: Frame, transport: Transport, repor
         // decides the report above (`is_sonys_dualshock`). On Windows the verdict chose the report;
         // elsewhere the report stays Sony's and this line only says what the serial looks like.
         log::info!(
-            "Horizon: controller: the pad lists {:?} by {:?} serial {:?} (Sony's: {}): it takes {what} over Bluetooth",
+            "Solara-Rust: controller: the pad lists {:?} by {:?} serial {:?} (Sony's: {}): it takes {what} over Bluetooth",
             info.product_string(),
             info.manufacturer_string(),
             serial,
@@ -541,7 +541,9 @@ fn log_open(info: &hidapi::DeviceInfo, frame: Frame, transport: Transport, repor
         if let Ok(forced) = std::env::var("HORIZON_CONTROLLER_REPORT")
             && !forced.is_empty()
         {
-            log::info!("Horizon: controller: HORIZON_CONTROLLER_REPORT={forced} chose that report");
+            log::info!(
+                "Solara-Rust: controller: HORIZON_CONTROLLER_REPORT={forced} chose that report"
+            );
         }
     }
 }
@@ -654,7 +656,7 @@ impl Link {
                 writer(shown, worker.stop.clone(), rx);
             });
         if let Err(e) = started {
-            log::warn!("Horizon: Xbox output: {e}");
+            log::warn!("Solara-Rust: Xbox output: {e}");
         }
         Link {
             tx: Some(tx),
@@ -865,7 +867,7 @@ impl Writer {
                     }));
                 }
                 Ok(None) => {}
-                Err(e) => log::warn!("Horizon: Windows grip feedback: {e}"),
+                Err(e) => log::warn!("Solara-Rust: Windows grip feedback: {e}"),
             }
             return;
         }
@@ -876,7 +878,7 @@ impl Writer {
         let found = match api {
             Ok(api) => Xbox::open(api, self.target),
             Err(e) => {
-                log::warn!("Horizon: Xbox output: {e}");
+                log::warn!("Solara-Rust: Xbox output: {e}");
                 None
             }
         };
@@ -889,7 +891,7 @@ impl Writer {
             }
             Some(Err(e)) => {
                 // No access (Linux without a udev rule): vibration stays with gilrs.
-                log::info!("Horizon: the Xbox pad can't be opened for output: {e}");
+                log::info!("Solara-Rust: the Xbox pad can't be opened for output: {e}");
                 self.scans_left = 0;
             }
             None => {}
@@ -987,7 +989,7 @@ impl Writer {
         } else {
             self.scans_left = 0;
             log::warn!(
-                "Horizon: the pad opens for output and fails at once; \
+                "Solara-Rust: the pad opens for output and fails at once; \
                  it is left alone until a controller comes or goes"
             );
         }

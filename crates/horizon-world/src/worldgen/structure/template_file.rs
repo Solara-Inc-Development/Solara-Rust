@@ -84,7 +84,7 @@ impl TemplateFile {
 /// Says why template `id` was not read; a missing file is no error (`getOrCreate`).
 pub fn log_refusal(id: &str, error: &io::Error) {
     if error.kind() != io::ErrorKind::NotFound {
-        log::warn!("Horizon: structure template {id} was not read: {error}");
+        log::warn!("Solara-Rust: structure template {id} was not read: {error}");
     }
 }
 

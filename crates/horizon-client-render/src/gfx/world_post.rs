@@ -67,7 +67,7 @@ fn taa_groups(
 ) -> [wgpu::BindGroup; 2] {
     [0, 1].map(|i| {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Horizon TAA"),
+            label: Some("Solara-Rust TAA"),
             layout: &res.layout,
             entries: &[
                 wgpu::BindGroupEntry {
@@ -282,7 +282,7 @@ impl UpscalerBackend for TaaResources {
             frame.present.map(|(_, screen)| attachment(screen)),
         ];
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("Horizon TAA"),
+            label: Some("Solara-Rust TAA"),
             timestamp_writes: timing.and_then(|t| t.writes(self.name())),
             color_attachments: &attachments[..if frame.present.is_some() { 2 } else { 1 }],
             ..Default::default()
@@ -377,11 +377,11 @@ fn shader() -> String {
 impl Post {
     pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Horizon post"),
+            label: Some("Solara-Rust post"),
             source: wgpu::ShaderSource::Wgsl(shader().into()),
         });
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("Horizon post bindings"),
+            label: Some("Solara-Rust post bindings"),
             entries: &[
                 wgpu::BindGroupLayoutEntry {
                     binding: 0,
@@ -413,13 +413,13 @@ impl Post {
         };
         let float = wgpu::TextureSampleType::Float { filterable: true };
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("Horizon post"),
+            label: Some("Solara-Rust post"),
             bind_group_layouts: &[Some(&layout)],
             ..Default::default()
         });
         let pipeline = |entry: &str, layout: &wgpu::PipelineLayout, format| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("Horizon post"),
+                label: Some("Solara-Rust post"),
                 layout: Some(layout),
                 vertex: wgpu::VertexState {
                     module: &shader,
@@ -446,7 +446,7 @@ impl Post {
         };
         let taa_resources = {
             let taa_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("Horizon TAA bindings"),
+                label: Some("Solara-Rust TAA bindings"),
                 entries: &[
                     texture(0, float),
                     wgpu::BindGroupLayoutEntry {
@@ -473,14 +473,14 @@ impl Post {
             });
             let taa_pipeline_layout =
                 device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                    label: Some("Horizon TAA"),
+                    label: Some("Solara-Rust TAA"),
                     bind_group_layouts: &[Some(&taa_layout)],
                     ..Default::default()
                 });
             match taa_pipeline::gamma(device, &shader, &taa_pipeline_layout, None) {
                 Ok(pipeline) => {
                     let uniform = device.create_buffer(&wgpu::BufferDescriptor {
-                        label: Some("Horizon TAA"),
+                        label: Some("Solara-Rust TAA"),
                         size: std::mem::size_of::<TaaUniform>() as u64,
                         usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                         mapped_at_creation: false,
@@ -501,7 +501,7 @@ impl Post {
             }
         };
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("Horizon post"),
+            label: Some("Solara-Rust post"),
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
@@ -963,7 +963,7 @@ impl Post {
     /// Bindings that copy (or anti-alias) `view` onto the screen in `finish_with`.
     pub fn bind(&self, device: &wgpu::Device, view: &wgpu::TextureView) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Horizon post"),
+            label: Some("Solara-Rust post"),
             layout: &self.layout,
             entries: &[
                 wgpu::BindGroupEntry {
@@ -1373,7 +1373,7 @@ impl Post {
             },
         })];
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("Horizon post"),
+            label: Some("Solara-Rust post"),
             timestamp_writes: timing.and_then(|t| t.writes("Post")),
             color_attachments: &attachments,
             ..Default::default()
@@ -1394,7 +1394,7 @@ fn sharpen_pipeline(
 ) -> wgpu::RenderPipeline {
     let constants = [("sharpness", f64::from(sharpness))];
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("Horizon sharpen"),
+        label: Some("Solara-Rust sharpen"),
         layout: Some(layout),
         vertex: wgpu::VertexState {
             module: shader,

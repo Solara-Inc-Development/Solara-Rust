@@ -798,7 +798,7 @@ impl Game<'_> {
                 self.remote_reject_container(p.container);
                 self.add_chat_line(
                     horizon_client::text::Text::literal(format!(
-                        "(Horizon cannot show {menu} screens yet)"
+                        "(Solara-Rust cannot show {menu} screens yet)"
                     )),
                     horizon_client::chat::ChatSource::Client,
                 );

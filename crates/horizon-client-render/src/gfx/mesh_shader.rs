@@ -2028,7 +2028,7 @@ impl MeshTerrain {
             && outcome.recommended_backend != super::mesh_autotune::TerrainBackend::Mesh
         {
             log::info!(
-                "Horizon terrain autotune: Auto selected {} for {} ({:?}; mdi={:?}ns); \
+                "Solara-Rust terrain autotune: Auto selected {} for {} ({:?}; mdi={:?}ns); \
                  keeping non-mesh terrain pipeline",
                 outcome.recommended_backend.as_str(),
                 info.name,
@@ -2087,7 +2087,7 @@ impl MeshTerrain {
     ) -> Option<Self> {
         let store = new_store(device, hiz_read_layout, config)?;
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Horizon terrain direct mesh shader"),
+            label: Some("Solara-Rust terrain direct mesh shader"),
             source: wgpu::ShaderSource::Wgsl(shader_with(config).into()),
         });
         let layout = pipeline_layout(device, group0, group1, store.bind_group_layout());

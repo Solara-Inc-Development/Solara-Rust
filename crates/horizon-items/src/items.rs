@@ -899,7 +899,7 @@ pub fn load_tag_definitions_with(
         if !overlay.hides_id(&folder, id)
             && let Err(e) = definitions.add_convention(id, entries)
         {
-            log::warn!("Horizon: convention tag {id} skipped: {e}");
+            log::warn!("Solara-Rust: convention tag {id} skipped: {e}");
         }
     }
     let mut apply = |id: &str, bytes: &[u8], source: &str| {
@@ -911,7 +911,7 @@ pub fn load_tag_definitions_with(
                     .map_err(|e| e.to_string())
             });
         if let Err(e) = result {
-            log::warn!("Horizon: tag {id} from {source} skipped: {e}");
+            log::warn!("Solara-Rust: tag {id} from {source} skipped: {e}");
         }
     };
     // Vanilla 26.4's `#jukebox_containers`: the pinned 26.3 data has no such
@@ -944,7 +944,7 @@ pub fn load_tag_definitions_with(
             Ok(files) => files,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
             Err(e) => {
-                log::warn!("Horizon: tag directory {} skipped: {e}", dir.display());
+                log::warn!("Solara-Rust: tag directory {} skipped: {e}", dir.display());
                 continue;
             }
         };
@@ -962,7 +962,7 @@ pub fn load_tag_definitions_with(
                 Ok(bytes) => bytes,
                 Err(e) => {
                     log::warn!(
-                        "Horizon: tag {tag} from {} skipped: {e}",
+                        "Solara-Rust: tag {tag} from {} skipped: {e}",
                         file.path.display()
                     );
                     continue;

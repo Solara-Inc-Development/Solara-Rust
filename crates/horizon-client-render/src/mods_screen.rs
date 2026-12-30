@@ -264,7 +264,7 @@ pub struct ModsScreen {
 /// None where a draw could not be bounded (inline objects, obfuscated text, or
 /// empty text), so the caller keeps the draw and lets the scissor clip it.
 fn text_vertical_bounds(font: &Font, text: &Text) -> Option<(f32, f32)> {
-    let resolved = text.resolve_legacy();
+    let resolved = text.resolved();
     let (mut top, mut bottom) = (f32::INFINITY, f32::NEG_INFINITY);
     for (c, style) in resolved.chars() {
         if c == '\u{fffc}' || style.inline_object.is_some() || style.obfuscated == Some(true) {

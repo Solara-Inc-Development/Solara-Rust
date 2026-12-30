@@ -692,7 +692,7 @@ fn a_program_that_cannot_start_is_named_on_stderr() {
     assert_eq!(output.status.code(), Some(78));
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.starts_with("Horizon: ") && stderr.contains("missing-wrapper"),
+        stderr.starts_with("Solara-Rust: ") && stderr.contains("missing-wrapper"),
         "{stderr}"
     );
 }

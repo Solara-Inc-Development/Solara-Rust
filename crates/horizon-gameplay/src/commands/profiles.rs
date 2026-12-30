@@ -71,7 +71,7 @@ pub fn save_all(host: &mut dyn ProfilesHost) -> R<i32> {
         return Ok(1);
     }
     host.save_game().map_err(|e| {
-        log::error!("Horizon: /save-all: {e}");
+        log::error!("Solara-Rust: /save-all: {e}");
         host.error("commands.save.failed", &[])
     })?;
     host.feedback(Text::translate("commands.save.success", &[]));

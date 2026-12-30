@@ -31,9 +31,9 @@ pub fn acquire(selection: &LaunchArguments) -> Option<Capture> {
         })();
         if let Err(error) = result {
             if is_refusal(&error) {
-                eprintln!("Horizon: {error}");
+                eprintln!("Solara-Rust: {error}");
             } else {
-                eprintln!("Horizon: cannot acquire launcher cache leases: {error}");
+                eprintln!("Solara-Rust: cannot acquire launcher cache leases: {error}");
             }
             std::process::exit(78);
         }
@@ -69,7 +69,7 @@ pub fn acquire(selection: &LaunchArguments) -> Option<Capture> {
     match result {
         Ok(capture) => Some(capture),
         Err(error) => {
-            eprintln!("Horizon: {error}");
+            eprintln!("Solara-Rust: {error}");
             std::process::exit(78);
         }
     }
@@ -322,7 +322,7 @@ mod tests {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let line = stderr
             .lines()
-            .find(|line| line.starts_with("Horizon: "))
+            .find(|line| line.starts_with("Solara-Rust: "))
             .unwrap_or_else(|| panic!("{stderr}"));
         // The registry it read, and the fix for the usual cause: a launcher too old to
         // register the folder it starts the game from (#21353). A current launcher can meet

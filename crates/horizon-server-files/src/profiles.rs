@@ -73,7 +73,7 @@ impl fmt::Display for NoAnswer {
 pub fn look_up_by_name(discovery: &str, name: &str) -> Result<Option<NameAndId>, NoAnswer> {
     let agent = ureq::AgentBuilder::new()
         .timeout(Duration::from_secs(15))
-        .user_agent(&format!("Horizon/{}", horizon_core::release::VERSION))
+        .user_agent(&format!("Solara-Rust/{}", horizon_core::release::VERSION))
         .build();
     let get = |url: &str| match agent.get(url).call() {
         Ok(answer) if answer.status() == 204 => Ok(None),
@@ -124,7 +124,7 @@ pub fn look_up_by_name_patiently(
 pub fn find_by_id(discovery: &str, id: u128) -> Option<NameAndId> {
     let agent = ureq::AgentBuilder::new()
         .timeout(Duration::from_secs(15))
-        .user_agent(&format!("Horizon/{}", horizon_core::release::VERSION))
+        .user_agent(&format!("Solara-Rust/{}", horizon_core::release::VERSION))
         .build();
     let doc = json::parse(&agent.get(discovery).call().ok()?.into_string().ok()?, true).ok()?;
     let url =
@@ -159,7 +159,7 @@ pub fn fetch_services_key_sets(discovery: &str) -> Result<ServicesKeySets, &'sta
     const FAILED: &str = "Failed to request Minecraft Services public key";
     let agent = ureq::AgentBuilder::new()
         .timeout(Duration::from_secs(15))
-        .user_agent(&format!("Horizon/{}", horizon_core::release::VERSION))
+        .user_agent(&format!("Solara-Rust/{}", horizon_core::release::VERSION))
         .build();
     let get = |url: &str| agent.get(url).call().ok()?.into_string().ok();
     let doc = get(discovery)

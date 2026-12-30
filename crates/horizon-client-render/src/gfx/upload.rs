@@ -151,7 +151,7 @@ impl Uploads {
                 let capacity = self.bucket_size(size);
                 Chunk {
                     buffer: self.device.create_buffer(&wgpu::BufferDescriptor {
-                        label: Some("Horizon staging upload buffer"),
+                        label: Some("Solara-Rust staging upload buffer"),
                         size: capacity,
                         usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::MAP_WRITE,
                         mapped_at_creation: true,

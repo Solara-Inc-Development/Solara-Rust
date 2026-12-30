@@ -602,7 +602,7 @@ impl<'a> Split<'a> {
                 let _ = window.request_inner_size(size);
                 window.set_outer_position(at);
                 #[cfg(target_os = "macos")]
-                above_menu_bar(&format!("Horizon {key}"));
+                above_menu_bar(&format!("Solara-Rust {key}"));
             }
             match made {
                 Ok((window, compositor)) => {
@@ -680,7 +680,10 @@ impl<'a> Split<'a> {
             if guest.game.remote.is_some() {
                 // One failing to leave doesn't keep the others in.
                 if let Err(e) = guest.game.leave_server(None) {
-                    log::warn!("Solara-Rust: splitscreen: P{} could not leave: {e}", guest.seat);
+                    log::warn!(
+                        "Solara-Rust: splitscreen: P{} could not leave: {e}",
+                        guest.seat
+                    );
                 }
             } else {
                 // No connection yet: remove the picker and its view immediately.

@@ -433,7 +433,7 @@ unsafe extern "system" fn select_gameinput_device(
 /// useful without installing a logger.
 fn gameinput_log(message: std::fmt::Arguments<'_>) {
     if std::env::var_os("HORIZON_CONTROLLER_LOG").is_some() {
-        log::info!("Horizon: GameInput: {message}");
+        log::info!("Solara-Rust: GameInput: {message}");
     }
 }
 

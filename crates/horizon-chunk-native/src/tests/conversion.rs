@@ -544,7 +544,7 @@ fn refuses_legacy_layout_without_touching_the_source() {
     for root in [world.to_owned(), world.join("DIM-1"), world.join("DIM1")] {
         fixture(&root);
         let before = fs::read(root.join(FULL_FILE)).unwrap();
-        failure(&root, Format::Native, "open the world in Horizon once");
+        failure(&root, Format::Native, "open the world in Solara-Rust once");
         assert_eq!(fs::read(root.join(FULL_FILE)).unwrap(), before);
         assert!(!root.join(STORE_DIR).exists());
         assert!(!root.join("chunks.anvil.backup").exists());

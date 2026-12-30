@@ -223,11 +223,11 @@ impl Snapshot {
         match (record, refused) {
             (Some(Record::Current(list)), _) => Ok(list),
             (None, None) => Err(format!(
-                "no verified {} list yet: Horizon's download hosts haven't answered",
+                "no verified {} list yet: Solara-Rust's download hosts haven't answered",
                 kind.name()
             )),
             (None, Some(why)) => Err(format!(
-                "Horizon's {} list arrived but was refused: {why}",
+                "Solara-Rust's {} list arrived but was refused: {why}",
                 kind.name()
             )),
             (Some(Record::Superseded { epoch }), None) => Err(format!(

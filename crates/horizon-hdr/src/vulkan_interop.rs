@@ -98,7 +98,7 @@ pub(crate) fn validate_extension_names(names: &[String]) -> Vec<String> {
     for raw in names {
         if out.len() >= MAX_EXTRA_EXTENSIONS {
             log::warn!(
-                "Horizon Vulkan interop: ignoring extension '{raw}' (limit {MAX_EXTRA_EXTENSIONS})"
+                "Solara-Rust Vulkan interop: ignoring extension '{raw}' (limit {MAX_EXTRA_EXTENSIONS})"
             );
             break;
         }
@@ -106,7 +106,7 @@ pub(crate) fn validate_extension_names(names: &[String]) -> Vec<String> {
             || raw.len() > MAX_EXTENSION_NAME_BYTES
             || !raw.bytes().all(|b| b.is_ascii_graphic() && b != b'\0')
         {
-            log::warn!("Horizon Vulkan interop: ignoring invalid extension name '{raw}'");
+            log::warn!("Solara-Rust Vulkan interop: ignoring invalid extension name '{raw}'");
             continue;
         }
         if !out.iter().any(|existing| existing == raw) {
@@ -125,7 +125,7 @@ pub(crate) fn filter_posthoc_device_extensions(names: &[String]) -> Vec<String> 
     for name in validated {
         if DENYLISTED_POSTHOC_DEVICE_EXTENSIONS.contains(&name.as_str()) {
             log::warn!(
-                "Horizon Vulkan interop: ignoring post-hoc device extension '{name}' \
+                "Solara-Rust Vulkan interop: ignoring post-hoc device extension '{name}' \
                  (requires matching feature struct before wgpu-hal device open)"
             );
             continue;
@@ -201,7 +201,7 @@ pub fn create_vulkan_instance(
                         });
                         if !offered {
                             log::warn!(
-                                "Horizon Vulkan interop: requested instance extension '{name}' is not offered"
+                                "Solara-Rust Vulkan interop: requested instance extension '{name}' is not offered"
                             );
                             continue;
                         }
@@ -236,7 +236,7 @@ pub fn create_vulkan_instance(
         }
         Err(err) => {
             log::warn!(
-                "Horizon Vulkan interop: creating instance with extra extensions failed ({err}); \
+                "Solara-Rust Vulkan interop: creating instance with extra extensions failed ({err}); \
                  falling back to default wgpu instance"
             );
             None
@@ -335,7 +335,7 @@ pub fn open_vulkan_device_with_extensions(
             });
             if !offered {
                 log::warn!(
-                    "Horizon Vulkan interop: requested device extension '{name}' is not offered"
+                    "Solara-Rust Vulkan interop: requested device extension '{name}' is not offered"
                 );
                 continue;
             }
@@ -388,7 +388,7 @@ pub fn open_vulkan_device_with_extensions(
                 }
                 Err(err) => {
                     log::warn!(
-                        "Horizon Vulkan interop: create_device_from_hal with extra extensions failed ({err}); \
+                        "Solara-Rust Vulkan interop: create_device_from_hal with extra extensions failed ({err}); \
                          falling back to baseline open_vulkan_device"
                     );
                     let fallback = crate::open_vulkan_device(adapter, desc);
@@ -401,7 +401,7 @@ pub fn open_vulkan_device_with_extensions(
         }
         Err(err) => {
             log::warn!(
-                "Horizon Vulkan interop: open_with_callback with extra extensions failed ({err}); \
+                "Solara-Rust Vulkan interop: open_with_callback with extra extensions failed ({err}); \
                  falling back to baseline open_vulkan_device"
             );
             let fallback = crate::open_vulkan_device(adapter, desc);

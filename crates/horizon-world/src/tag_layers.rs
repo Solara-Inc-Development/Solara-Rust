@@ -231,14 +231,14 @@ pub fn frozen_registry_ids<'a>(
     if kinds.contains(&"entity_type")
         && let Ok(bytes) = fs::read(root.join("entity-types.json"))
         && let Ok(rows) = serde_json::from_slice::<HashMap<String, serde::de::IgnoredAny>>(&bytes)
-            .inspect_err(|e| log::warn!("Horizon: entity-types.json is unreadable: {e}"))
+            .inspect_err(|e| log::warn!("Solara-Rust: entity-types.json is unreadable: {e}"))
     {
         result.insert("entity_type", rows.into_keys().map(qualify).collect());
     }
     // `registries.json` holds content mods' block entity types too.
     if let Ok(bytes) = fs::read(root.join("registries.json"))
         && let Ok(mut rows) = serde_json::from_slice::<HashMap<String, Registry>>(&bytes)
-            .inspect_err(|e| log::warn!("Horizon: registries.json is unreadable: {e}"))
+            .inspect_err(|e| log::warn!("Solara-Rust: registries.json is unreadable: {e}"))
     {
         for &kind in kinds {
             if matches!(kind, "entity_type" | "block_entity_type")
@@ -256,7 +256,7 @@ pub fn frozen_registry_ids<'a>(
         return result;
     };
     let Ok(export) = serde_json::from_slice::<Export>(&bytes)
-        .inspect_err(|e| log::warn!("Horizon: command-registries.json is unreadable: {e}"))
+        .inspect_err(|e| log::warn!("Solara-Rust: command-registries.json is unreadable: {e}"))
     else {
         return result;
     };
@@ -339,7 +339,7 @@ pub fn load_with_overlay(
                 Ok(bytes) => bytes,
                 Err(e) => {
                     log::warn!(
-                        "Horizon: skipping unreadable {kind} tag {namespace}:{}: {e}",
+                        "Solara-Rust: skipping unreadable {kind} tag {namespace}:{}: {e}",
                         file.name
                     );
                     continue;
@@ -349,7 +349,7 @@ pub fn load_with_overlay(
                 Ok(v) => v,
                 Err(e) => {
                     log::warn!(
-                        "Horizon: skipping malformed {kind} tag {namespace}:{}: {e}",
+                        "Solara-Rust: skipping malformed {kind} tag {namespace}:{}: {e}",
                         file.name
                     );
                     continue;
@@ -376,7 +376,7 @@ pub fn resolve_with_overlay(
         for bytes in files {
             match serde_json::from_slice::<Value>(bytes) {
                 Ok(v) => raw.entry(id.clone()).or_default().push(&v),
-                Err(e) => log::warn!("Horizon: tag {id} from a data pack skipped: {e}"),
+                Err(e) => log::warn!("Solara-Rust: tag {id} from a data pack skipped: {e}"),
             }
         }
     }

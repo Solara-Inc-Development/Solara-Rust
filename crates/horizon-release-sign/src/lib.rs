@@ -429,7 +429,7 @@ fn digest_in(
 ) -> Result<String, String> {
     let (Some(sums), Some(signature)) = (sums, signature) else {
         return Err(format!(
-            "{name} is not signed, and Horizon installs only signed releases: pick a newer version."
+            "{name} is not signed, and Solara-Rust installs only signed releases: pick a newer version."
         ));
     };
     verify(signed_for, sums, signature, keys)?

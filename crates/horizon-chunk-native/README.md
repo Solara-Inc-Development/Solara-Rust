@@ -60,7 +60,7 @@ so a future import into a live folder has to invalidate that cache.
 ## Converting a world (experimental)
 
 Run this on a copy of a closed 26.4.1 world (if the world has an older `DataVersion` or legacy
-root/`DIM-1`/`DIM1` layout, open the copy in Horizon once to upgrade and migrate it first):
+root/`DIM-1`/`DIM1` layout, open the copy in Solara-Rust once to upgrade and migrate it first):
 
 ```sh
 horizon-client --resources /path/to/prepared/26.4.1 convert /path/to/world-copy --into native
@@ -121,7 +121,7 @@ place inside an existing world leaves its storage incompatible with that world's
 either direction. Do not copy the result back into the original world or edit the metadata by
 hand. Use the [whole-world converter](#converting-a-world-experimental) to convert a playable
 world. For a legacy world with storage at the world root, `DIM-1/` or `DIM1/`, open the
-world copy in Horizon once to migrate its layout before using either converter.
+world copy in Solara-Rust once to migrate its layout before using either converter.
 If the dimension is inside a world, keep the world's `session.lock` in the copy so the
 converter can hold it without writing outside the dimension. Symlinks below the world root are not
 supported. If an archive omitted the lock, create an empty

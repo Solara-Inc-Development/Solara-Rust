@@ -1516,7 +1516,7 @@ fn upgrade_player_json(text: &str, ty: Ty) -> Option<String> {
     match std::panic::catch_unwind(|| upgraded_json(&parsed, ty, CURRENT)) {
         Ok(out) => Some(out),
         Err(_) => {
-            log::warn!("Horizon: upgrading an older {ty:?} file failed; it is read as saved");
+            log::warn!("Solara-Rust: upgrading an older {ty:?} file failed; it is read as saved");
             None
         }
     }
