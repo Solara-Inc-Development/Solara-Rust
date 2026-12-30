@@ -32,3 +32,13 @@ pub mod text;
 pub mod uuid;
 pub mod who;
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+/// Solara-Rust's client core facade (text, translations, SNBT, scoreboard, bossbars, gamerules).
+pub mod solara_client_core {
+    pub use super::{
+        DATA_COMPONENT_TYPES, Result, block_entity_nbt, block_entity_types, bossbar, component,
+        component_codec, fastutil_order, gamerules, identifier, key_display, lang, nbt_path,
+        nbt_value, particle_type, pattern, potions, registries, scoreboard, snbt, sound_source,
+        suggestion, text, uuid, who,
+    };
+}
