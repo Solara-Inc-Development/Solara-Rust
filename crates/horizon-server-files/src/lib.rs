@@ -21,3 +21,12 @@ pub mod properties;
 pub mod user_cache;
 pub mod user_lists;
 pub mod virtual_operator;
+
+/// Solara-Rust's dedicated server file & profile management facade.
+pub mod solara_server_files {
+    pub use super::{
+        biome_regions, chat_guard, durable, duration, eula, exploits, json, local_zone,
+        mob_spawning, mod_http, old_users, private_file, profiles, properties, user_cache,
+        user_lists, virtual_operator,
+    };
+}
