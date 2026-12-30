@@ -1,6 +1,6 @@
 //! The Minecraft Java Edition network protocol (of the version in `horizon_core::version`):
 //! primitive codecs, framing, compression, encryption, and typed packets for
-//! every connection state, shared by the Horizon client and (later) server.
+//! every connection state, shared by the Solara-Rust client and server.
 // `deny`, not `forbid`: crypto/blocks.rs allows the ARMv8 AES intrinsics, nothing else.
 #![deny(unsafe_code)]
 pub mod adapter;
@@ -185,3 +185,67 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 /// Engine-owned packet allocation accounting.
 pub mod retained;
+
+/// Solara-Rust's Minecraft Java Edition `26.4.1` (protocol `779`) facade.
+pub mod solara_protocol {
+    pub use super::{
+        Direction, Error, GAME_VERSION, PROTOCOL_VERSION, Result, State, adapter, buf, chunk,
+        chunk_batch, chunk_ref, connection, crypto, entity_data, fixture, frame, ids, item,
+        login_client, login_server, packets, places, registry, resolve_server_addresses, retained,
+        rsa, secure_chat, server_redirect, server_status, servers, text,
+    };
+}
+
+#[cfg(test)]
+mod solara_protocol_tests {
+    use super::buf::{Reader, Writer};
+    use super::{GAME_VERSION, PROTOCOL_VERSION};
+
+    #[test]
+    fn protocol_constants_match_pinned_target() {
+        assert_eq!(PROTOCOL_VERSION, 779);
+        assert_eq!(GAME_VERSION, "26.4.1");
+    }
+
+    #[test]
+    fn varint_varlong_round_trip_and_malformed_fuzz_no_panic() {
+        let mut w = Writer::new();
+        for v in [0, 1, -1, 127, 128, 16_384, i32::MAX, i32::MIN] {
+            w.varint(v);
+        }
+        let bytes = w.data;
+        let mut r = Reader::new(&bytes);
+        for expected in [0, 1, -1, 127, 128, 16_384, i32::MAX, i32::MIN] {
+            assert_eq!(r.varint().unwrap(), expected);
+        }
+        assert_eq!(r.remaining(), 0);
+
+        // Deterministic malformed byte patterns (overlong VarInt, truncated string/NBT/VarLong).
+        let overlong = [0x80u8; 16];
+        assert!(Reader::new(&overlong).varint().is_err());
+        assert!(Reader::new(&overlong).varlong().is_err());
+        assert!(
+            Reader::new(&[0xFF, 0xFF, 0xFF, 0xFF, 0x07])
+                .string(16)
+                .is_err()
+        );
+        assert!(Reader::new(&[0x05, b'h', b'i']).string(16).is_err());
+
+        // Pseudo-random fuzz sweep ensuring zero panics across truncated/arbitrary frames.
+        let mut state = 0x5EED_CAFE_1234_5678u64;
+        for _ in 0..256 {
+            let len = ((state >> 8) % 64) as usize;
+            let mut buf = Vec::with_capacity(len);
+            for _ in 0..len {
+                state = state
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                buf.push((state >> 56) as u8);
+            }
+            let _ = Reader::new(&buf).varint();
+            let _ = Reader::new(&buf).varlong();
+            let _ = Reader::new(&buf).string(32);
+            let _ = Reader::new(&buf).nbt();
+        }
+    }
+}
