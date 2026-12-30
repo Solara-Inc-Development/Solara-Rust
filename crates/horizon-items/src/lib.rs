@@ -41,3 +41,13 @@ pub mod recipe_sources;
 mod tag_tests;
 pub mod use_animation;
 pub use horizon_client_core::Result;
+
+/// Solara-Rust's item registry, components, tags, and recipe-filter facade.
+pub mod solara_items {
+    pub use super::{
+        Result, banner_layer, blocks, bundle, content_namespaces, cooldowns, durability, enchant,
+        equipment, firework, flowers, item_abilities, item_data, item_json, item_nbt, items,
+        kinetic_weapon, mining, native_enchantment_hooks, primary_items, properties,
+        random_sequences, recipe_filters, recipe_sources, use_animation,
+    };
+}
