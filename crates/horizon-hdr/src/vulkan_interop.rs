@@ -172,7 +172,7 @@ pub fn create_vulkan_instance(
     }
     let display = desc.display.as_ref().and_then(|d| d.display_handle().ok());
     let hal_desc = wgpu::hal::InstanceDescriptor {
-        name: "Horizon",
+        name: "Solara-Rust",
         flags: desc.flags,
         memory_budget_thresholds: desc.memory_budget_thresholds,
         backend_options: desc.backend_options.clone(),

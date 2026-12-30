@@ -81,7 +81,7 @@ pub fn vulkan_multi_draw_limit(adapter: &wgpu::Adapter) -> Option<u32> {
 /// (`gfx/mesh_shader.rs`), asked for only when the player turns them on.
 pub fn experimental_features() -> wgpu::ExperimentalFeatures {
     // Safety: wgpu warns that its experimental features may have bugs that reach undefined
-    // behaviour through safe calls. Horizon accepts that only on explicit request.
+    // behaviour through safe calls. Solara-Rust accepts that only on explicit request.
     unsafe { wgpu::ExperimentalFeatures::enabled() }
 }
 
@@ -193,6 +193,18 @@ pub fn empty_pipeline_cache(
             fallback: true,
         })
     })
+}
+
+/// Solara-Rust's HDR metadata & Vulkan interop facade.
+pub mod solara_hdr {
+    #[cfg(target_os = "linux")]
+    pub use super::wayland;
+    pub use super::{
+        CompileOnAllCores, empty_pipeline_cache, experimental_features, set_metadata,
+        vulkan_interop,
+    };
+    #[cfg(not(target_vendor = "apple"))]
+    pub use super::{gl_multi_draw, open_vulkan_device, vulkan_multi_draw_limit};
 }
 
 #[cfg(all(test, not(target_vendor = "apple")))]
