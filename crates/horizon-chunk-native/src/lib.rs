@@ -541,3 +541,32 @@ fn check_tag_position(tag: &NamedTag, x: i32, z: i32) -> Result<()> {
 
 #[cfg(test)]
 mod tests;
+
+/// Solara-Rust's Anvil ↔ native chunk storage facade.
+pub mod solara_chunk_native {
+    pub use super::{STORE_DIR, convert, factory, install};
+}
+
+#[cfg(test)]
+mod solara_native_tests {
+    use super::*;
+    use horizon_core::nbt::{Compound, Tag};
+
+    #[test]
+    fn check_tag_position_validates_root_and_legacy_level() {
+        let inner = Compound::from([("xPos".into(), Tag::Int(2)), ("zPos".into(), Tag::Int(-4))]);
+        let modern = NamedTag {
+            name: "".into(),
+            tag: Tag::Compound(inner.clone()),
+        };
+        assert!(check_tag_position(&modern, 2, -4).is_ok());
+        assert!(check_tag_position(&modern, 3, -4).is_err());
+
+        let legacy = NamedTag {
+            name: "".into(),
+            tag: Tag::Compound(Compound::from([("Level".into(), Tag::Compound(inner))])),
+        };
+        assert!(check_tag_position(&legacy, 2, -4).is_ok());
+        assert!(check_tag_position(&legacy, 2, 0).is_err());
+    }
+}
