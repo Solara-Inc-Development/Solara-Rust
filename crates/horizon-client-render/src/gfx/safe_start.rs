@@ -225,7 +225,9 @@ fn consume(dir: &std::path::Path, g: &mut Graphics, auto: bool) -> Proof {
             .is_err_and(|e| e.kind() != std::io::ErrorKind::NotFound)
             || g.try_save(dir).is_err()
         {
-            log::warn!("Solara-Rust renderer: could not save recovery settings, keeping the marker");
+            log::warn!(
+                "Solara-Rust renderer: could not save recovery settings, keeping the marker"
+            );
             return proof;
         }
     }

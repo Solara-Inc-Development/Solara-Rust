@@ -221,3 +221,20 @@ pub mod render_views;
 
 #[cfg(test)]
 mod test_log;
+
+/// Solara-Rust's `wgpu` renderer, chunk mesher, HUD, and settings UI facade.
+pub mod solara_client_render {
+    pub use super::{
+        assets, atlas_sources, audio, auth, autotune, biome, block_entities, block_entity_render,
+        block_sprites, block_states, camera, chat, chunk, chunk_map, clouds, collisions, connected,
+        containers, crash, custom_sky, dynamic_light, dynamic_resolution, effects, environment,
+        fluid_render, fog, font, gfx, graphics, graphics_ui, hdr_calibration, hud, hud_kit,
+        hud_layout, hud_overlays, level_loading, light, lod, logging, menu_blur, menu_style,
+        mesher, minimap, mipmap, models, mods_screen, monitor, options_file, options_ui, overlay,
+        pack_browser, pack_hooks, pack_screen, packs, particles, perf_gpu, post_chain,
+        radial_overlay, render_geometry, render_slots, render_views, screen_draw, screen_effects,
+        settings, settings_shell, shader_options, shader_pack_list, shader_ui, signs, skins,
+        social, sound_engine, sound_events, sprites, streaming, tab_list, title_edition, trims, ui,
+        weather, widgets, world, worldborder,
+    };
+}

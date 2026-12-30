@@ -1519,7 +1519,10 @@ fn off_atlas_sheet_with_non_multiple_width_and_padding_extracts_exact_cells() {
 
 #[test]
 fn true_type_shared_glyph_keeps_first_codepoint_only() {
-    let raw = ab_glyph::FontVec::try_from_vec(include_bytes!("test_fixtures/space-grotesk-test.ttf").to_vec()).unwrap();
+    let raw = ab_glyph::FontVec::try_from_vec(
+        include_bytes!("test_fixtures/space-grotesk-test.ttf").to_vec(),
+    )
+    .unwrap();
     // In space-grotesk-test.ttf, U+00B5 ('µ') and U+03BC ('μ') share one GlyphId; `codepoint_ids()`
     // yields only the first codepoint per GlyphId (U+00B5).
     let shared = raw.glyph_id('\u{00b5}');

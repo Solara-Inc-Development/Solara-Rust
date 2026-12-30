@@ -163,7 +163,9 @@ impl Queue {
                 });
                 *this.lock() = Some(Landing { done, landed: None });
             }
-            Err(e) => log::warn!("Solara-Rust renderer: no submit thread ({e}); submitting in place"),
+            Err(e) => {
+                log::warn!("Solara-Rust renderer: no submit thread ({e}); submitting in place")
+            }
         }
         this
     }

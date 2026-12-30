@@ -270,7 +270,9 @@ pub(super) fn add(mesher: &Mesher<'_>, tints: &mut Tints<'_>, out: &mut SectionM
         if asked.is_err() {
             batch.refuse(String::new());
             if renderer.mark_failed() {
-                log::warn!("Solara-Rust: a section geometry renderer panicked; it is asked no more");
+                log::warn!(
+                    "Solara-Rust: a section geometry renderer panicked; it is asked no more"
+                );
             }
             continue;
         }

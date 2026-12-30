@@ -585,7 +585,7 @@ impl NativePack {
             .filter(|_| {
                 if !compute_supported {
                     log::warn!(
-                        "Horizon native shader: skipping [displacement] because compute shaders \
+                        "Solara-Rust native shader: skipping [displacement] because compute shaders \
                          are unsupported on this GPU/backend"
                     );
                 }
@@ -598,7 +598,7 @@ impl NativePack {
             .filter(|_| {
                 if !terrain.indirect {
                     log::warn!(
-                        "Horizon native shader: skipping [displacement] because indirect draws \
+                        "Solara-Rust native shader: skipping [displacement] because indirect draws \
                          are unsupported on this GPU/backend"
                     );
                 }

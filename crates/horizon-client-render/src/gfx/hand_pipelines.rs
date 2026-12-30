@@ -111,7 +111,9 @@ impl HandPipelines {
                     let shader = set.hand_shader(slot)?;
                     build(device, base, layout, &shader, format, linear)
                         .map_err(|e| {
-                            log::warn!("Solara-Rust: a mod's hand pipeline is refused by the GPU: {e}");
+                            log::warn!(
+                                "Solara-Rust: a mod's hand pipeline is refused by the GPU: {e}"
+                            );
                         })
                         .ok()
                 });

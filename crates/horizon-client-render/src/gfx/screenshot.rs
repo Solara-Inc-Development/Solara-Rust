@@ -157,7 +157,10 @@ impl PendingScreenshot {
                         Some(path)
                     }
                     Err(e) => {
-                        log::warn!("Solara-Rust renderer: HDR screenshot {}: {e}", path.display());
+                        log::warn!(
+                            "Solara-Rust renderer: HDR screenshot {}: {e}",
+                            path.display()
+                        );
                         None
                     }
                 }
@@ -204,7 +207,10 @@ impl PendingScreenshot {
                     hdr_path = Some(path);
                 }
                 Err(e) => {
-                    log::warn!("Solara-Rust renderer: HDR screenshot {}: {e}", path.display())
+                    log::warn!(
+                        "Solara-Rust renderer: HDR screenshot {}: {e}",
+                        path.display()
+                    )
                 }
             }
         }

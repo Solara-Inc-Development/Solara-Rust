@@ -481,7 +481,9 @@ impl StateModels {
             for text in &layers {
                 match bind_layer(text, &name, &schema, &possible) {
                     Ok(layer) => loaded.push(layer),
-                    Err(e) => log::warn!("Solara-Rust: blockstate definition {file} not loaded: {e}"),
+                    Err(e) => {
+                        log::warn!("Solara-Rust: blockstate definition {file} not loaded: {e}")
+                    }
                 }
             }
             if loaded.is_empty() {

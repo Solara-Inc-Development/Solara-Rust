@@ -3402,7 +3402,9 @@ impl Audio {
                 true
             }
             Err(e) if self.reopen.failed(retrying) => {
-                log::warn!("Solara-Rust: could not reopen the audio output ({e}); trying again soon");
+                log::warn!(
+                    "Solara-Rust: could not reopen the audio output ({e}); trying again soon"
+                );
                 self.mod_streams
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())

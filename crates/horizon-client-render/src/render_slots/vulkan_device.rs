@@ -45,7 +45,7 @@ impl VulkanDeviceRequest {
         if let Some(existing) = self.adapter_picker {
             if !std::ptr::fn_addr_eq(existing, picker) {
                 log::warn!(
-                    "Horizon Vulkan interop: multiple mods registered a Vulkan adapter picker; \
+                    "Solara-Rust Vulkan interop: multiple mods registered a Vulkan adapter picker; \
                      keeping the first"
                 );
             }
