@@ -1,4 +1,4 @@
-//! Vanilla-compatible world data for Horizon. This crate does not run gameplay.
+//! Vanilla-compatible world data for Solara-Rust. This crate does not run gameplay.
 #![forbid(unsafe_code)]
 
 pub mod active_effect_tick;
@@ -160,7 +160,7 @@ pub mod worldgen;
 /// The game's DataVersion (26.4): what the prepared game data and the protocol carry.
 pub const DATA_VERSION: i32 = horizon_core::version::DATA_VERSION;
 
-/// The DataVersion Horizon saves worlds with and upgrades them to.
+/// The DataVersion Solara-Rust saves worlds with and upgrades them to.
 pub const WORLD_DATA_VERSION: i32 = DATA_VERSION;
 /// The release [`WORLD_DATA_VERSION`] is, the name a save's `Version` gives it.
 pub const WORLD_VERSION_NAME: &str = horizon_core::version::VANILLA_VERSION;
@@ -183,3 +183,26 @@ pub mod stepped_interpolation;
 pub mod synced_values;
 
 pub mod inventory_use;
+
+/// Solara-Rust's world generation, simulation primitives, and region storage facade.
+pub mod solara_world {
+    pub use super::{
+        DATA_VERSION, WORLD_DATA_VERSION, WORLD_VERSION_NAME, active_effects, attributes,
+        block_collision, block_entities, block_placement, block_properties, chunk, chunk_status,
+        collision, combat_rules, compression, datafix, dimension_type, environment_system, fluid,
+        fluid_flow, food, heightmap, level, loot, piston_movement, piston_push, player_inventory,
+        poi, potions, region, registry, session_lock, status_effect, world_storage, worldgen,
+    };
+}
+
+#[cfg(test)]
+mod solara_world_tests {
+    use super::{DATA_VERSION, WORLD_DATA_VERSION, WORLD_VERSION_NAME};
+
+    #[test]
+    fn world_version_constants_match_pinned_target() {
+        assert_eq!(DATA_VERSION, 5141);
+        assert_eq!(WORLD_DATA_VERSION, 5141);
+        assert_eq!(WORLD_VERSION_NAME, "26.4.1");
+    }
+}

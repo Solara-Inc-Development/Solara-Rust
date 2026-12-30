@@ -53,7 +53,7 @@ fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
     };
     match command {
         "--help" | "-h" if args.len() == 1 => println!(
-            "Horizon world data tools — Java Edition {}\n\
+            "Solara-Rust world data tools — Java Edition {}\n\
              inspect <region.mca>\n\
              copy-region <source.mca> <new-directory/r.x.z.mca> [gzip|zlib|none|lz4]\n\
              get-block <region.mca> <x> <y> <z>\n\
@@ -87,7 +87,7 @@ fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
             let mut region = RegionFile::open(&args[1])?;
             let chunks: Vec<_> = region.chunks().collect();
             println!(
-                "Horizon region {},{}: {} chunks",
+                "Solara-Rust region {},{}: {} chunks",
                 region.position().x,
                 region.position().z,
                 chunks.len()
