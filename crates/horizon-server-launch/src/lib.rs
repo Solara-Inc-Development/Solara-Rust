@@ -192,7 +192,7 @@ fn resources_for_version(
                 .map(|d| format!("  {}", d.display()))
                 .collect();
             format!(
-                "no prepared game files. Horizon reads them from your own copy of Minecraft {version}:\n\
+                "no prepared game files. Solara-Rust reads them from your own copy of Minecraft {version}:\n\
                  prepare them with `horizon-prepare --prepare --server-jar PATH` (or the launcher) and copy \
                  the folder to resources/ here, or set engine.resources in server.toml. Looked in:\n{}",
                 tried.join("\n")
@@ -258,6 +258,14 @@ pub fn command_with_transfers(
 /// The game's control endpoint in a server folder (`--control-socket`): TCP on 127.0.0.1 with a token, on every OS.
 pub fn control_path(dir: &Path) -> PathBuf {
     dir.join(".horizon/engine.json")
+}
+
+/// Solara-Rust's server supervisor launch & config facade.
+pub mod solara_server_launch {
+    pub use super::{
+        EngineCommandError, GAME_VERSION, Install, command, command_with_transfers, config,
+        control_path, engine_command, program, program_in, prune, resource_candidates, resources,
+    };
 }
 
 #[cfg(test)]
