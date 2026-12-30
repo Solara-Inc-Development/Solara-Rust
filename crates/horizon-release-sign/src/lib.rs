@@ -160,7 +160,7 @@ pub fn verify(
     }
     if !signs(&message(tag, sums), signature, keys) {
         return Err(format!(
-            "{tag}'s signature doesn't match Horizon's release key, so it was not installed. \
+            "{tag}'s signature doesn't match Solara-Rust's release key, so it was not installed. \
              The download may have been tampered with: please report it on Discord or GitHub."
         ));
     }
@@ -578,3 +578,78 @@ impl SigningKey {
 
 #[cfg(test)]
 mod tests;
+
+/// Solara-Rust's signed-release verification & Ed25519 facade.
+pub mod solara_release_sign {
+    pub use super::{
+        Channel, NIGHTLY, PublicKey, SDK_KEY_VAR, SDK_PREFIX, SIGNATURE, SIGNATURE_V2, SNAPSHOT,
+        SUMS, Sha256, SigningKey, build_digest, build_title_version, check, dist, dist_store,
+        is_build, is_nightly, is_sdk, legacy_digest, legacy_digest_for, message, native_build,
+        nightly_date, nightly_version, parse_keys, parse_sums, sdk_digest, sdk_keys_for,
+        sha256_hex, signed_digest, signs, sums_file, trusted_keys, trusted_keys_for, verify,
+    };
+
+    /// Returns `true` when `url` is an HTTPS URL on `allowed_host` without `..` traversal.
+    pub fn is_allowed_dist_url(url: &str, allowed_host: &str) -> bool {
+        url.strip_prefix("https://").is_some_and(|rest| {
+            let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+            let host = authority.split(':').next().unwrap_or("");
+            host.eq_ignore_ascii_case(allowed_host) && !rest.contains("..")
+        })
+    }
+}
+
+#[cfg(test)]
+mod solara_tests {
+    use super::*;
+
+    #[test]
+    fn allowed_dist_url_validation() {
+        let host = "dist.example";
+        assert!(solara_release_sign::is_allowed_dist_url(
+            "https://dist.example/dist/v0.2.2/SHA256SUMS",
+            host
+        ));
+        assert!(!solara_release_sign::is_allowed_dist_url(
+            "https://dist.example/../secret",
+            host
+        ));
+        assert!(!solara_release_sign::is_allowed_dist_url(
+            "http://dist.example/dist/v0.2.2/SHA256SUMS",
+            host
+        ));
+        assert!(!solara_release_sign::is_allowed_dist_url(
+            "https://evil.example/dist/v0.2.2/SHA256SUMS",
+            host
+        ));
+        assert!(!solara_release_sign::is_allowed_dist_url(
+            "https://dist.example.evil.example/SHA256SUMS",
+            host
+        ));
+    }
+
+    #[test]
+    fn verify_rejects_wrong_tag_and_excess_signatures() {
+        let (key, _) = SigningKey::generate().unwrap();
+        let pubkey = key.public();
+        let sums = sums_file(&[("solara-client.tar.gz".into(), sha256_hex(b"hello"))]);
+        let sig = key.sign("v1.0.0", sums.as_bytes());
+        assert!(verify("v1.0.0", sums.as_bytes(), &sig, &[pubkey]).is_ok());
+        assert!(verify("v1.0.1", sums.as_bytes(), &sig, &[pubkey]).is_err());
+
+        // Exceeding MAX_SIGNATURES fails closed even if a valid signature is included.
+        let mut flooded = String::new();
+        for _ in 0..=dist::MAX_SIGNATURES {
+            flooded.push_str(&sig);
+            flooded.push('\n');
+        }
+        assert!(verify("v1.0.0", sums.as_bytes(), &flooded, &[pubkey]).is_err());
+    }
+
+    #[test]
+    fn parse_sums_rejects_malformed_lines() {
+        assert!(parse_sums("not-a-checksum-line\n").is_err());
+        assert!(parse_sums("deadbeef  file.tar.gz\n").is_err());
+        assert!(parse_sums(&format!("{}  \n", "a".repeat(64))).is_err());
+    }
+}

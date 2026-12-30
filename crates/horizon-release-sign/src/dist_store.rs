@@ -52,7 +52,7 @@ pub struct Anchor<'a> {
 }
 
 impl Anchor<'static> {
-    /// The anchor every Horizon client ships: [`root`] and the built-in roles files.
+    /// The anchor every Solara-Rust client ships: [`root`] and the built-in roles files.
     pub fn built_in() -> Self {
         Self {
             root: root(),
@@ -102,7 +102,7 @@ fn private(dir: &Path) -> Result<(), String> {
         let me = unsafe { libc::geteuid() };
         if !meta.is_dir() || meta.uid() != me || meta.permissions().mode() & 0o022 != 0 {
             return Err(format!(
-                "{0} could be changed by another account, so Horizon's signed lists can't be kept \
+                "{0} could be changed by another account, so Solara-Rust's signed lists can't be kept \
                  there: make it a folder of your own that only you can write (`chmod 700 {0}`)",
                 dir.display()
             ));

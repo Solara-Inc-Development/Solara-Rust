@@ -144,7 +144,7 @@ pub fn verify(
         Ok(())
     } else {
         Err(format!(
-            "{asset}'s signature doesn't match Horizon's key for prebuilt native builds, so it was \
+            "{asset}'s signature doesn't match Solara-Rust's key for prebuilt native builds, so it was \
              not installed."
         ))
     }
