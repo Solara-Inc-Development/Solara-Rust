@@ -6342,6 +6342,28 @@ impl VoxelRenderer {
         self.hud_model.head_in_lava = false;
     }
 
+    pub fn apply_recipe_book_add(&mut self, entries: &[SceneRecipeBookEntry], replace: bool) {
+        let rb = &mut self.hud_model.container.recipe_book;
+        if replace {
+            rb.entries.clear();
+        }
+        for e in entries {
+            let disp = ui_slot_for_item(e.result_item_id, 1);
+            rb.entries.push(RecipeBookEntryUi {
+                id: e.id,
+                category_id: e.category_id,
+                result_item_id: e.result_item_id,
+                result_label: disp.label,
+                top_color: disp.top_color,
+                side_color: disp.side_color,
+                ingredients: e.ingredients.clone(),
+                is_furnace: e.is_furnace,
+                width: e.width,
+                height: e.height,
+            });
+        }
+    }
+
     pub fn enter_world_session(&mut self, payload: &EnterWorldPayload) {
         self.upload_sections(&payload.sections);
         self.hud_model.chunk_count = payload.initial_chunks;
@@ -6388,6 +6410,7 @@ pub struct WindowLaunchConfig {
     pub initial_inventory: [(u32, u8); 40],
     pub initial_inventory_damage: [u16; 40],
     pub initial_xp: (f32, i32, i32),
+    pub initial_recipes: Vec<SceneRecipeBookEntry>,
     pub initial_survival: bool,
     pub initial_chunks: usize,
     pub bridge: Option<LiveRenderBridge>,
@@ -6977,6 +7000,9 @@ impl ApplicationHandler for VoxelApp {
                     Ok(mut renderer) => {
                         renderer.set_menu_backdrop(cfg.menu_panorama.as_ref(), &cfg.menu_dirt_tile);
                         renderer.set_gui_textures(&cfg.menu_gui);
+                        if !cfg.initial_recipes.is_empty() {
+                            renderer.apply_recipe_book_add(&cfg.initial_recipes, true);
+                        }
                         self.menu.has_real_logo = renderer.gui_tex.atlas.has_title_logo();
                         self.menu.has_real_buttons = renderer.gui_tex.atlas.has_real_buttons();
                         self.menu.has_real_font = renderer.gui_tex.atlas.has_font();
@@ -8401,25 +8427,7 @@ impl ApplicationHandler for VoxelApp {
                             }
                             RenderSceneUpdate::RecipeBookAdd { entries, replace } => {
                                 if let Some(r) = &mut self.renderer {
-                                    let rb = &mut r.hud_mut().container.recipe_book;
-                                    if replace {
-                                        rb.entries.clear();
-                                    }
-                                    for e in entries {
-                                        let disp = ui_slot_for_item(e.result_item_id, 1);
-                                        rb.entries.push(RecipeBookEntryUi {
-                                            id: e.id,
-                                            category_id: e.category_id,
-                                            result_item_id: e.result_item_id,
-                                            result_label: disp.label,
-                                            top_color: disp.top_color,
-                                            side_color: disp.side_color,
-                                            ingredients: e.ingredients,
-                                            is_furnace: e.is_furnace,
-                                            width: e.width,
-                                            height: e.height,
-                                        });
-                                    }
+                                    r.apply_recipe_book_add(&entries, replace);
                                     hud_dirty = true;
                                 }
                             }

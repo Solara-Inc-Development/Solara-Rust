@@ -7853,145 +7853,9 @@ impl LiveWorld {
         use_max: bool,
     ) -> Option<(OpenedContainerSnapshot, PlayerInventory)> {
         let dp = server_inventory::datapack::active_datapack()?;
-        let recipe = dp.recipe_by_id(recipe_id)?;
         let mut pguard = self.players.write().expect("players lock");
         let p = pguard.get_mut(&entity_id)?;
-        if p.container.container_id != container_id {
-            return None;
-        }
-        let grid_side = match p.container.menu {
-            MenuKind::Player => 2usize,
-            MenuKind::Crafting => 3usize,
-            _ => return None,
-        };
-
-        // Return any existing items in the crafting grid back to the player's inventory first.
-        for g in &mut p.container.craft_grid {
-            if !g.is_empty() {
-                let rem = p.inventory.insert(*g);
-                *g = rem;
-            }
-        }
-        if p.container.craft_grid.iter().any(|s| !s.is_empty()) {
-            return None;
-        }
-
-        let mut target_slots: Vec<Vec<u32>> = vec![Vec::new(); grid_side * grid_side];
-        match &recipe.kind {
-            server_inventory::RuntimeRecipeKind::CraftingShaped {
-                width,
-                height,
-                slots,
-            } => {
-                if (*width as usize) > grid_side || (*height as usize) > grid_side {
-                    return None;
-                }
-                for y in 0..(*height as usize) {
-                    for x in 0..(*width as usize) {
-                        target_slots[y * grid_side + x] = slots[y * (*width as usize) + x].clone();
-                    }
-                }
-            }
-            server_inventory::RuntimeRecipeKind::CraftingShapeless { ingredients } => {
-                if ingredients.len() > grid_side * grid_side {
-                    return None;
-                }
-                for (i, ing) in ingredients.iter().enumerate() {
-                    target_slots[i] = ing.clone();
-                }
-            }
-            _ => return None,
-        }
-
-        let rounds = if use_max { 64 } else { 1 };
-        let mut filled_any = false;
-        let mut locked_item_ids: Vec<Option<u32>> = vec![None; target_slots.len()];
-        for _ in 0..rounds {
-            // Check if we can fill one complete set of ingredients without mixing stack types
-            // or exceeding any item's max stack size.
-            let mut picks: Vec<Option<(usize, u32)>> = Vec::with_capacity(target_slots.len());
-            let mut temp_counts = [0u8; 36];
-            for (i, st) in p.inventory.main.iter().enumerate() {
-                temp_counts[i] = st.count;
-            }
-            let mut ok = true;
-            for (grid_idx, req) in target_slots.iter().enumerate() {
-                if req.is_empty() {
-                    picks.push(None);
-                    continue;
-                }
-                let locked_id = locked_item_ids[grid_idx];
-                if let Some((slot_idx, st)) =
-                    p.inventory.main.iter().enumerate().find(|(idx, s)| {
-                        if s.is_empty() || temp_counts[*idx] == 0 || !req.contains(&s.item_id) {
-                            return false;
-                        }
-                        if let Some(id) = locked_id
-                            && s.item_id != id
-                        {
-                            return false;
-                        }
-                        let cur = p.container.craft_grid[grid_idx];
-                        cur.is_empty()
-                            || (cur.item_id == s.item_id && cur.count < cur.max_stack_size())
-                    })
-                {
-                    temp_counts[slot_idx] -= 1;
-                    locked_item_ids[grid_idx] = Some(st.item_id);
-                    picks.push(Some((slot_idx, st.item_id)));
-                } else {
-                    ok = false;
-                    break;
-                }
-            }
-            if !ok {
-                break;
-            }
-            for (grid_idx, pick) in picks.into_iter().enumerate() {
-                if let Some((inv_slot, item_id)) = pick {
-                    let slot_ref = &mut p.container.craft_grid[grid_idx];
-                    if slot_ref.is_empty() {
-                        *slot_ref = ItemStack::new(item_id, 1);
-                    } else if slot_ref.item_id == item_id
-                        && slot_ref.count < slot_ref.max_stack_size()
-                    {
-                        slot_ref.count += 1;
-                    } else {
-                        continue;
-                    }
-                    p.inventory.main[inv_slot].count -= 1;
-                    if p.inventory.main[inv_slot].count == 0 {
-                        p.inventory.main[inv_slot] = ItemStack::EMPTY;
-                    }
-                    filled_any = true;
-                }
-            }
-        }
-        if !filled_any {
-            return None;
-        }
-
-        p.container.state_id += 1;
-        let view = server_inventory::WindowSlotView {
-            menu: p.container.menu,
-            player_inv: &mut p.inventory,
-            container_slots: &mut [],
-            craft_grid: &mut p.container.craft_grid,
-            carried: &mut p.container.carried,
-            drag_slots: &mut p.container.drag_slots,
-            drag_button: &mut p.container.drag_button,
-        };
-        let total = view.menu.total_slots();
-        let slots: Vec<ItemStack> = (0..total).map(|i| view.get_slot(i)).collect();
-        let snap = OpenedContainerSnapshot {
-            container_id: p.container.container_id,
-            state_id: p.container.state_id,
-            menu: p.container.menu,
-            slots,
-            furnace_data: None,
-            extra_data: Vec::new(),
-        };
-        Some((snap, p.inventory.clone()))
+        apply_place_recipe_for_player(dp, p, container_id, recipe_id, use_max)
     }
 
     /// Applies all instant + timed effects of `potion_id` (`0..=45`) scaled by `duration_scale` to `entity_id`.
@@ -8057,4 +7921,251 @@ impl LiveWorld {
 pub struct AppliedPotionOutcome {
     pub effects: Vec<(u32, u8, i32)>,
     pub vitals_changed: Option<PlayerVitals>,
+}
+
+/// Auto-fills a player's open `2x2` or `3x3` crafting grid from `dp` without mixing
+/// distinct item IDs within a single crafting slot or exceeding max stack sizes.
+pub fn apply_place_recipe_for_player(
+    dp: &server_inventory::RuntimeDataPack,
+    p: &mut ConnectedPlayer,
+    container_id: i32,
+    recipe_id: u32,
+    use_max: bool,
+) -> Option<(OpenedContainerSnapshot, PlayerInventory)> {
+    let recipe = dp.recipe_by_id(recipe_id)?;
+    if p.container.container_id != container_id {
+        return None;
+    }
+    let grid_side = match p.container.menu {
+        MenuKind::Player => 2usize,
+        MenuKind::Crafting => 3usize,
+        _ => return None,
+    };
+
+    // Return any existing items in the crafting grid back to the player's inventory first.
+    for g in &mut p.container.craft_grid {
+        if !g.is_empty() {
+            let rem = p.inventory.insert(*g);
+            *g = rem;
+        }
+    }
+    if p.container.craft_grid.iter().any(|s| !s.is_empty()) {
+        return None;
+    }
+
+    let mut target_slots: Vec<Vec<u32>> = vec![Vec::new(); grid_side * grid_side];
+    match &recipe.kind {
+        server_inventory::RuntimeRecipeKind::CraftingShaped {
+            width,
+            height,
+            slots,
+        } => {
+            if (*width as usize) > grid_side || (*height as usize) > grid_side {
+                return None;
+            }
+            for y in 0..(*height as usize) {
+                for x in 0..(*width as usize) {
+                    target_slots[y * grid_side + x] = slots[y * (*width as usize) + x].clone();
+                }
+            }
+        }
+        server_inventory::RuntimeRecipeKind::CraftingShapeless { ingredients } => {
+            if ingredients.len() > grid_side * grid_side {
+                return None;
+            }
+            for (i, ing) in ingredients.iter().enumerate() {
+                target_slots[i] = ing.clone();
+            }
+        }
+        _ => return None,
+    }
+
+    let rounds = if use_max { 64 } else { 1 };
+    let mut filled_any = false;
+    let mut locked_item_ids: Vec<Option<u32>> = vec![None; target_slots.len()];
+    for _ in 0..rounds {
+        // Check if we can fill one complete set of ingredients without mixing stack types
+        // or exceeding any item's max stack size.
+        let mut picks: Vec<Option<(usize, u32)>> = Vec::with_capacity(target_slots.len());
+        let mut temp_counts = [0u8; 36];
+        for (i, st) in p.inventory.main.iter().enumerate() {
+            temp_counts[i] = st.count;
+        }
+        let mut ok = true;
+        for (grid_idx, req) in target_slots.iter().enumerate() {
+            if req.is_empty() {
+                picks.push(None);
+                continue;
+            }
+            let locked_id = locked_item_ids[grid_idx];
+            if let Some((slot_idx, st)) = p.inventory.main.iter().enumerate().find(|(idx, s)| {
+                if s.is_empty() || temp_counts[*idx] == 0 || !req.contains(&s.item_id) {
+                    return false;
+                }
+                if let Some(id) = locked_id
+                    && s.item_id != id
+                {
+                    return false;
+                }
+                let cur = p.container.craft_grid[grid_idx];
+                cur.is_empty() || (cur.item_id == s.item_id && cur.count < cur.max_stack_size())
+            }) {
+                temp_counts[slot_idx] -= 1;
+                locked_item_ids[grid_idx] = Some(st.item_id);
+                picks.push(Some((slot_idx, st.item_id)));
+            } else {
+                ok = false;
+                break;
+            }
+        }
+        if !ok {
+            break;
+        }
+        for (grid_idx, pick) in picks.into_iter().enumerate() {
+            if let Some((inv_slot, item_id)) = pick {
+                let slot_ref = &mut p.container.craft_grid[grid_idx];
+                if slot_ref.is_empty() {
+                    *slot_ref = ItemStack::new(item_id, 1);
+                } else if slot_ref.item_id == item_id && slot_ref.count < slot_ref.max_stack_size()
+                {
+                    slot_ref.count += 1;
+                } else {
+                    continue;
+                }
+                p.inventory.main[inv_slot].count -= 1;
+                if p.inventory.main[inv_slot].count == 0 {
+                    p.inventory.main[inv_slot] = ItemStack::EMPTY;
+                }
+                filled_any = true;
+            }
+        }
+    }
+    if !filled_any {
+        return None;
+    }
+
+    p.container.state_id += 1;
+    let view = server_inventory::WindowSlotView {
+        menu: p.container.menu,
+        player_inv: &mut p.inventory,
+        container_slots: &mut [],
+        craft_grid: &mut p.container.craft_grid,
+        carried: &mut p.container.carried,
+        drag_slots: &mut p.container.drag_slots,
+        drag_button: &mut p.container.drag_button,
+    };
+    let total = view.menu.total_slots();
+    let mut slots: Vec<ItemStack> = (0..total).map(|i| view.get_slot(i)).collect();
+    if let Some(res) = dp.match_crafting_grid(
+        &p.container.craft_grid[..grid_side * grid_side],
+        grid_side as u8,
+        grid_side as u8,
+    ) {
+        slots[0] = res;
+    }
+    let snap = OpenedContainerSnapshot {
+        container_id: p.container.container_id,
+        state_id: p.container.state_id,
+        menu: p.container.menu,
+        slots,
+        furnace_data: None,
+        extra_data: Vec::new(),
+    };
+    Some((snap, p.inventory.clone()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use server_inventory::{RuntimeDataPack, RuntimeRecipe, RuntimeRecipeKind};
+    use solara_data::generated_items::id as item_id;
+
+    fn test_player(menu: MenuKind, container_id: i32) -> ConnectedPlayer {
+        ConnectedPlayer {
+            entity_id: 1,
+            username: "Tester".into(),
+            uuid: Uuid::nil(),
+            properties: Vec::new(),
+            position: [0.0, 0.0, 0.0],
+            yaw_deg: 0.0,
+            pitch_deg: 0.0,
+            on_ground: true,
+            sneaking: false,
+            sprinting: false,
+            active_mining: None,
+            container: OpenContainerState {
+                container_id,
+                menu,
+                ..Default::default()
+            },
+            next_window_id: 1,
+            game_mode: GameMode::Survival,
+            vitals: PlayerVitals::new_full(0.0),
+            inventory: PlayerInventory::new_empty(),
+            effects: PlayerEffects::default(),
+            bed_spawn: None,
+            anchor_spawn: None,
+            portal_ticks: 0,
+            portal_cooldown: 0,
+            step_distance: 0.0,
+            enchantment_seed: 0,
+            riding_entity_id: None,
+            active_fishing_hook: None,
+            mount_screen_eid: None,
+            ender_chest: [ItemStack::EMPTY; 27],
+            advancements: PlayerAdvancements::default(),
+            stats: PlayerStats::default(),
+            is_gliding: false,
+        }
+    }
+
+    #[test]
+    fn apply_place_recipe_use_max_with_mixed_planks_keeps_slots_homogeneous() {
+        let oak = item_id::OAK_PLANKS;
+        let spruce = item_id::SPRUCE_PLANKS;
+        let stick = item_id::STICK;
+        let dp = RuntimeDataPack {
+            from_external_data: true,
+            item_tags: HashMap::from([("minecraft:planks".into(), vec![oak, spruce])]),
+            recipes: vec![RuntimeRecipe {
+                id: 7,
+                key: "minecraft:stick".into(),
+                group: String::new(),
+                category_id: 3,
+                result: ItemStack::new(stick, 4),
+                kind: RuntimeRecipeKind::CraftingShaped {
+                    width: 1,
+                    height: 2,
+                    slots: vec![vec![oak, spruce], vec![oak, spruce]],
+                },
+            }],
+            block_loots: HashMap::new(),
+        };
+
+        // Case 1: 1 oak + 3 spruce with use_max=true places oak in slot 0 and spruce in slot 1
+        // (mixed #minecraft:planks across slots), stops before mixing types inside slot 0, and
+        // leaves the remaining 2 spruce safely in inventory.
+        let mut player = test_player(MenuKind::Player, 0);
+        player.inventory.main[0] = ItemStack::new(oak, 1);
+        player.inventory.main[1] = ItemStack::new(spruce, 3);
+        let (snap, inv_after) =
+            apply_place_recipe_for_player(&dp, &mut player, 0, 7, true).expect("recipe placed");
+        assert_eq!(player.container.craft_grid[0], ItemStack::new(oak, 1));
+        assert_eq!(player.container.craft_grid[2], ItemStack::new(spruce, 1));
+        assert_eq!(inv_after.main[0], ItemStack::EMPTY);
+        assert_eq!(inv_after.main[1], ItemStack::new(spruce, 2));
+        assert_eq!(snap.slots[0], ItemStack::new(stick, 4));
+
+        // Case 2: 2 oak + 4 spruce places 1 oak in each slot (locked to oak per slot), never mixes
+        // spruce into an oak-occupied slot, and preserves all 4 spruce in inventory.
+        let mut player2 = test_player(MenuKind::Player, 0);
+        player2.inventory.main[0] = ItemStack::new(oak, 2);
+        player2.inventory.main[1] = ItemStack::new(spruce, 4);
+        let (_, inv2) =
+            apply_place_recipe_for_player(&dp, &mut player2, 0, 7, true).expect("recipe placed");
+        assert_eq!(player2.container.craft_grid[0], ItemStack::new(oak, 1));
+        assert_eq!(player2.container.craft_grid[2], ItemStack::new(oak, 1));
+        assert_eq!(inv2.main[0], ItemStack::EMPTY);
+        assert_eq!(inv2.main[1], ItemStack::new(spruce, 4));
+    }
 }
