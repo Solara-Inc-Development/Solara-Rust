@@ -1216,4 +1216,39 @@ mod tests {
             "lava should emit max block light (sum=60)"
         );
     }
+
+    #[test]
+    fn face_shade_codes_anisotropic_flip_and_biome_tints_match_vanilla() {
+        assert_eq!(FaceDir::PosY.shade_code(), 0);
+        assert_eq!(FaceDir::NegZ.shade_code(), 1);
+        assert_eq!(FaceDir::PosZ.shade_code(), 1);
+        assert_eq!(FaceDir::NegX.shade_code(), 2);
+        assert_eq!(FaceDir::PosX.shade_code(), 2);
+        assert_eq!(FaceDir::NegY.shade_code(), 3);
+
+        // Anisotropic diagonal flip switches triangulation strictly when diag02 < diag13.
+        let bright = CornerLightAo {
+            ao: 3,
+            sky_sum: 60,
+            blk_sum: 0,
+        };
+        let dark = CornerLightAo {
+            ao: 0,
+            sky_sum: 12,
+            blk_sum: 0,
+        };
+        let mut flipped = Vec::new();
+        push_quad_indices_anisotropic(&mut flipped, 0, &[dark, bright, dark, bright]);
+        assert_eq!(flipped, vec![1, 2, 3, 1, 3, 0]);
+        let mut normal = Vec::new();
+        push_quad_indices_anisotropic(&mut normal, 0, &[bright, dark, bright, dark]);
+        assert_eq!(normal, vec![0, 1, 2, 0, 2, 3]);
+
+        // Biome grass colormaps vary cleanly across desert vs jungle.
+        let cmaps = crate::assets::BiomeColormaps::default();
+        assert_ne!(
+            cmaps.grass_rgba(solara_data::biomes::id::DESERT),
+            cmaps.grass_rgba(solara_data::biomes::id::JUNGLE)
+        );
+    }
 }

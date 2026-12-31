@@ -3543,12 +3543,12 @@ pub fn build_scene_entities_particles_and_outline_mesh_with_cracks(
         }
     }
 
-    // 12-edge 3D target block wireframe box
+    // 12-edge 3D target block wireframe box (crisp MC-style thin black selection outline)
     if let Some([bx, by, bz]) = target_block {
-        let base = Vec3::new(bx as f32 - 0.004, by as f32 - 0.004, bz as f32 - 0.004);
-        let s = 1.008f32;
-        let t = 0.016f32;
-        let wire = [16, 18, 22, 235];
+        let base = Vec3::new(bx as f32 - 0.002, by as f32 - 0.002, bz as f32 - 0.002);
+        let s = 1.004f32;
+        let t = 0.008f32;
+        let wire = [0, 0, 0, 165];
 
         // 4 X-edges
         for &(ey, ez) in &[(0.0, 0.0), (s - t, 0.0), (0.0, s - t), (s - t, s - t)] {
@@ -3853,29 +3853,40 @@ struct CameraUniformRaw {
 /// Computes dynamic Overworld `(sky_rgb, sunlight_multiplier)` from MC `26.3` `day_time` (`0..24000`).
 pub fn compute_sky_fog_and_sun(day_time_ticks: i64) -> ([f32; 3], f32) {
     let t = (day_time_ticks.rem_euclid(24_000) as f32) / 24_000.0;
-    // t=0.0 (06:00 dawn), t=0.25 (12:00 noon), t=0.52 (sunset), t=0.75 (midnight)
-    if t < 0.45 {
-        ([0.20, 0.44, 0.96], 1.0)
-    } else if t < 0.56 {
-        let k = (t - 0.45) / 0.11;
-        (
-            [0.20 + 0.62 * k, 0.44 - 0.10 * k, 0.96 - 0.58 * k],
-            1.0 - 0.45 * k,
-        )
-    } else if t < 0.64 {
-        let k = (t - 0.56) / 0.08;
-        (
-            [0.82 - 0.78 * k, 0.34 - 0.29 * k, 0.38 - 0.24 * k],
-            0.55 - 0.33 * k,
-        )
-    } else if t < 0.92 {
-        ([0.04, 0.05, 0.14], 0.22)
+    // Smooth continuous MC-style day/sunset/night/dawn curve (t=0 dawn, 0.25 noon, 0.52 sunset, 0.75 midnight).
+    let lerp3 = |a: [f32; 3], b: [f32; 3], k: f32| -> [f32; 3] {
+        [
+            a[0] + (b[0] - a[0]) * k,
+            a[1] + (b[1] - a[1]) * k,
+            a[2] + (b[2] - a[2]) * k,
+        ]
+    };
+    let smooth = |k: f32| -> f32 {
+        let c = k.clamp(0.0, 1.0);
+        c * c * (3.0 - 2.0 * c)
+    };
+    let day_sky = [0.22, 0.46, 0.96];
+    let noon_sky = [0.26, 0.50, 0.98];
+    let dusk_sky = [0.84, 0.36, 0.28];
+    let night_sky = [0.03, 0.04, 0.12];
+
+    if t < 0.06 {
+        let k = smooth(t / 0.06);
+        (lerp3(dusk_sky, day_sky, k), 0.58 + 0.42 * k)
+    } else if t < 0.44 {
+        let arc = ((t - 0.06) / 0.38 * std::f32::consts::PI).sin();
+        (lerp3(day_sky, noon_sky, arc), 0.96 + 0.04 * arc)
+    } else if t < 0.54 {
+        let k = smooth((t - 0.44) / 0.10);
+        (lerp3(day_sky, dusk_sky, k), 0.96 - 0.40 * k)
+    } else if t < 0.62 {
+        let k = smooth((t - 0.54) / 0.08);
+        (lerp3(dusk_sky, night_sky, k), 0.56 - 0.38 * k)
+    } else if t < 0.90 {
+        (night_sky, 0.18)
     } else {
-        let k = (t - 0.92) / 0.08;
-        (
-            [0.04 + 0.16 * k, 0.05 + 0.39 * k, 0.14 + 0.82 * k],
-            0.22 + 0.78 * k,
-        )
+        let k = smooth((t - 0.90) / 0.10);
+        (lerp3(night_sky, dusk_sky, k), 0.18 + 0.40 * k)
     }
 }
 
@@ -5834,11 +5845,14 @@ impl VoxelRenderer {
             camera.z_far * 0.65
         };
         if self.hud_model.head_in_lava {
-            sky_rgb = [0.64, 0.14, 0.02];
-            fog_dist = 10.0;
+            sky_rgb = [0.64, 0.12, 0.02];
+            fog_dist = 3.5;
         } else if self.hud_model.head_in_water {
             sky_rgb = [0.05, 0.20, 0.44];
-            fog_dist = 32.0;
+            fog_dist = 24.0;
+        } else if self.client_effects.has_blindness_or_darkness() {
+            sky_rgb = [0.02, 0.02, 0.04];
+            fog_dist = 8.0;
         }
 
         self.queue.write_buffer(
@@ -9406,5 +9420,36 @@ mod tests {
         ];
         let (pv, pi) = build_entities_and_outline_mesh(&p25_visuals, None);
         assert!(pv.len() > 200 && pi.len() == (pv.len() / 4) * 6);
+    }
+
+    #[test]
+    fn sky_fog_and_sun_transition_is_continuous_and_bounded() {
+        let (_, noon_sun) = compute_sky_fog_and_sun(6_000);
+        let (midnight_rgb, midnight_sun) = compute_sky_fog_and_sun(18_000);
+        let (dusk_rgb, _) = compute_sky_fog_and_sun(12_960);
+        assert!(noon_sun > 0.95);
+        assert!(midnight_sun < 0.25 && midnight_rgb[2] > midnight_rgb[0]);
+        assert!(
+            dusk_rgb[0] > dusk_rgb[2],
+            "sunset must glow warm red/orange"
+        );
+
+        let mut prev = compute_sky_fog_and_sun(0);
+        for tick in (50..=24_000).step_by(50) {
+            let cur = compute_sky_fog_and_sun(tick);
+            for ch in 0..3 {
+                assert!(
+                    (0.0..=1.0).contains(&cur.0[ch]),
+                    "sky channel out of range at tick {tick}: {:?}",
+                    cur.0
+                );
+                assert!(
+                    (cur.0[ch] - prev.0[ch]).abs() < 0.08,
+                    "abrupt sky discontinuity at tick {tick}: {prev:?} -> {cur:?}"
+                );
+            }
+            assert!((0.1..=1.0).contains(&cur.1));
+            prev = cur;
+        }
     }
 }

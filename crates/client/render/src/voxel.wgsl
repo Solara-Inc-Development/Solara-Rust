@@ -57,30 +57,40 @@ fn vs_main(
     let b = f32((w3 >> 16u) & 0xFFu) / 255.0;
     let a = f32((w3 >> 24u) & 0xFFu) / 255.0;
 
+    // Authentic Minecraft Java Edition directional face shading:
+    // top = 1.00, north/south = 0.80, east/west = 0.60, bottom = 0.50.
     var shade = 1.0;
     if (shade_code == 1u) {
         shade = 0.80;
     } else if (shade_code == 2u) {
-        shade = 0.62;
+        shade = 0.60;
     } else if (shade_code == 3u) {
         shade = 0.50;
     }
 
-    let ao = 0.52 + 0.16 * ao_raw;
-    let sun_mult = clamp(u_camera.sky_fog_sun.w, 0.18, 1.0);
-    let voxel_light = clamp(max(sky_light * sun_mult, blk_light * 0.96), 0.10, 1.0);
+    // Authentic Minecraft smooth per-vertex AO curve (0.40, 0.60, 0.80, 1.00).
+    let ao = 0.40 + 0.20 * ao_raw;
+    let sun_mult = clamp(u_camera.sky_fog_sun.w, 0.14, 1.0);
+    let sky_contrib = sky_light * sun_mult;
+    let blk_contrib = blk_light * 0.96;
+    let voxel_light = clamp(max(sky_contrib, blk_contrib), 0.08, 1.0);
+    // Subtle warm torchlight tint when block light dominates over sky light.
+    let torch_bias = clamp((blk_contrib - sky_contrib) * 1.6, 0.0, 1.0);
+    let light_tint = mix(vec3<f32>(1.0, 1.0, 1.0), vec3<f32>(1.08, 0.94, 0.78), torch_bias);
 
     let origin = u_section_origins[section_slot].xyz;
     let world_pos = origin + vec3<f32>(lx, ly, lz);
     let dist = distance(world_pos, u_camera.camera_pos_fog.xyz);
-    let fog_end = max(u_camera.camera_pos_fog.w, 64.0);
+    // Allow tight underwater (24), blindness (8), and lava (3.5) fog without clamping to 64.
+    let fog_end = max(u_camera.camera_pos_fog.w, 1.0);
+    let fog_start = select(fog_end * 0.72, fog_end * 0.12, fog_end < 36.0);
 
     var out: VertexOutput;
     out.clip_pos = u_camera.view_proj * vec4<f32>(world_pos, 1.0);
-    out.color = vec4<f32>(vec3<f32>(r, g, b) * shade * ao * voxel_light, a);
+    out.color = vec4<f32>(vec3<f32>(r, g, b) * shade * ao * voxel_light * light_tint, a);
     out.uv = vec2<f32>(u_tex, v_tex);
     out.tile_meta = tile_id | (greedy_wrap << 15u);
-    out.fog_factor = smoothstep(fog_end * 0.62, fog_end, dist);
+    out.fog_factor = smoothstep(fog_start, fog_end, dist);
     return out;
 }
 
