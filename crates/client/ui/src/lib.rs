@@ -617,4 +617,114 @@ mod tests {
         assert_eq!(font_only.len(), full_fallback.len());
         assert!(both_real.len() < full_fallback.len());
     }
+
+    #[test]
+    fn container_hover_layers_above_items_mount_chest_keeps_bevels_and_carried_scales() {
+        let slot = UiSlotDisplay {
+            item_id: 1,
+            count: 8,
+            label: "stone",
+            top_color: [160, 160, 160, 255],
+            side_color: [120, 120, 120, 255],
+            ..Default::default()
+        };
+        let model = HudModel {
+            width: 1920,
+            height: 1080,
+            health: 20.0,
+            armor_points: 10,
+            inventory_slots: {
+                let mut arr = [UiSlotDisplay::default(); 36];
+                arr[0] = slot;
+                arr
+            },
+            container: ContainerWindowModel {
+                open: true,
+                menu: ContainerMenuKind::Mount { columns: 5 },
+                slots: vec![slot; ContainerMenuKind::Mount { columns: 5 }.total_slots()],
+                hovered_slot: Some(0),
+                carried: UiSlotDisplay {
+                    item_id: 2,
+                    count: 4,
+                    label: "diamond",
+                    top_color: [66, 222, 232, 255],
+                    side_color: [42, 180, 198, 255],
+                    ..Default::default()
+                },
+                cursor_px: [960.0, 540.0],
+                has_container_bg: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let layers = build_full_ui_vertices_layered(&model);
+        // Hover highlight must live in container_fg (above item sprites), never container_base.
+        assert!(
+            layers
+                .container_fg
+                .iter()
+                .any(|v| v.color == [255, 255, 255, 110]),
+            "hovered slot highlight must draw in container_fg above textured item sprites"
+        );
+        assert!(
+            !layers
+                .container_base
+                .iter()
+                .any(|v| v.color == [255, 255, 255, 110]),
+            "hovered slot highlight must not sit behind item sprites in container_base"
+        );
+        // Mount chest slots have no grid baked into horse.png, so #8B8B8B bevels must remain.
+        assert!(
+            layers
+                .container_base
+                .iter()
+                .any(|v| v.color == [139, 139, 139, 255]),
+            "chested mount slots must retain recessed bevels even when horse.png is loaded"
+        );
+        // At 1920x1080 (s = 3.0), carried fallback stack spans 48x48 centered at (960, 540).
+        let carried_top: Vec<[f32; 2]> = layers
+            .container_fg
+            .iter()
+            .filter(|v| v.color == [66, 222, 232, 255])
+            .map(|v| [(v.pos_ndc[0] + 1.0) * 960.0, (1.0 - v.pos_ndc[1]) * 540.0])
+            .collect();
+        assert!(!carried_top.is_empty());
+        let min_x = carried_top
+            .iter()
+            .map(|p| p[0])
+            .fold(f32::INFINITY, f32::min);
+        let max_x = carried_top
+            .iter()
+            .map(|p| p[0])
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert!(
+            (max_x - min_x - 48.0).abs() < 0.5,
+            "carried stack width should scale to 16*s=48px, got {}",
+            max_x - min_x
+        );
+
+        // Held item label shifts upward when armor bar occupies hearts_y - 20.
+        let mut with_armor = HudModel {
+            width: 1280,
+            height: 720,
+            health: 20.0,
+            armor_points: 10,
+            ..Default::default()
+        };
+        with_armor.inventory_slots[0] = slot;
+        let mut no_armor = with_armor.clone();
+        no_armor.armor_points = 0;
+        let min_label_y = |m: &HudModel| {
+            build_full_ui_vertices_layered(m)
+                .hotbar_base
+                .iter()
+                .filter(|v| v.color == [255, 255, 255, 245])
+                .map(|v| (1.0 - v.pos_ndc[1]) * 360.0)
+                .fold(f32::INFINITY, f32::min)
+        };
+        assert!(
+            min_label_y(&with_armor) < min_label_y(&no_armor) - 10.0,
+            "held item label must shift above armor/air row"
+        );
+    }
 }

@@ -2134,15 +2134,13 @@ pub fn build_full_ui_vertices_layered(m: &HudModel) -> HudUiLayers {
         } else {
             [255, 255, 255, 245]
         };
-        push_text_centered_px(
-            &mut out,
-            (sw, sh),
-            cx,
-            hearts_y - 22.0,
-            1.7,
-            held_label,
-            label_col,
-        );
+        let has_extra_row = m.armor_points > 0 || m.head_in_water || m.air_supply < 300;
+        let held_y = if has_extra_row {
+            hearts_y - 38.0
+        } else {
+            hearts_y - 22.0
+        };
+        push_text_centered_px(&mut out, (sw, sh), cx, held_y, 1.7, held_label, label_col);
     }
 
     // Classic Minecraft beveled stone hotbar frame (skipped when real hotbar.png sprite is active)
@@ -3110,7 +3108,12 @@ pub fn build_full_ui_vertices_layered(m: &HudModel) -> HudUiLayers {
         let rects = container_slot_rects(sw, sh, m.container.menu);
         for (slot_idx, [sx, sy, sw_px, sh_px]) in rects {
             let is_hov = m.container.hovered_slot == Some(slot_idx);
-            if !m.container.has_container_bg {
+            let is_mount_chest_slot = matches!(
+                m.container.menu,
+                ContainerMenuKind::Mount { columns }
+                    if (2..2 + usize::from(columns) * 3).contains(&slot_idx)
+            );
+            if !m.container.has_container_bg || is_mount_chest_slot {
                 // Authentic Minecraft recessed slot bevel (#8B8B8B face, #373737 top/left, #FFFFFF bottom/right)
                 push_rect_px(
                     &mut out,
@@ -3136,9 +3139,11 @@ pub fn build_full_ui_vertices_layered(m: &HudModel) -> HudUiLayers {
                     [255, 255, 255, 255],
                 );
             }
+            // Push hover highlight into container_fg so it draws ON TOP of textured item sprites
+            // (and beneath glint/count/durability/tooltip), matching Vanilla MC slot highlighting.
             if is_hov {
                 push_rect_px(
-                    &mut out,
+                    &mut container_fg_layer,
                     sw,
                     sh,
                     [sx + s, sy + s, sw_px - 2.0 * s, sh_px - 2.0 * s],
@@ -3353,19 +3358,39 @@ pub fn build_full_ui_vertices_layered(m: &HudModel) -> HudUiLayers {
         // Recipe Book Toggle Button + Sidebar (`Phase 13`)
         if RecipeBookModel::supports_menu(m.container.menu) {
             let rb_btn = recipe_book_toggle_rect(sw, sh, m.container.menu);
+            let hovered_rb = point_in_rect(m.container.cursor_px, rb_btn);
             let btn_bg = if m.container.recipe_book.open {
                 [56, 132, 76, 245]
+            } else if hovered_rb {
+                [92, 128, 72, 245]
             } else {
-                [66, 74, 96, 235]
+                [66, 98, 56, 240]
             };
-            push_rect_px(&mut out, sw, sh, rb_btn, btn_bg);
-            push_text_px(
+            push_rect_px(&mut out, sw, sh, rb_btn, [0, 0, 0, 255]);
+            push_rect_px(
+                &mut out,
+                sw,
+                sh,
+                [
+                    rb_btn[0] + s,
+                    rb_btn[1] + s,
+                    rb_btn[2] - 2.0 * s,
+                    rb_btn[3] - 2.0 * s,
+                ],
+                btn_bg,
+            );
+            push_text_centered_px(
                 &mut out,
                 (sw, sh),
-                (rb_btn[0] + 6.0, rb_btn[1] + 5.0),
-                1.35,
-                "[RB]",
-                [245, 250, 255, 255],
+                rb_btn[0] + rb_btn[2] * 0.5,
+                (rb_btn[1] + (rb_btn[3] - 7.0 * s) * 0.5).floor(),
+                s,
+                "RB",
+                if hovered_rb {
+                    [255, 255, 160, 255]
+                } else {
+                    [245, 250, 255, 255]
+                },
             );
 
             // Ghost recipe overlays inside crafting slots
@@ -3376,7 +3401,12 @@ pub fn build_full_ui_vertices_layered(m: &HudModel) -> HudUiLayers {
                         &mut out,
                         sw,
                         sh,
-                        [rect[0] + 4.0, rect[1] + 4.0, 28.0, 28.0],
+                        [
+                            rect[0] + s,
+                            rect[1] + s,
+                            rect[2] - 2.0 * s,
+                            rect[3] - 2.0 * s,
+                        ],
                         [gs.top_color[0], gs.top_color[1], gs.top_color[2], 115],
                     );
                 }
@@ -3583,24 +3613,26 @@ pub fn build_full_ui_vertices_layered(m: &HudModel) -> HudUiLayers {
             }
         }
 
-        // Floating cursor carried stack (aligned with 32x32 runtime item sprite)
+        // Floating cursor carried stack (aligned with `16.0 * s` runtime item sprite in `gui_atlas`).
         if m.container.carried.count > 0 {
             let cs = m.container.carried;
-            let sx = m.container.cursor_px[0] - 16.0;
-            let sy = m.container.cursor_px[1] - 16.0;
+            let item_sz = 16.0 * s;
+            let sx = (m.container.cursor_px[0] - item_sz * 0.5).floor();
+            let sy = (m.container.cursor_px[1] - item_sz * 0.5).floor();
             if !m.textured_items.contains(&cs.item_id) {
+                let top_h = (item_sz * 0.32).round();
                 push_rect_px(
                     &mut out,
                     sw,
                     sh,
-                    [sx, sy, 32.0, 10.0],
+                    [sx, sy, item_sz, top_h],
                     [cs.top_color[0], cs.top_color[1], cs.top_color[2], 255],
                 );
                 push_rect_px(
                     &mut out,
                     sw,
                     sh,
-                    [sx, sy + 10.0, 32.0, 22.0],
+                    [sx, sy + top_h, item_sz, item_sz - top_h],
                     [cs.side_color[0], cs.side_color[1], cs.side_color[2], 255],
                 );
             }
@@ -3608,7 +3640,7 @@ pub fn build_full_ui_vertices_layered(m: &HudModel) -> HudUiLayers {
                 push_slot_enchant_glint(
                     &mut carried_overlay,
                     (sw, sh),
-                    [sx, sy, 32.0, 32.0],
+                    [sx, sy, item_sz, item_sz],
                     m.container.glint_time,
                 );
             }
@@ -3617,8 +3649,11 @@ pub fn build_full_ui_vertices_layered(m: &HudModel) -> HudUiLayers {
                 push_text_px(
                     &mut carried_overlay,
                     (sw, sh),
-                    (sx + 32.0 - (cstr.len() as f32) * 8.0, sy + 20.0),
-                    1.3,
+                    (
+                        sx + item_sz - (cstr.len() as f32) * 6.0 * s,
+                        sy + item_sz - 8.0 * s,
+                    ),
+                    s,
                     &cstr,
                     [255, 255, 255, 255],
                 );
@@ -3626,7 +3661,7 @@ pub fn build_full_ui_vertices_layered(m: &HudModel) -> HudUiLayers {
             push_slot_durability_bar(
                 &mut carried_overlay,
                 (sw, sh),
-                [sx - 4.0, sy - 4.0, 40.0],
+                [sx - s, sy - s, item_sz + 2.0 * s],
                 cs.damage,
                 cs.max_damage,
             );

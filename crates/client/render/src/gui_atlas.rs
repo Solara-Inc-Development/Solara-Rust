@@ -1335,7 +1335,12 @@ impl GuiTexRenderer {
                 push_tex_rect(
                     &mut carried_item,
                     (sw, sh),
-                    [cxp - item_sz * 0.5, cyp - item_sz * 0.5, item_sz, item_sz],
+                    [
+                        (cxp - item_sz * 0.5).floor(),
+                        (cyp - item_sz * 0.5).floor(),
+                        item_sz,
+                        item_sz,
+                    ],
                     uv,
                     white,
                 );
