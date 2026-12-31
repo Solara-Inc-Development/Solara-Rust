@@ -8,7 +8,7 @@ use flate2::Compression;
 use flate2::read::{GzDecoder, ZlibDecoder};
 use flate2::write::ZlibEncoder;
 use server_protocol::buf::{PacketReader, PacketWriter};
-use server_protocol::nbt::{NbtTag, read_named_nbt, write_named_nbt};
+use server_protocol::nbt::{NbtTag, read_named_nbt, try_write_named_nbt};
 use std::collections::HashMap;
 use std::fs;
 use std::io::{Read, Write};
@@ -328,7 +328,7 @@ impl AnvilRegion {
     pub fn put_chunk(&mut self, chunk: &WorldChunk, timestamp_secs: u32) -> Result<(), AnvilError> {
         let nbt = chunk_to_nbt(chunk);
         let mut w = PacketWriter::with_capacity(4096);
-        write_named_nbt(&mut w, "", &nbt);
+        try_write_named_nbt(&mut w, "", &nbt)?;
 
         let mut z = ZlibEncoder::new(Vec::new(), Compression::fast());
         z.write_all(w.as_slice())?;

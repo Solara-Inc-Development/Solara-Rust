@@ -482,6 +482,11 @@ fn is_relevant_datapack_path(path: &str) -> bool {
             || p.starts_with("minecraft/loot_table/blocks/"))
 }
 
+const MAX_ZIP_ENTRIES: usize = 65_536;
+const MAX_ZIP_JSON_BYTES: usize = 4 * 1024 * 1024;
+const MAX_ZIP_NESTED_JAR_BYTES: usize = 96 * 1024 * 1024;
+const MAX_ZIP_TOTAL_BYTES: usize = 160 * 1024 * 1024;
+
 /// Minimal bounds-checked ZIP central directory reader supporting Stored (0) & Deflate (8).
 fn read_zip_entries<F>(bytes: &[u8], mut filter: F) -> Result<HashMap<String, Vec<u8>>, String>
 where
@@ -518,9 +523,15 @@ where
     let mut out = HashMap::new();
     let mut pos = cd_offset;
     let cd_end = cd_offset + cd_size;
+    let mut entry_count = 0usize;
+    let mut total_bytes = 0usize;
     while pos + 46 <= cd_end {
         if bytes[pos..pos + 4] != [0x50, 0x4b, 0x01, 0x02] {
             break;
+        }
+        entry_count += 1;
+        if entry_count > MAX_ZIP_ENTRIES {
+            return Err(format!("ZIP entry count exceeds limit {MAX_ZIP_ENTRIES}"));
         }
         let method = u16::from_le_bytes([bytes[pos + 10], bytes[pos + 11]]);
         let comp_size = u32::from_le_bytes([
@@ -528,6 +539,12 @@ where
             bytes[pos + 21],
             bytes[pos + 22],
             bytes[pos + 23],
+        ]) as usize;
+        let uncomp_size = u32::from_le_bytes([
+            bytes[pos + 24],
+            bytes[pos + 25],
+            bytes[pos + 26],
+            bytes[pos + 27],
         ]) as usize;
         let name_len = u16::from_le_bytes([bytes[pos + 28], bytes[pos + 29]]) as usize;
         let extra_len = u16::from_le_bytes([bytes[pos + 30], bytes[pos + 31]]) as usize;
@@ -539,42 +556,91 @@ where
             bytes[pos + 45],
         ]) as usize;
         let header_end = pos + 46;
-        if header_end + name_len > cd_end {
+        let Some(name_end) = header_end.checked_add(name_len) else {
+            return Err("corrupt ZIP entry name length".into());
+        };
+        if name_end > cd_end {
             break;
         }
-        let name = String::from_utf8_lossy(&bytes[header_end..header_end + name_len]).into_owned();
-        pos = header_end + name_len + extra_len + comment_len;
+        let name = String::from_utf8_lossy(&bytes[header_end..name_end]).into_owned();
+        pos = match name_end
+            .checked_add(extra_len)
+            .and_then(|v| v.checked_add(comment_len))
+        {
+            Some(next) => next,
+            None => return Err("corrupt ZIP central directory entry size".into()),
+        };
 
-        if !filter(&name) || local_off + 30 > bytes.len() {
+        if !filter(&name) {
+            continue;
+        }
+        let Some(local_hdr_end) = local_off.checked_add(30) else {
+            return Err(format!("corrupt ZIP local header offset for {name}"));
+        };
+        if local_hdr_end > bytes.len() {
             continue;
         }
         if bytes[local_off..local_off + 4] != [0x50, 0x4b, 0x03, 0x04] {
             continue;
         }
+        let entry_limit = if name.ends_with(".jar") {
+            MAX_ZIP_NESTED_JAR_BYTES
+        } else {
+            MAX_ZIP_JSON_BYTES
+        };
+        if uncomp_size > entry_limit {
+            return Err(format!(
+                "ZIP entry {name} declares {uncomp_size} bytes, exceeds limit {entry_limit}"
+            ));
+        }
         let l_name_len =
             u16::from_le_bytes([bytes[local_off + 26], bytes[local_off + 27]]) as usize;
         let l_extra_len =
             u16::from_le_bytes([bytes[local_off + 28], bytes[local_off + 29]]) as usize;
-        let data_start = local_off + 30 + l_name_len + l_extra_len;
+        let Some(data_start) = local_hdr_end
+            .checked_add(l_name_len)
+            .and_then(|v| v.checked_add(l_extra_len))
+        else {
+            return Err(format!("corrupt ZIP local header length for {name}"));
+        };
         let Some(data_end) = data_start.checked_add(comp_size) else {
-            continue;
+            return Err(format!("corrupt ZIP compressed size for {name}"));
         };
         if data_end > bytes.len() {
             continue;
         }
         let compressed = &bytes[data_start..data_end];
         let decompressed = match method {
-            0 => compressed.to_vec(),
+            0 => {
+                if compressed.len() > entry_limit {
+                    return Err(format!(
+                        "ZIP entry {name} exceeds limit {entry_limit} bytes"
+                    ));
+                }
+                compressed.to_vec()
+            }
             8 => {
-                let mut dec = DeflateDecoder::new(compressed);
+                let cap = entry_limit.saturating_add(1);
+                let mut dec = DeflateDecoder::new(compressed).take(cap as u64);
                 let mut buf = Vec::new();
                 if dec.read_to_end(&mut buf).is_err() {
                     continue;
+                }
+                if buf.len() > entry_limit {
+                    return Err(format!(
+                        "ZIP entry {name} decompressed size exceeds limit {entry_limit} bytes"
+                    ));
                 }
                 buf
             }
             _ => continue,
         };
+        total_bytes = total_bytes.saturating_add(decompressed.len());
+        if total_bytes > MAX_ZIP_TOTAL_BYTES {
+            return Err(format!(
+                "ZIP total decompressed size exceeds limit {MAX_ZIP_TOTAL_BYTES} bytes"
+            ));
+        }
         out.insert(name, decompressed);
     }
     Ok(out)
@@ -1077,5 +1143,101 @@ fn parse_number_provider(val: Option<&Value>, default: u8) -> (u8, u8) {
             (min, max.max(min))
         }
         _ => (default, default),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use flate2::Compression;
+    use flate2::write::DeflateEncoder;
+    use std::io::Write;
+
+    fn build_single_entry_zip(
+        name: &str,
+        method: u16,
+        data: &[u8],
+        declared_uncomp: u32,
+    ) -> Vec<u8> {
+        let mut enc_data = Vec::new();
+        if method == 8 {
+            let mut e = DeflateEncoder::new(&mut enc_data, Compression::fast());
+            e.write_all(data).expect("deflate");
+            e.finish().expect("finish deflate");
+        } else {
+            enc_data.extend_from_slice(data);
+        }
+        let name_b = name.as_bytes();
+        let mut zip = Vec::new();
+        // Local file header
+        zip.extend_from_slice(&[0x50, 0x4b, 0x03, 0x04]);
+        zip.extend_from_slice(&20u16.to_le_bytes());
+        zip.extend_from_slice(&0u16.to_le_bytes());
+        zip.extend_from_slice(&method.to_le_bytes());
+        zip.extend_from_slice(&0u32.to_le_bytes());
+        zip.extend_from_slice(&0u32.to_le_bytes());
+        zip.extend_from_slice(&(enc_data.len() as u32).to_le_bytes());
+        zip.extend_from_slice(&declared_uncomp.to_le_bytes());
+        zip.extend_from_slice(&(name_b.len() as u16).to_le_bytes());
+        zip.extend_from_slice(&0u16.to_le_bytes());
+        zip.extend_from_slice(name_b);
+        zip.extend_from_slice(&enc_data);
+
+        let cd_offset = zip.len() as u32;
+        // Central directory header
+        zip.extend_from_slice(&[0x50, 0x4b, 0x01, 0x02]);
+        zip.extend_from_slice(&20u16.to_le_bytes());
+        zip.extend_from_slice(&20u16.to_le_bytes());
+        zip.extend_from_slice(&0u16.to_le_bytes());
+        zip.extend_from_slice(&method.to_le_bytes());
+        zip.extend_from_slice(&0u32.to_le_bytes());
+        zip.extend_from_slice(&0u32.to_le_bytes());
+        zip.extend_from_slice(&(enc_data.len() as u32).to_le_bytes());
+        zip.extend_from_slice(&declared_uncomp.to_le_bytes());
+        zip.extend_from_slice(&(name_b.len() as u16).to_le_bytes());
+        zip.extend_from_slice(&0u16.to_le_bytes());
+        zip.extend_from_slice(&0u16.to_le_bytes());
+        zip.extend_from_slice(&0u16.to_le_bytes());
+        zip.extend_from_slice(&0u16.to_le_bytes());
+        zip.extend_from_slice(&0u32.to_le_bytes());
+        zip.extend_from_slice(&0u32.to_le_bytes());
+        zip.extend_from_slice(name_b);
+
+        let cd_size = (zip.len() as u32) - cd_offset;
+        // End of central directory
+        zip.extend_from_slice(&[0x50, 0x4b, 0x05, 0x06]);
+        zip.extend_from_slice(&0u16.to_le_bytes());
+        zip.extend_from_slice(&0u16.to_le_bytes());
+        zip.extend_from_slice(&1u16.to_le_bytes());
+        zip.extend_from_slice(&1u16.to_le_bytes());
+        zip.extend_from_slice(&cd_size.to_le_bytes());
+        zip.extend_from_slice(&cd_offset.to_le_bytes());
+        zip.extend_from_slice(&0u16.to_le_bytes());
+        zip
+    }
+
+    #[test]
+    fn read_zip_entries_accepts_valid_and_rejects_deflate_bomb() {
+        let payload = br#"{"type":"minecraft:crafting_shapeless"}"#;
+        let ok_zip = build_single_entry_zip(
+            "data/minecraft/recipe/test.json",
+            8,
+            payload,
+            payload.len() as u32,
+        );
+        let parsed = read_zip_entries(&ok_zip, is_relevant_datapack_path).expect("valid zip");
+        assert_eq!(
+            parsed
+                .get("data/minecraft/recipe/test.json")
+                .map(Vec::as_slice),
+            Some(payload.as_slice())
+        );
+
+        // Spoofed small declared uncompressed size hiding a > 4 MiB deflate stream.
+        let bomb_raw = vec![0u8; MAX_ZIP_JSON_BYTES + 4096];
+        let bomb_zip = build_single_entry_zip("data/minecraft/recipe/bomb.json", 8, &bomb_raw, 16);
+        let err = read_zip_entries(&bomb_zip, is_relevant_datapack_path)
+            .expect_err("zip bomb must be rejected");
+        assert!(err.contains("exceeds limit"), "unexpected error: {err}");
     }
 }

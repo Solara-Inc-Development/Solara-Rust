@@ -286,6 +286,86 @@ pub fn read_network_nbt(r: &mut PacketReader<'_>) -> ProtocolResult<NbtTag> {
     read_payload(r, tag_id)
 }
 
+fn try_write_nbt_string(w: &mut PacketWriter, s: &str) -> ProtocolResult<()> {
+    let max = usize::from(u16::MAX);
+    if s.len() > max {
+        return Err(ProtocolError::LengthTooLarge { len: s.len(), max });
+    }
+    w.write_u16(s.len() as u16);
+    w.write_slice(s.as_bytes());
+    Ok(())
+}
+
+fn try_write_payload(w: &mut PacketWriter, tag: &NbtTag) -> ProtocolResult<()> {
+    match tag {
+        NbtTag::End => {}
+        NbtTag::Byte(v) => w.write_i8(*v),
+        NbtTag::Short(v) => w.write_i16(*v),
+        NbtTag::Int(v) => w.write_i32(*v),
+        NbtTag::Long(v) => w.write_i64(*v),
+        NbtTag::Float(v) => w.write_f32(*v),
+        NbtTag::Double(v) => w.write_f64(*v),
+        NbtTag::ByteArray(vals) => {
+            let len = i32::try_from(vals.len()).map_err(|_| ProtocolError::LengthTooLarge {
+                len: vals.len(),
+                max: i32::MAX as usize,
+            })?;
+            w.write_i32(len);
+            for &b in vals {
+                w.write_i8(b);
+            }
+        }
+        NbtTag::String(s) => try_write_nbt_string(w, s)?,
+        NbtTag::List(items) => {
+            let len = i32::try_from(items.len()).map_err(|_| ProtocolError::LengthTooLarge {
+                len: items.len(),
+                max: i32::MAX as usize,
+            })?;
+            let elem_id = items.first().map_or(TAG_END, NbtTag::tag_id);
+            w.write_u8(elem_id);
+            w.write_i32(len);
+            for item in items {
+                try_write_payload(w, item)?;
+            }
+        }
+        NbtTag::Compound(entries) => {
+            for (name, val) in entries {
+                w.write_u8(val.tag_id());
+                try_write_nbt_string(w, name)?;
+                try_write_payload(w, val)?;
+            }
+            w.write_u8(TAG_END);
+        }
+        NbtTag::IntArray(vals) => {
+            let len = i32::try_from(vals.len()).map_err(|_| ProtocolError::LengthTooLarge {
+                len: vals.len(),
+                max: i32::MAX as usize,
+            })?;
+            w.write_i32(len);
+            for &v in vals {
+                w.write_i32(v);
+            }
+        }
+        NbtTag::LongArray(vals) => {
+            let len = i32::try_from(vals.len()).map_err(|_| ProtocolError::LengthTooLarge {
+                len: vals.len(),
+                max: i32::MAX as usize,
+            })?;
+            w.write_i32(len);
+            for &v in vals {
+                w.write_i64(v);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Writes anonymous/rootless Network NBT, rejecting strings/keys longer than 65535 bytes.
+pub fn try_write_network_nbt(w: &mut PacketWriter, tag: &NbtTag) -> ProtocolResult<()> {
+    w.write_u8(tag.tag_id());
+    try_write_payload(w, tag)
+}
+
 /// Writes anonymous/rootless Network NBT (used on the wire in Minecraft 1.20.2+ / 26.3).
 pub fn write_network_nbt(w: &mut PacketWriter, tag: &NbtTag) {
     w.write_u8(tag.tag_id());
@@ -301,6 +381,16 @@ pub fn read_named_nbt(r: &mut PacketReader<'_>) -> ProtocolResult<(String, NbtTa
     let name = read_nbt_string(r)?;
     let tag = read_payload(r, tag_id)?;
     Ok((name, tag))
+}
+
+/// Writes classic named-root NBT, rejecting strings/keys longer than 65535 bytes.
+pub fn try_write_named_nbt(w: &mut PacketWriter, name: &str, tag: &NbtTag) -> ProtocolResult<()> {
+    w.write_u8(tag.tag_id());
+    if !matches!(tag, NbtTag::End) {
+        try_write_nbt_string(w, name)?;
+        try_write_payload(w, tag)?;
+    }
+    Ok(())
 }
 
 /// Writes classic named-root NBT (used in Anvil `.mca` region files and `level.dat`).
@@ -373,5 +463,26 @@ mod tests {
             panic!("expected big string");
         };
         assert_eq!(big.len(), usize::from(u16::MAX) - 1);
+    }
+
+    #[test]
+    fn try_write_nbt_rejects_oversized_strings_and_keys() {
+        let too_long = "x".repeat(usize::from(u16::MAX) + 1);
+        let mut w = PacketWriter::new();
+        assert!(matches!(
+            try_write_network_nbt(&mut w, &NbtTag::String(too_long.clone())),
+            Err(ProtocolError::LengthTooLarge { .. })
+        ));
+        let mut w2 = PacketWriter::new();
+        let bad_doc = NbtTag::Compound(vec![(too_long.clone(), NbtTag::Byte(1))]);
+        assert!(matches!(
+            try_write_named_nbt(&mut w2, "root", &bad_doc),
+            Err(ProtocolError::LengthTooLarge { .. })
+        ));
+        let mut w3 = PacketWriter::new();
+        assert!(matches!(
+            try_write_named_nbt(&mut w3, &too_long, &NbtTag::Byte(1)),
+            Err(ProtocolError::LengthTooLarge { .. })
+        ));
     }
 }
