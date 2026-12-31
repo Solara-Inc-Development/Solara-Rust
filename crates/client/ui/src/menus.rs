@@ -330,12 +330,21 @@ fn draw_mc_text_field(
     );
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuSliderKind {
+    RenderDistance,
+    Fov,
+    Audio(usize),
+    MouseSensitivity,
+}
+
 #[derive(Debug, Clone)]
 pub struct UiSlider {
     /// Physical-pixel rect `[x, y, w, h]`.
     pub rect: [f32; 4],
     pub label: String,
     pub ratio: f32,
+    pub kind: MenuSliderKind,
 }
 
 /// Collects Options screen sliders using a single layout shared by fallback and runtime sprites.
@@ -361,12 +370,14 @@ pub fn collect_menu_sliders(sw: f32, sh: f32, m: &MenuState) -> Vec<UiSlider> {
                 rect: [rx + 22.0 * u, y0, col_w - 44.0 * u, 20.0 * u],
                 label: format!("{} chunks", m.options.render_distance),
                 ratio: rd_ratio,
+                kind: MenuSliderKind::RenderDistance,
             });
             let fov_ratio = (m.options.fov_deg.clamp(50.0, 110.0) - 50.0) / 60.0;
             sliders.push(UiSlider {
                 rect: [rx + 22.0 * u, y0 + row_step, col_w - 44.0 * u, 20.0 * u],
                 label: format!("{:.0}", m.options.fov_deg),
                 ratio: fov_ratio,
+                kind: MenuSliderKind::Fov,
             });
         }
         OptionsTab::Audio => {
@@ -385,6 +396,7 @@ pub fn collect_menu_sliders(sw: f32, sh: f32, m: &MenuState) -> Vec<UiSlider> {
                         (pct * 100.0).round() as u32
                     ),
                     ratio: pct,
+                    kind: MenuSliderKind::Audio(idx),
                 });
             }
         }
@@ -394,10 +406,60 @@ pub fn collect_menu_sliders(sw: f32, sh: f32, m: &MenuState) -> Vec<UiSlider> {
                 rect: [px + 20.0 * u, y0, pw - 40.0 * u, 20.0 * u],
                 label: format!("Sensitivity: {}%", (sens * 100.0).round() as u32),
                 ratio: sens * 0.5,
+                kind: MenuSliderKind::MouseSensitivity,
             });
         }
     }
     sliders
+}
+
+/// Computes normalized `[0.0, 1.0]` ratio for cursor X across `slider.rect` accounting for thumb width.
+pub fn slider_ratio_from_cursor(rect: [f32; 4], cursor_x: f32, u: f32) -> f32 {
+    let thumb_w = (8.0 * u).min(rect[2] * 0.5);
+    let span = (rect[2] - thumb_w).max(1.0);
+    ((cursor_x - (rect[0] + thumb_w * 0.5)) / span).clamp(0.0, 1.0)
+}
+
+/// Hit-tests all Options sliders and returns `(kind, clamped_ratio)` if clicked.
+pub fn hit_test_menu_slider(
+    sw: f32,
+    sh: f32,
+    m: &MenuState,
+    cursor: [f32; 2],
+) -> Option<(MenuSliderKind, f32)> {
+    let u = menu_gui_scale(sw, sh, m.options.gui_scale);
+    for slider in collect_menu_sliders(sw, sh, m) {
+        if point_in_rect(cursor, slider.rect) {
+            let ratio = slider_ratio_from_cursor(slider.rect, cursor[0], u);
+            return Some((slider.kind, ratio));
+        }
+    }
+    None
+}
+
+/// Applies a normalized `[0.0, 1.0]` slider ratio to `m.options` and returns whether live camera/render options need refresh.
+pub fn apply_menu_slider(m: &mut MenuState, kind: MenuSliderKind, ratio: f32) -> bool {
+    let r = ratio.clamp(0.0, 1.0);
+    match kind {
+        MenuSliderKind::RenderDistance => {
+            m.options.render_distance = (2.0 + r * 14.0).round().clamp(2.0, 16.0) as u8;
+            true
+        }
+        MenuSliderKind::Fov => {
+            m.options.fov_deg = (50.0 + r * 60.0).round().clamp(50.0, 110.0);
+            true
+        }
+        MenuSliderKind::Audio(idx) => {
+            let cur = m.options.audio.get_slider(idx);
+            let snapped = (r * 100.0).round() / 100.0;
+            m.options.audio.adjust_slider(idx, snapped - cur);
+            false
+        }
+        MenuSliderKind::MouseSensitivity => {
+            m.options.mouse_sensitivity = (r * 40.0).round().clamp(2.0, 40.0) / 20.0;
+            false
+        }
+    }
 }
 
 fn draw_mc_slider(
@@ -1748,5 +1810,37 @@ mod tests {
         real_m.screen = AppScreen::Multiplayer;
         let real_mp = build_menu_ui_vertices(1280.0, 720.0, &real_m);
         assert!(real_mp.len() < mp_verts.len());
+
+        // Direct slider click/drag hit-testing across Video, Audio, and Controls.
+        real_m.screen = AppScreen::Options {
+            return_to_game: false,
+            tab: OptionsTab::Video,
+        };
+        let vsliders = collect_menu_sliders(1280.0, 720.0, &real_m);
+        assert_eq!(vsliders.len(), 2);
+        let fov_r = vsliders[1].rect;
+        let (kind, ratio) = hit_test_menu_slider(
+            1280.0,
+            720.0,
+            &real_m,
+            [fov_r[0] + fov_r[2] - 1.0, fov_r[1] + 5.0],
+        )
+        .expect("FOV slider hit");
+        assert_eq!(kind, MenuSliderKind::Fov);
+        assert!((ratio - 1.0).abs() < 0.05);
+        assert!(apply_menu_slider(&mut real_m, kind, 0.5));
+        assert!((real_m.options.fov_deg - 80.0).abs() < 0.01);
+
+        real_m.screen = AppScreen::Options {
+            return_to_game: false,
+            tab: OptionsTab::Audio,
+        };
+        assert!(!collect_menu_sliders(1280.0, 720.0, &real_m).is_empty());
+        assert!(!apply_menu_slider(
+            &mut real_m,
+            MenuSliderKind::Audio(0),
+            0.25
+        ));
+        assert!((real_m.options.audio.get_slider(0) - 0.25).abs() < 0.02);
     }
 }

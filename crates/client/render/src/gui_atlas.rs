@@ -1738,11 +1738,13 @@ mod tests {
             rect: [100.0, 80.0, 200.0, 40.0],
             label: "FOV".into(),
             ratio: -0.5,
+            kind: client_ui::MenuSliderKind::Fov,
         };
         let slider_hi = UiSlider {
             rect: [100.0, 80.0, 200.0, 40.0],
             label: "FOV".into(),
             ratio: 1.5,
+            kind: client_ui::MenuSliderKind::Fov,
         };
         let mut norm = Vec::new();
         let mut hov = Vec::new();

@@ -13,11 +13,13 @@ use client_particles::{Particle, ParticleWorld};
 use client_progression::ProgressionState;
 use client_ui::{
     AppScreen, BossBarView, ClientOptions, ContainerExtraHit, ContainerMenuKind, HudModel,
-    KeyAction, MenuHitAction, MenuState, OptionsTab, QUICK_CRAFT_RECIPES, RecipeBookEntryUi,
-    RecipeBookHitAction, ServerListEntry, ServerPingState, SingleplayerWorldEntry, UiSlotDisplay,
-    UiVertex, build_full_ui_vertices_layered, build_menu_ui_vertices, hit_test_container_extra,
-    hit_test_container_slot, hit_test_menu, hit_test_pause_menu, hit_test_recipe_book,
-    is_inside_container_panel, is_inside_recipe_book_panel, menu_band_bounds_px, menu_gui_scale,
+    KeyAction, MenuHitAction, MenuSliderKind, MenuState, OptionsTab, QUICK_CRAFT_RECIPES,
+    RecipeBookEntryUi, RecipeBookHitAction, ServerListEntry, ServerPingState,
+    SingleplayerWorldEntry, UiSlotDisplay, UiVertex, apply_menu_slider,
+    build_full_ui_vertices_layered, build_menu_ui_vertices, collect_menu_sliders,
+    hit_test_container_extra, hit_test_container_slot, hit_test_menu, hit_test_menu_slider,
+    hit_test_pause_menu, hit_test_recipe_book, is_inside_container_panel,
+    is_inside_recipe_book_panel, menu_band_bounds_px, menu_gui_scale, slider_ratio_from_cursor,
 };
 use client_world::assets::{
     BlockTextureAtlas, PanoramaCubemap, RuntimeGuiTextures, TILE_BYTES, TILE_SIZE,
@@ -6746,6 +6748,7 @@ struct VoxelApp {
     pressed_keys: HashSet<KeyCode>,
     lmb_held: bool,
     drag_button: Option<u8>,
+    active_slider: Option<MenuSliderKind>,
     recipe_book_search_focused: bool,
     last_slot_click: Option<(Instant, usize)>,
     paused: bool,
@@ -7385,6 +7388,22 @@ impl ApplicationHandler for VoxelApp {
                 let cy = position.y as f32;
                 self.menu.cursor_px = [cx, cy];
                 if self.menu.screen != AppScreen::InGame {
+                    if let Some(active) = self.active_slider
+                        && let Some(r) = &self.renderer
+                    {
+                        let sw = r.config.width.max(1) as f32;
+                        let sh = r.config.height.max(1) as f32;
+                        let u = menu_gui_scale(sw, sh, self.menu.options.gui_scale);
+                        if let Some(sl) = collect_menu_sliders(sw, sh, &self.menu)
+                            .into_iter()
+                            .find(|s| s.kind == active)
+                        {
+                            let ratio = slider_ratio_from_cursor(sl.rect, cx, u);
+                            if apply_menu_slider(&mut self.menu, active, ratio) {
+                                self.apply_options_live();
+                            }
+                        }
+                    }
                     if let Some(r) = &mut self.renderer {
                         r.rebuild_menu_ui(&self.menu);
                     }
@@ -7471,12 +7490,28 @@ impl ApplicationHandler for VoxelApp {
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 if self.menu.screen != AppScreen::InGame {
+                    if state == ElementState::Released && button == MouseButton::Left {
+                        self.active_slider = None;
+                        return;
+                    }
                     if state == ElementState::Pressed
                         && button == MouseButton::Left
                         && let Some(r) = &self.renderer
                     {
                         let sw = r.config.width.max(1) as f32;
                         let sh = r.config.height.max(1) as f32;
+                        if let Some((kind, ratio)) =
+                            hit_test_menu_slider(sw, sh, &self.menu, self.menu.cursor_px)
+                        {
+                            self.active_slider = Some(kind);
+                            if apply_menu_slider(&mut self.menu, kind, ratio) {
+                                self.apply_options_live();
+                            }
+                            if let Some(rr) = &mut self.renderer {
+                                rr.rebuild_menu_ui(&self.menu);
+                            }
+                            return;
+                        }
                         if let Some(action) = hit_test_menu(sw, sh, &self.menu, self.menu.cursor_px)
                         {
                             self.handle_menu_action(event_loop, action);
@@ -9368,6 +9403,7 @@ pub fn run_voxel_window(launch: WindowLaunchConfig) -> Result<()> {
         pressed_keys: HashSet::new(),
         lmb_held: false,
         drag_button: None,
+        active_slider: None,
         recipe_book_search_focused: false,
         last_slot_click: None,
         paused: false,

@@ -29,9 +29,10 @@ pub use hud_layout::{
 };
 pub use i18n::{LanguageCatalog, ResourcePackEntry, ResourcePackStack, ServerPackPrompt};
 pub use menus::{
-    AppScreen, MenuHitAction, MenuState, OptionsTab, UiButton, UiSlider, build_menu_ui_vertices,
-    collect_menu_buttons, collect_menu_sliders, hit_test_menu, hit_test_pause_menu,
-    menu_band_bounds_px, menu_gui_scale,
+    AppScreen, MenuHitAction, MenuSliderKind, MenuState, OptionsTab, UiButton, UiSlider,
+    apply_menu_slider, build_menu_ui_vertices, collect_menu_buttons, collect_menu_sliders,
+    hit_test_menu, hit_test_menu_slider, hit_test_pause_menu, menu_band_bounds_px, menu_gui_scale,
+    slider_ratio_from_cursor,
 };
 pub use options::{
     AudioOptions, ClientOptions, KeyAction, KeyBindings, ServerListEntry, ServerPingState,
