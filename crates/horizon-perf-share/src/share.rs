@@ -6,7 +6,8 @@ use sha2::{Digest, Sha256};
 use url::Url;
 
 use crate::http::{
-    CONTENT_TYPE, MAX_BYTES, agent, parse_http_url, read_bounded, response, response_status,
+    CONTENT_TYPE, MAX_BYTES, agent, parse_http_url, read_bounded, read_bounded_file, response,
+    response_status,
 };
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -175,8 +176,7 @@ fn sha256(bytes: &[u8]) -> String {
 }
 
 fn read_capture(path: &Path) -> Result<Vec<u8>, String> {
-    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
-    read_bounded(file)
+    read_bounded_file(path)
 }
 
 /// The capture's fresh upload and its receipt, written over any old one; the receipt is private to its owner.

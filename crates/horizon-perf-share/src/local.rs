@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use crate::http::{parse_http_url, read_bounded};
+use crate::http::{parse_http_url, read_bounded_file};
 
 const TIMEOUT: Duration = Duration::from_secs(120);
 const REQUEST_HEAD: usize = 8 * 1024;
@@ -38,20 +38,19 @@ pub fn offer(file: &Path, viewer: &str) -> Result<Offer, String> {
 }
 
 pub(crate) fn offer_for(file: &Path, viewer: &str, timeout: Duration) -> Result<Offer, String> {
-    let origin = parse_http_url(viewer)
-        .map_err(|e| format!("the viewer address is not a valid HTTP(S) URL: {e}"))?
-        .origin()
-        .ascii_serialization();
+    let mut viewer_url = parse_http_url(viewer)
+        .map_err(|e| format!("the viewer address is not a valid HTTP(S) URL: {e}"))?;
+    let origin = viewer_url.origin().ascii_serialization();
     if origin == "null" {
         return Err("the viewer address has no web origin".into());
     }
-    let file = std::fs::File::open(file).map_err(|e| e.to_string())?;
-    let bytes = read_bounded(file)?;
+    viewer_url.set_fragment(None);
+    let bytes = read_bounded_file(file)?;
     let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(|e| e.to_string())?;
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let token = token()?;
-    let url = format!("{viewer}#local=http://127.0.0.1:{port}/{token}");
+    let url = format!("{viewer_url}#local=http://127.0.0.1:{port}/{token}");
     let stop = Arc::new(AtomicBool::new(false));
     let flag = stop.clone();
     let thread = std::thread::Builder::new()
@@ -143,21 +142,30 @@ struct Head {
 fn read_head(stream: &mut impl Read) -> io::Result<Option<Head>> {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 1024];
-    loop {
-        if buf.len() > REQUEST_HEAD {
+    let head_end = loop {
+        let remaining = (REQUEST_HEAD + 1).saturating_sub(buf.len());
+        if remaining == 0 {
             return Ok(None);
         }
-        let n = stream.read(&mut chunk)?;
+        let max_read = remaining.min(chunk.len());
+        let n = stream.read(&mut chunk[..max_read])?;
         if n == 0 {
             return Ok(None);
         }
         let start = buf.len().saturating_sub(3);
         buf.extend_from_slice(&chunk[..n]);
-        if buf[start..].windows(4).any(|w| w == b"\r\n\r\n") {
-            break;
+        if let Some(pos) = buf[start..].windows(4).position(|w| w == b"\r\n\r\n") {
+            let end = start + pos + 4;
+            if end > REQUEST_HEAD {
+                return Ok(None);
+            }
+            break end;
         }
-    }
-    let text = String::from_utf8_lossy(&buf);
+        if buf.len() > REQUEST_HEAD {
+            return Ok(None);
+        }
+    };
+    let text = String::from_utf8_lossy(&buf[..head_end - 4]);
     let mut lines = text.split("\r\n");
     let mut first = lines.next().unwrap_or("").split(' ');
     let (Some(method), Some(path)) = (first.next(), first.next()) else {
@@ -293,6 +301,51 @@ mod tests {
         let file = dir.0.join("capture.hzperf");
         std::fs::write(&file, b"bytes").unwrap();
         assert!(offer_for(&file, "data:text/html,hi", Duration::from_secs(1)).is_err());
+    }
+
+    #[test]
+    fn offer_replaces_existing_viewer_fragment() {
+        let dir = tempdir::Dir::new();
+        let file = dir.0.join("capture.hzperf");
+        std::fs::write(&file, b"bytes").unwrap();
+        let offer = offer_for(
+            &file,
+            "https://viewer.example/perf#old",
+            Duration::from_millis(50),
+        )
+        .unwrap();
+        assert_eq!(offer.url.matches('#').count(), 1, "{}", offer.url);
+        assert!(
+            offer
+                .url
+                .starts_with(&format!("{VIEWER}#local=http://127.0.0.1:"))
+        );
+        offer.cancel();
+        let _ = offer.wait();
+    }
+
+    #[test]
+    fn read_head_enforces_request_head_limit_and_stops_at_delimiter() {
+        let prefix = "GET /tok HTTP/1.1\r\nX-Pad: ";
+        let suffix = "\r\n\r\n";
+        let exact = format!(
+            "{prefix}{}{suffix}",
+            "a".repeat(REQUEST_HEAD - prefix.len() - suffix.len())
+        );
+        let parsed = read_head(&mut exact.as_bytes()).unwrap().unwrap();
+        assert_eq!(parsed.method, "GET");
+        assert_eq!(parsed.path, "/tok");
+
+        let oversized = format!(
+            "{prefix}{}{suffix}",
+            "a".repeat(REQUEST_HEAD - prefix.len() - suffix.len() + 1)
+        );
+        assert!(read_head(&mut oversized.as_bytes()).unwrap().is_none());
+
+        let trailing =
+            b"GET /tok HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\nOrigin: https://evil.example\r\n";
+        let parsed = read_head(&mut trailing.as_slice()).unwrap().unwrap();
+        assert_eq!(parsed.origin, None);
     }
 
     #[test]

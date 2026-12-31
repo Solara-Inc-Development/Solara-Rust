@@ -1,6 +1,10 @@
 //! Directory-derived game module and flat test-folder declarations.
 
-use std::{collections::BTreeMap, fs, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::Path,
+};
 
 use crate::module_files;
 
@@ -14,6 +18,7 @@ const NAME_HEADER: &str = "// game-module-name: ";
 /// name; `_tests` modules default to `cfg(test)`, unless their cfg header says `always`.
 pub fn declarations(game: &Path, explicit: &[&str]) -> Result<String, String> {
     let mut modules = BTreeMap::new();
+    let mut seen_names = BTreeSet::new();
     for entry in fs::read_dir(game).map_err(|e| e.to_string())? {
         let path = entry.map_err(|e| e.to_string())?.path();
         if path.extension().is_some_and(|ext| ext == "rs") {
@@ -40,10 +45,14 @@ pub fn declarations(game: &Path, explicit: &[&str]) -> Result<String, String> {
         }
         let roots = collect_area_roots(&path)?;
         for (name, file) in roots {
-            let declaration = render_declaration(&name, &file)?;
-            if modules.insert(name.clone(), declaration).is_some() {
+            let (declaration_name, declaration) = render_declaration(&name, &file)?;
+            if modules.contains_key(&name) {
                 return Err(format!("duplicate game module {name}"));
             }
+            if !seen_names.insert(declaration_name.clone()) {
+                return Err(format!("duplicate game module {declaration_name}"));
+            }
+            modules.insert(name, declaration);
         }
     }
     Ok(modules.into_values().collect())
@@ -66,7 +75,7 @@ fn collect_area_roots(area: &Path) -> Result<Vec<(String, std::path::PathBuf)>, 
     Ok(roots)
 }
 
-fn render_declaration(name: &str, file: &Path) -> Result<String, String> {
+fn render_declaration(name: &str, file: &Path) -> Result<(String, String), String> {
     let source = fs::read_to_string(file).map_err(|e| e.to_string())?;
     let visibility = source
         .lines()
@@ -97,9 +106,12 @@ fn render_declaration(name: &str, file: &Path) -> Result<String, String> {
         .find_map(|line| line.strip_prefix(NAME_HEADER))
         .unwrap_or(name);
     syn::parse_str::<syn::Ident>(declaration_name).map_err(|e| e.to_string())?;
-    Ok(format!(
-        "{cfg}#[path = {:?}]\n{visibility} mod {declaration_name};\n",
-        absolute.to_string_lossy()
+    Ok((
+        declaration_name.to_owned(),
+        format!(
+            "{cfg}#[path = {:?}]\n{visibility} mod {declaration_name};\n",
+            absolute.to_string_lossy()
+        ),
     ))
 }
 

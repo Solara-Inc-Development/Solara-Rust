@@ -16,7 +16,7 @@ const DENYLISTED_POSTHOC_DEVICE_EXTENSIONS: &[&str] = &["VK_EXT_buffer_device_ad
 
 /// Validate and deduplicate requested Vulkan extension names:
 /// - Rejects empty strings, embedded NULs, non-ASCII, whitespace, and control characters.
-/// - Rejects names longer than `MAX_EXTENSION_NAME_BYTES`.
+/// - Rejects names with byte length `>= MAX_EXTENSION_NAME_BYTES` (must leave room for the C NUL byte).
 /// - Caps the returned list at `MAX_EXTRA_EXTENSIONS`.
 pub(crate) fn validate_extension_names(names: &[String]) -> Vec<String> {
     let mut out = Vec::new();
@@ -28,8 +28,8 @@ pub(crate) fn validate_extension_names(names: &[String]) -> Vec<String> {
             break;
         }
         if raw.is_empty()
-            || raw.len() > MAX_EXTENSION_NAME_BYTES
-            || !raw.bytes().all(|b| b.is_ascii_graphic() && b != b'\0')
+            || raw.len() >= MAX_EXTENSION_NAME_BYTES
+            || !raw.bytes().all(|b| b.is_ascii_graphic())
         {
             log::warn!("Solara-Rust Vulkan interop: ignoring invalid extension name '{raw}'");
             continue;
@@ -72,13 +72,15 @@ mod tests {
             "bad space".to_owned(),
             "bad\0nul".to_owned(),
             "non_ascii_ü".to_owned(),
-            "x".repeat(MAX_EXTENSION_NAME_BYTES + 1),
+            "x".repeat(MAX_EXTENSION_NAME_BYTES),
+            "x".repeat(MAX_EXTENSION_NAME_BYTES - 1),
             "VK_KHR_external_semaphore".to_owned(),
         ];
         assert_eq!(
             validate_extension_names(&inputs),
             vec![
                 "VK_KHR_swapchain".to_owned(),
+                "x".repeat(MAX_EXTENSION_NAME_BYTES - 1),
                 "VK_KHR_external_semaphore".to_owned(),
             ]
         );

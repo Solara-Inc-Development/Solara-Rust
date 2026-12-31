@@ -43,15 +43,32 @@ pub(crate) fn parse_http_url(text: &str) -> Result<Url, String> {
 
 /// Reads at most `MAX_BYTES` from `reader`, returning an error if the stream exceeds the cap.
 pub(crate) fn read_bounded(reader: impl Read) -> Result<Vec<u8>, String> {
+    read_bounded_with_limit(reader, MAX_BYTES)
+}
+
+/// Reads at most `limit` bytes from `reader`, returning an error if the stream exceeds `limit`.
+pub(crate) fn read_bounded_with_limit(reader: impl Read, limit: u64) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
     reader
-        .take(MAX_BYTES + 1)
+        .take(limit.saturating_add(1))
         .read_to_end(&mut bytes)
         .map_err(|e| e.to_string())?;
-    if bytes.len() as u64 > MAX_BYTES {
+    if bytes.len() as u64 > limit {
         return Err("the capture exceeds 64 MiB".into());
     }
     Ok(bytes)
+}
+
+/// Opens a file and reads at most `MAX_BYTES`, rejecting oversized regular files before reading.
+pub(crate) fn read_bounded_file(path: &std::path::Path) -> Result<Vec<u8>, String> {
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    if let Ok(meta) = file.metadata()
+        && meta.is_file()
+        && meta.len() > MAX_BYTES
+    {
+        return Err("the capture exceeds 64 MiB".into());
+    }
+    read_bounded(file)
 }
 
 pub(crate) fn response(
@@ -98,5 +115,13 @@ mod tests {
     fn read_bounded_accepts_small_payload() {
         let data = b"hello capture".as_slice();
         assert_eq!(read_bounded(data).unwrap(), data);
+    }
+
+    #[test]
+    fn read_bounded_with_limit_enforces_exact_boundary() {
+        let exact = b"12345".as_slice();
+        assert_eq!(read_bounded_with_limit(exact, 5).unwrap(), exact);
+        let over = b"123456".as_slice();
+        assert!(read_bounded_with_limit(over, 5).is_err());
     }
 }

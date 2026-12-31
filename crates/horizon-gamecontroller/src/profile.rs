@@ -2,13 +2,12 @@
 
 use horizon_client_input::gamepad::{Button, PadState};
 
-/// Clamp `value` into `[min, max]`, mapping non-finite values (`NaN`, `±Inf`) safely to `0.0`
-/// (or clamped range for infinities).
+/// Clamp `value` into `[min, max]`, mapping non-finite values (`NaN`, `±Inf`) safely to `0.0`.
 fn finite_clamp(value: f32, min: f32, max: f32) -> f32 {
-    if value.is_nan() {
-        0.0
-    } else {
+    if value.is_finite() {
         value.clamp(min, max)
+    } else {
+        0.0
     }
 }
 
@@ -166,7 +165,7 @@ mod tests {
 
         profile.left_trigger = f32::NAN;
         profile.right_trigger = f32::INFINITY;
-        assert_eq!(read_state(&profile).triggers, [0.0, 1.0]);
+        assert_eq!(read_state(&profile).triggers, [0.0, 0.0]);
     }
 
     #[test]
@@ -186,6 +185,6 @@ mod tests {
         profile.right_stick_y = f32::NEG_INFINITY;
         let clamped = read_state(&profile);
         assert_eq!(clamped.left, [1.0, -1.0]);
-        assert_eq!(clamped.right, [0.0, -1.0]);
+        assert_eq!(clamped.right, [0.0, 0.0]);
     }
 }

@@ -48,7 +48,28 @@ fn tr(key: &str) -> Text {
 /// Attribution names the Solara-Rust repository.
 pub static HORIZON_EXTRAS: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
+#[cfg(test)]
+thread_local! {
+    static TEST_HORIZON_EXTRAS: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+#[cfg(test)]
+struct TestExtrasGuard(Option<bool>);
+#[cfg(test)]
+impl Drop for TestExtrasGuard {
+    fn drop(&mut self) {
+        TEST_HORIZON_EXTRAS.with(|cell| cell.set(self.0));
+    }
+}
+#[cfg(test)]
+fn with_test_horizon_extras(enabled: bool) -> TestExtrasGuard {
+    let prev = TEST_HORIZON_EXTRAS.with(|cell| cell.replace(Some(enabled)));
+    TestExtrasGuard(prev)
+}
 fn horizon_extras() -> bool {
+    #[cfg(test)]
+    if let Some(enabled) = TEST_HORIZON_EXTRAS.with(std::cell::Cell::get) {
+        return enabled;
+    }
     HORIZON_EXTRAS.load(std::sync::atomic::Ordering::Relaxed)
 }
 /// `text` cut into lines of at most `width` characters, at spaces where it has them.
@@ -5819,6 +5840,7 @@ mod tests {
     /// The panel buttons start at (190, 182), 84 px apart. The footer starts at y 213.
     #[test]
     fn the_mods_page_opens_the_folder_and_a_native_mods_settings() {
+        let _extras = with_test_horizon_extras(true);
         let atlas = atlas();
         let mut s = Settings::default();
         let mut ui = OptionsUi::default();
@@ -7817,6 +7839,7 @@ mod tests {
 
     #[test]
     fn extras_from_horizon_settings_edit_shared_settings_and_return() {
+        let _extras = with_test_horizon_extras(true);
         let atlas = atlas();
         let mut s = Settings::default();
         let mut ui = OptionsUi::default();
@@ -9093,6 +9116,7 @@ mod tests {
     #[test]
     fn every_setting_and_page_is_reached_from_one_place() {
         use std::collections::{BTreeMap, BTreeSet};
+        let _extras = with_test_horizon_extras(true);
         let mut s = Settings::default();
         // The Music page shows once its extra is on.
         s.extras.music_page = true;
@@ -9227,6 +9251,7 @@ mod tests {
 
     #[test]
     fn horizon_settings_hang_off_options_and_reach_every_horizon_page() {
+        let _extras = with_test_horizon_extras(true);
         let s = Settings::default();
         let mut ui = OptionsUi::default();
         let pushes = |ui: &mut OptionsUi| -> Vec<Page> {
@@ -10062,6 +10087,44 @@ mod tests {
         ui.click(&mut s, &atlas, px, py, size, [854, 480], false, false);
         assert_eq!(s.particles, 0);
         ui.shift = false;
+    }
+
+    #[test]
+    fn horizon_extras_defaults_to_false_and_shows_vanilla_slots() {
+        assert!(!HORIZON_EXTRAS.load(std::sync::atomic::Ordering::Relaxed));
+        let s = Settings::default();
+        let mut ui = OptionsUi::default();
+        let (main, _, _, _) = ui.layout(&s, 427.0, 240.0);
+        assert!(!main.iter().any(|w| matches!(
+            w.kind,
+            WKind::Button {
+                act: Act::Push(Page::Horizon | Page::Mods),
+                ..
+            }
+        )));
+        assert!(main.iter().any(|w| matches!(
+            &w.kind,
+            WKind::Button {
+                act: Act::None,
+                active: false,
+                label,
+                ..
+            } if label.plain() == lang::get("options.telemetry")
+        )));
+        assert!(main.iter().any(|w| matches!(
+            w.kind,
+            WKind::Button {
+                act: Act::Push(Page::Credits),
+                active: true,
+                ..
+            }
+        )));
+        ui.show(Page::Credits);
+        let (credits, _, _, _) = ui.layout(&s, 427.0, 240.0);
+        assert!(credits.iter().any(|w| matches!(
+            &w.kind,
+            WKind::Text { text, .. } if text.plain() == lang::get("horizon.plain.official")
+        )));
     }
 }
 

@@ -78,7 +78,7 @@ fn look_is_the_packs_only_over_a_world() {
             (0.0, 0.0),
             &mut |_, _| {},
         );
-        assert_eq!(look.label(&s, &ui.output).plain(), "Look: Horizon");
+        assert_eq!(look.label(&s, &ui.output).plain(), "Look: Solara-Rust");
         assert_eq!(look.blocked(&s, &ui.output), None, "{reason}");
     }
 }

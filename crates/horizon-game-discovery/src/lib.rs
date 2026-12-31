@@ -233,6 +233,22 @@ mod tests {
     }
 
     #[test]
+    fn declarations_refuse_duplicate_logical_module_name() {
+        let dir = TempDir::new("engine-discovery-logical-dup");
+        let root = &dir.0;
+        let first = root.join("first");
+        let second = root.join("second");
+        fs::create_dir_all(&first).unwrap();
+        fs::create_dir_all(&second).unwrap();
+        fs::write(first.join(".game-area"), "").unwrap();
+        fs::write(second.join(".game-area"), "").unwrap();
+        fs::write(first.join("alpha.rs"), "// game-module-name: shared\n").unwrap();
+        fs::write(second.join("beta.rs"), "// game-module-name: shared\n").unwrap();
+        let error = declarations(root, &[]).unwrap_err();
+        assert!(error.contains("duplicate game module shared"), "{error}");
+    }
+
+    #[test]
     fn folder_modules_declare_each_file_in_name_order_and_refuse_what_they_cannot_declare() {
         let dir = TempDir::new("folder-modules");
         let root = &dir.0;

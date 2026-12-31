@@ -52,11 +52,11 @@ These 5 small leaf crates were decomposed and rewritten in-tree with `#![forbid(
 
 | Crate | Modules | Safety / Hardening | Tests Passed |
 | --- | --- | --- | --- |
-| `horizon-game-discovery` | `src/lib.rs`, `src/declarations.rs`, `src/hooks.rs`, `src/exports.rs`, `src/main.rs` | `#![forbid(unsafe_code)]` (lib + bin), removed `.unwrap()` on `file_stem()`, unique temp dirs in tests | 6 unit |
+| `horizon-game-discovery` | `src/lib.rs`, `src/declarations.rs`, `src/hooks.rs`, `src/exports.rs`, `src/main.rs` | `#![forbid(unsafe_code)]` (lib + bin), removed `.unwrap()` on `file_stem()`, unique temp dirs in tests, duplicate logical `game-module-name` detection | 7 unit |
 | `horizon-narrator` | `src/lib.rs`, `src/status.rs`, `src/narrator.rs`, `src/screen.rs`, `src/speech.rs`, `src/speech/*.rs` | `#[deny(unsafe_code)]` on `status.rs`/`narrator.rs`, poisoned-mutex recovery in `speech.rs`, removed `.expect()` & clamped non-finite volume in `speech/linux.rs` & `narrator.rs` | 24 unit |
-| `horizon-hdr` | `src/lib.rs`, `src/device.rs`, `src/metadata.rs`, `src/vulkan_interop/mod.rs`, `src/vulkan_interop/validation.rs`, `src/wayland.rs` | `#[deny(unsafe_code)]` on `validation.rs`, sanitized non-finite/inverted HDR luminance values | 7 unit |
-| `horizon-perf-share` | `src/lib.rs`, `src/http.rs`, `src/local.rs`, `src/share.rs` | `#![forbid(unsafe_code)]`, shared URL/bounded-read helpers, rejects non-HTTP(S)/`"null"` CORS viewer origins, fixed stale `user-agent` assertion in `tests/share.rs` | 12 unit + 4 integration (`--include-ignored`) |
-| `horizon-gamecontroller` | `src/lib.rs`, `src/profile.rs`, `src/macos.rs` | `#[cfg_attr(not(target_os = "macos"), forbid(unsafe_code))]`, clamps triggers `0..=1` and sanitizes `NaN` on sticks/triggers | 7 unit (non-macOS host; `macos.rs` uncompiled here) |
+| `horizon-hdr` | `src/lib.rs`, `src/device.rs`, `src/metadata.rs`, `src/vulkan_interop/mod.rs`, `src/vulkan_interop/validation.rs`, `src/wayland.rs` | `#[deny(unsafe_code)]` on `validation.rs`, sanitized non-finite/inverted HDR luminance values, enforces `VK_MAX_EXTENSION_NAME_SIZE - 1` (255 bytes) | 7 unit |
+| `horizon-perf-share` | `src/lib.rs`, `src/http.rs`, `src/local.rs`, `src/share.rs` | `#![forbid(unsafe_code)]`, shared URL/bounded-read helpers (with file size pre-check), rejects non-HTTP(S)/`"null"` CORS origins, strips existing `#fragment`, exact `REQUEST_HEAD` limit + delimiter slicing, fixed stale `user-agent` assertion | 15 unit + 4 integration (`--include-ignored`) |
+| `horizon-gamecontroller` | `src/lib.rs`, `src/profile.rs`, `src/macos.rs` | `#[cfg_attr(not(target_os = "macos"), forbid(unsafe_code))]`, clamps triggers `0..=1` and maps `NaN`/`±Inf` sticks & triggers to `0.0` | 7 unit (non-macOS host; `macos.rs` uncompiled here) |
 | `horizon-official` | `src/lib.rs`, `src/main.rs` | `#![forbid(unsafe_code)]`, already minimal Solara-branded facade; added `MOD_LINKS`/idempotency unit tests | 2 unit + `horizon-extras` off/on check |
 | `horizon-game` | `src/lib.rs`, `src/main.rs`, `src/solara_brand.rs` | `#![forbid(unsafe_code)]`, already minimal Solara-branded facade; added `solara_brand` unit test | 1 unit |
 
