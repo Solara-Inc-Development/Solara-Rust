@@ -9,6 +9,14 @@ use std::{
 
 pub mod exports;
 
+/// Solara-Rust's directory-derived game module discovery facade.
+pub mod solara_game_discovery {
+    pub use super::{
+        declarations, exports, folder_hooks, folder_modules, host_modules, lan_action_modules,
+        module_files, native_hook_files, native_hook_modules,
+    };
+}
+
 /// Discover area-root modules in deterministic filename order, preserving their logical scope.
 /// `explicit` lists root files or directories declared separately by the caller. Every other
 /// directory needs a `.game-area` marker. Headers select visibility, cfg and an optional logical

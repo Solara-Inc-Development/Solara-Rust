@@ -7,3 +7,8 @@
 
 pub mod split_layout;
 pub mod split_map;
+
+/// Solara-Rust's splitscreen layout & map facade.
+pub mod solara_splitscreen {
+    pub use super::{split_layout, split_map};
+}

@@ -21,3 +21,12 @@ pub mod mouse;
 pub mod radial;
 pub mod snap;
 pub mod window;
+
+/// Solara-Rust's client input layer facade.
+pub mod solara_client_input {
+    pub use super::{
+        actions, clipboard, flickstick, gamepad, gameplay_guide, held, input, input_queue,
+        input_source, interaction_input, key_names, keybinds, keymapping, modifiers, mouse, radial,
+        snap, window,
+    };
+}

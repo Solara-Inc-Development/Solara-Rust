@@ -118,7 +118,7 @@ const LIGHTBAR_LIGHT_OUT: u8 = 1 << 1;
 pub const PLAYER_LEDS_INSTANT: u8 = 1 << 5;
 /// The middle LED: player 1.
 pub const PLAYER_1: u8 = 1 << 2;
-/// The blue a host gives a first pad (`hid-playstation.c`), restored when Horizon lets go.
+/// The blue a host gives a first pad (`hid-playstation.c`), restored when Solara-Rust lets go.
 pub const DEFAULT_LIGHTBAR: [u8; 3] = [0, 0, 128];
 
 /// An adaptive trigger's effect: a mode byte and ten parameters.
@@ -268,6 +268,18 @@ fn crc32_update(crc: u32, byte: u8) -> u32 {
         crc = (crc >> 1) ^ (0xedb8_8320 & (crc & 1).wrapping_neg());
     }
     crc
+}
+
+/// Solara-Rust's controller haptics & HID output facade.
+pub mod solara_dualsense {
+    #[cfg(target_os = "linux")]
+    pub use super::evdev;
+    pub use super::{
+        BT_REPORT_ID, BT_REPORT_LEN, DEFAULT_LIGHTBAR, DUALSENSE, DUALSENSE_EDGE, Link,
+        OUTPUT_SWITCH, Output, PLAYER_1, PLAYER_LEDS_INSTANT, SONY, TRIGGER_OFF, Transport,
+        TriggerEffect, USB_REPORT_ID, USB_REPORT_LEN, Vibration, bt_crc, device, dualshock, finish,
+        haptics, is_dualsense, output_allowed, trigger, xbox,
+    };
 }
 
 #[cfg(test)]

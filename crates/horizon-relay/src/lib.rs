@@ -6,6 +6,11 @@
 //! State is in memory; nothing about players is logged.
 pub mod limits;
 
+/// Solara-Rust's Play with Friends relay facade.
+pub mod solara_relay {
+    pub use super::{Config, Counts, Net, Relay, limits};
+}
+
 use horizon_friends::{
     code,
     wire::{self, ErrorCode, FromRelay, ToRelay},

@@ -276,6 +276,15 @@ pub fn with_narrator<R>(f: impl FnOnce(&mut GameNarrator) -> R) -> R {
     f(&mut narrator())
 }
 
+/// Solara-Rust's text-to-speech & screen narration facade.
+pub mod solara_narrator {
+    pub use super::{
+        GameNarrator, Sink, Status, clear, destroy, init, is_active, recent, say_chat_queued,
+        say_system_chat_queued, say_system_now, say_system_queued, screen, set_status, set_volume,
+        status, toast, update_status, with_narrator,
+    };
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

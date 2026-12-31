@@ -189,7 +189,7 @@ pub fn read_hello(stream: &mut TcpStream) -> io::Result<Hello> {
     }
 }
 /// The guest's side of a code session's opening: send the hello, wait for
-/// its echo (proof a Horizon host listens there).
+/// its echo (proof a Solara-Rust host listens there).
 pub fn code_hello(stream: &mut TcpStream, session: u64) -> io::Result<()> {
     let mut hello = [0u8; 12];
     hello[..4].copy_from_slice(CODE_MAGIC);

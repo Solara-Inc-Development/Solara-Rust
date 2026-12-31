@@ -31,3 +31,8 @@ pub fn register() {
         }
     }
 }
+
+/// Solara-Rust's product branding & link registration facade.
+pub mod solara_official {
+    pub use super::register;
+}

@@ -2,7 +2,7 @@
 # "Running your own relay"). Install the binary as /usr/local/bin/horizon-relay, copy this
 # file to /etc/systemd/system/, then: systemctl enable --now horizon-relay
 [Unit]
-Description=Horizon play-with-friends relay
+Description=Solara-Rust play-with-friends relay
 After=network-online.target
 Wants=network-online.target
 

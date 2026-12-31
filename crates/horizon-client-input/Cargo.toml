@@ -26,7 +26,7 @@ horizon-winit-ios = { path = "../../ios/rust/winit" }
 arboard = { version = "3.6.1", default-features = false, features = ["wayland-data-control"] }
 
 [dev-dependencies]
-# The window icon test decodes Horizon's icon.
+# The window icon test decodes Solara-Rust's icon.
 horizon-theme = { path = "../horizon-theme" }
 
 [features]

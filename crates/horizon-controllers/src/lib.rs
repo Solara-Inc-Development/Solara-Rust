@@ -13,3 +13,8 @@
 #![forbid(unsafe_code)]
 
 pub mod pad_cursor;
+
+/// Solara-Rust's controller platform crate facade.
+pub mod solara_controllers {
+    pub use super::pad_cursor;
+}

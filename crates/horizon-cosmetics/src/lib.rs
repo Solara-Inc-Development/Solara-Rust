@@ -1,5 +1,5 @@
-//! Cosmetic items that Horizon clients draw on players: hats, back items,
-//! shoulder pets, name tag styles, emotes, companions, trails and auras. Only Horizon clients
+//! Cosmetic items that Solara-Rust clients draw on players: hats, back items,
+//! shoulder pets, name tag styles, emotes, companions, trails and auras. Only Solara-Rust clients
 //! see them; the game protocol carries nothing about them
 //! ([docs/cosmetics.md](../../../docs/cosmetics.md)).
 //!
@@ -68,4 +68,19 @@ pub fn enabled() -> bool {
 /// cosmetics service has no Shop to show (development, screenshots).
 pub fn forced() -> bool {
     std::env::var("HORIZON_COSMETICS").as_deref() == Ok("1")
+}
+
+/// Solara-Rust's cosmetics format, poses & service facade.
+pub mod solara_cosmetics {
+    pub use super::{
+        API, Animation, Aura, Axis, BATCH, BODY, Bone, Clock, Companion, Cosmetics, Ease, Emote,
+        Error, FORMAT, Face, Feed, Frame, From, HEAD, HEAD_CLEARANCE, Http, Item, Key, Local,
+        MAX_ALL_KEYS, MAX_AURA_RADIUS, MAX_COMPANION_ANCHOR, MAX_COMPANION_REACH, MAX_KEYS,
+        MAX_LAG, MAX_LENGTH, MAX_MARK, MAX_MOVE, MAX_PARTICLE_SIZE, MAX_PARTS, MAX_REACH,
+        MAX_ROOT_MOVE, MAX_ROOT_TURN, MAX_SPRITE, MAX_TEXTURE, MAX_TRACKS, MAX_TRAIL_LIFETIME,
+        MAX_TRAIL_RATE, MAX_TRAIL_SPRITES, MAX_TURN, MAX_VERTICES, Motion, ON_BY_DEFAULT, POLL,
+        Part, Playing, Pose, Sample, Slot, Tag, Target, Texture, Track, Trail, Transport, Worn,
+        account, apply_pose, emote_wheel, enabled, follow, forced, mark, pose_matrix, prefs,
+        preview, replacement, trail, viewer,
+    };
 }

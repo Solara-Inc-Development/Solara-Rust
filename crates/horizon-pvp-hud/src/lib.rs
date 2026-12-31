@@ -5,3 +5,8 @@
 #![forbid(unsafe_code)]
 
 pub mod pvp_hud;
+
+/// Solara-Rust's PvP & HUD widgets facade.
+pub mod solara_pvp_hud {
+    pub use super::pvp_hud;
+}

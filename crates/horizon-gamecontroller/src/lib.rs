@@ -225,6 +225,13 @@ pub fn register() {
     }
 }
 
+/// Solara-Rust's macOS GameController fallback facade.
+pub mod solara_gamecontroller {
+    pub use super::{
+        GameControllerBackend, GamepadProfile, log_adopted, poll, read_state, register,
+    };
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

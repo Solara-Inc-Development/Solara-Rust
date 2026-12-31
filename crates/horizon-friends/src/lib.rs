@@ -173,6 +173,17 @@ pub fn pump(
         })
 }
 
+/// Solara-Rust's Play with Friends invite & tunnel facade.
+pub mod solara_friends {
+    #[cfg(feature = "game")]
+    pub use super::game;
+    pub use super::{
+        ADDRESS_PREFIX, Code, Deadline, Host, HostConfig, HostEvent, HostState, JoinError,
+        PathMode, Tunnel, code, crypto, deadline, direct, guest, host, invite, portmap, pump,
+        reach, relay_url, resolve_relay, set_tcp_keepalive, stun, wire,
+    };
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
