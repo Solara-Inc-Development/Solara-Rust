@@ -41,7 +41,10 @@ pub(super) fn clientbound(
 pub(super) fn entity_data(session: &Session, data: &mut play::SetEntityData) {
     use crate::adapter::pinned_ids::entity_type as entity;
     use crate::entity_data::{Value, serializer};
-    let Some(kind) = session.kinds.lock().unwrap().get(&data.id).copied() else {
+    let Some(kind) = crate::adapter::lock_unpoison(&session.kinds)
+        .get(&data.id)
+        .copied()
+    else {
         return;
     };
     if kind != entity::SALMON {

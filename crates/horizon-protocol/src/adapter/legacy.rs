@@ -127,7 +127,7 @@ pub(super) fn split_registry_data(tag: &Tag) -> Result<Vec<configuration::Regist
 }
 
 pub(super) fn remember(session: &super::Session, packet: &configuration::RegistryData) {
-    let mut tables = session.legacy_registries.lock().unwrap();
+    let mut tables = crate::adapter::lock_unpoison(&session.legacy_registries);
     Arc::make_mut(&mut tables).insert(
         packet.registry.clone(),
         registry::Ids::from_names(packet.entries.iter().map(|e| e.id.clone()).collect()),

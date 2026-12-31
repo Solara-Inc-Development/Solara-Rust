@@ -1682,7 +1682,13 @@ impl Codec<Vec<String>> for BookPages {
         if !(0..=100).contains(&n) {
             return Err(Error::new(format!("{n} book pages, at most 100")));
         }
-        (0..n).map(|_| r.string(1024)).collect()
+        let count = n as usize;
+        let mut pages = r.vec_for(count)?;
+        for _ in 0..count {
+            Reader::grow_charged(&mut pages, count);
+            pages.push(r.string(1024)?);
+        }
+        Ok(pages)
     }
     fn write(v: &Vec<String>, w: &mut Writer) {
         List::<StrN<1024>>::write(v, w);

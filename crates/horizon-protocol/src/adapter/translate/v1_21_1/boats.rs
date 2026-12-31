@@ -39,10 +39,10 @@ pub(crate) struct Boat {
 pub(crate) fn spawn(session: &Session, old_kind: Option<i32>, entity: &play::AddEntity) {
     let kind = old_kind.and_then(|kind| session.version.ids()?.entity_type.up(kind));
     if !matches!(kind, Some(entity::OAK_BOAT | entity::OAK_CHEST_BOAT)) {
-        session.legacy_boats.lock().unwrap().remove(&entity.id);
+        crate::adapter::lock_unpoison(&session.legacy_boats).remove(&entity.id);
         return;
     }
-    session.legacy_boats.lock().unwrap().insert(
+    crate::adapter::lock_unpoison(&session.legacy_boats).insert(
         entity.id,
         Boat {
             spawn: entity.clone(),
@@ -57,7 +57,7 @@ pub(crate) fn spawn(session: &Session, old_kind: Option<i32>, entity: &play::Add
 
 pub(crate) fn metadata(session: &Session, data: &mut play::SetEntityData) {
     let kind = {
-        let mut boats = session.legacy_boats.lock().unwrap();
+        let mut boats = crate::adapter::lock_unpoison(&session.legacy_boats);
         let Some(boat) = boats.get_mut(&data.id) else {
             return;
         };
@@ -82,7 +82,7 @@ pub(crate) fn metadata(session: &Session, data: &mut play::SetEntityData) {
         });
         boat.spawn.kind
     };
-    session.kinds.lock().unwrap().insert(data.id, kind);
+    crate::adapter::lock_unpoison(&session.kinds).insert(data.id, kind);
 }
 
 fn body(packet: play::Clientbound) -> (i32, Vec<u8>) {
@@ -105,11 +105,11 @@ fn movement(boat: &mut Boat, p: &play::MoveEntity) {
 
 /// Vehicle requests and corrections name no entity; the local player controls the first seat.
 pub(crate) fn controlled(session: &Session, position: [f64; 3], yaw: f32, pitch: f32) {
-    let local = session.local_player.lock().unwrap().map(|p| p.0);
+    let local = crate::adapter::lock_unpoison(&session.local_player).map(|p| p.0);
     let Some(local) = local else {
         return;
     };
-    for boat in session.legacy_boats.lock().unwrap().values_mut() {
+    for boat in crate::adapter::lock_unpoison(&session.legacy_boats).values_mut() {
         if boat.passengers.as_ref().and_then(|p| p.first()) == Some(&local) {
             boat.spawn.position = position;
             boat.spawn.yaw = angle(yaw);
@@ -122,7 +122,7 @@ pub(crate) fn controlled(session: &Session, position: [f64; 3], yaw: f32, pitch:
 /// Recreate only when its type actually changes, retaining its metadata, passengers and lead.
 pub(crate) fn finish(session: &Session, id: i32, payload: Vec<u8>) -> Result<(i32, Vec<u8>)> {
     use packet_ids::play::clientbound as cb;
-    if session.legacy_boats.lock().unwrap().is_empty()
+    if crate::adapter::lock_unpoison(&session.legacy_boats).is_empty()
         || !matches!(
             id,
             cb::SET_ENTITY_DATA
@@ -148,7 +148,7 @@ pub(crate) fn finish(session: &Session, id: i32, payload: Vec<u8>) -> Result<(i3
     let mut queued = Vec::new();
     let mut replaced = None;
     {
-        let mut boats = session.legacy_boats.lock().unwrap();
+        let mut boats = crate::adapter::lock_unpoison(&session.legacy_boats);
         match packet {
             play::Clientbound::SetEntityData(p) => {
                 if let Some(boat) = boats.get_mut(&p.id) {
@@ -263,7 +263,7 @@ pub(crate) fn finish(session: &Session, id: i32, payload: Vec<u8>) -> Result<(i3
         }
     }
     if let Some(entity) = replaced {
-        session.incoming.lock().unwrap().extend(queued);
+        crate::adapter::lock_unpoison(&session.incoming).extend(queued);
         return Ok(body(play::Clientbound::RemoveEntities(
             play::RemoveEntities { ids: vec![entity] },
         )));

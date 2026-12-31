@@ -162,7 +162,10 @@ pub(super) fn client_information(payload: &[u8]) -> Result<Vec<u8>> {
 pub(super) fn entity_data(session: &Session, data: &mut play::SetEntityData) {
     use crate::adapter::pinned_ids::entity_type as entity;
     use crate::entity_data::{Value, serializer};
-    let Some(kind) = session.kinds.lock().unwrap().get(&data.id).copied() else {
+    let Some(kind) = crate::adapter::lock_unpoison(&session.kinds)
+        .get(&data.id)
+        .copied()
+    else {
         return;
     };
     let inserted = match kind {
@@ -285,7 +288,7 @@ pub(super) fn explosion(session: &Session, payload: &[u8]) -> Result<Vec<u8>> {
         // The old client applied the listed destructive block changes immediately. Trigger-block
         // explosions have different block-specific behavior and must not erase their blocks.
         let origin = center.map(|value| value.floor() as i32);
-        let mut queued = session.incoming.lock().unwrap();
+        let mut queued = crate::adapter::lock_unpoison(&session.incoming);
         // Each listed block becomes a packet of its own, so only the first MAX_EXPLOSION_BLOCKS
         // are applied at once (a vanilla blast names a few thousand at most). The server's own
         // block updates for the rest still arrive, as they do for every block it changes.

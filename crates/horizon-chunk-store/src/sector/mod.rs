@@ -1090,9 +1090,7 @@ impl SectorStore {
                 let candidate = extents.by_ref().find_map(|e| {
                     let to = w.alloc().lowest_hole_below(e.1, e.0)?;
                     let (kind, slot) = (e.2, e.3);
-                    let len = region
-                        .table(kind)
-                        .map_or(0, |t| format::unpack(t.load(slot).0).1);
+                    let len = format::unpack(region.table(kind)?.load(slot).0).1;
                     if u64::from(len).max(1) > budget_bytes - charged
                         && !(allow_oversized && charged == 0)
                     {
@@ -1277,7 +1275,31 @@ mod poisoned_lock_tests {
         assert!(region.wipe_staged().is_err());
         // finish() must not panic on a poisoned region writer.
         region.finish();
-        // KindTable and tables remain usable after region writer poison.
+        // Also verify KindTable and Region::tables recover cleanly when poisoned.
+        let table = region.table(key.kind).unwrap();
+        poison_rw(table.inner_for_test());
+        poison_rw(region.tables_for_test());
         assert!(store.read(key).unwrap().as_deref() == Some(&b"data"[..]));
+    }
+
+    #[test]
+    fn poisoned_store_recovery_and_flush_fail_closed() {
+        let vfs = Arc::new(SimVfs::new());
+        let store =
+            SectorStore::open(vfs, Path::new("/poison-flush"), SectorOptions::default()).unwrap();
+        let key = Key::chunk(3, 4);
+        store.write(&[(key, Some(b"v1"))]).unwrap();
+        store.sync().unwrap();
+
+        // Poisoning `repair` must make `flush`/`sync` and `heal` fail closed without panicking.
+        poison(&store.repair);
+        {
+            let mut writer = store.lock_writer().unwrap();
+            assert!(store.flush(&mut writer).is_err());
+            assert!(store.heal(&mut writer).is_err());
+        }
+        // Poisoning the shard makes `region()` fail closed.
+        poison_rw(&store.shards[shard_of(key.region())]);
+        assert!(store.region(key.region(), false).is_err());
     }
 }

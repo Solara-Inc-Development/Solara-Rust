@@ -75,7 +75,7 @@ fn velocity(r: &mut Reader) -> Result<[f64; 3]> {
 /// Moving the main arm and skin mask to Avatar moved these four player fields, but not the shoulders.
 /// The later 1.21.11 step changes the arm's serializer after it has reached index 15 here.
 pub(super) fn entity_data(session: &Session, data: &mut play::SetEntityData) {
-    if session.kinds.lock().unwrap().get(&data.id) != Some(&entity::PLAYER) {
+    if crate::adapter::lock_unpoison(&session.kinds).get(&data.id) != Some(&entity::PLAYER) {
         return;
     }
     for (index, _, _) in &mut data.values {

@@ -39,6 +39,10 @@ impl KindTable {
     fn new() -> Self {
         Self(RwLock::new(vec![((0, 0), 0); SLOTS].into_boxed_slice()))
     }
+    #[cfg(test)]
+    pub(super) fn inner_for_test(&self) -> &RwLock<Box<[((u64, u64), u64)]>> {
+        &self.0
+    }
     pub fn load(&self, slot: usize) -> (u64, u64) {
         self.0
             .read()
@@ -699,6 +703,10 @@ impl Region {
         Ok(region.with(info))
     }
 
+    #[cfg(test)]
+    pub(super) fn tables_for_test(&self) -> &RwLock<Vec<Option<Arc<KindTable>>>> {
+        &self.tables
+    }
     pub(super) fn lock_writer(&self) -> io::Result<std::sync::MutexGuard<'_, RegionWriter>> {
         self.w
             .lock()
@@ -974,7 +982,9 @@ impl Region {
         slot: usize,
         to: u32,
     ) -> io::Result<u64> {
-        let table = self.table(kind).expect("relocating an existing record");
+        let table = self
+            .table(kind)
+            .ok_or_else(|| corrupt("relocating an existing record whose table vanished"))?;
         let entry = table.load(slot);
         let (_, len) = unpack(entry.0);
         let key = key_of(kind, slot, self.rx, self.rz);

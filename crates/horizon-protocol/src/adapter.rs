@@ -54,6 +54,15 @@ mod v26_4_ids;
 pub use client_session::ClientSession;
 pub use session::Session;
 
+/// Recover a session mutex whose previous holder panicked: adapter session
+/// mutexes hold pure in-memory translation maps and queues.
+#[inline]
+pub(crate) fn lock_unpoison<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 use crate::{
     Direction, Result, State,
     buf::{Reader, write_varint},

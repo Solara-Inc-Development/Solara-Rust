@@ -123,7 +123,8 @@ fn element_or_list(t: &Tag, element: &dyn Fn(&Tag) -> Result<(), String>) -> Res
             let mut bytes = 0usize;
             for item in items {
                 if let Err(err) = element(item) {
-                    bytes = bytes.saturating_add(err.len());
+                    let sep = if errors.is_empty() { 0 } else { 2 };
+                    bytes = bytes.saturating_add(sep).saturating_add(err.len());
                     errors.push(err);
                     if bytes >= MAX_ERROR_BYTES {
                         break;
@@ -1169,5 +1170,93 @@ mod slot_range_tests {
         }
         let err = decode("minecraft:loot_table", &table, &reg).unwrap_err();
         assert!(err.contains("nested too deeply"), "{err}");
+    }
+
+    #[test]
+    fn mixed_nesting_and_wide_invalid_lists_stay_bounded() {
+        let reg = Registries::default();
+
+        // Mixed predicate combinators: all_of -> inverted -> any_of.
+        let mut pred = Tag::compound([("type", Tag::String("minecraft:random_chance".into()))]);
+        for i in 0..MAX_CODEC_DEPTH + 2 {
+            pred = match i % 3 {
+                0 => Tag::compound([
+                    ("type", Tag::String("minecraft:inverted".into())),
+                    ("term", pred),
+                ]),
+                1 => Tag::compound([
+                    ("type", Tag::String("minecraft:all_of".into())),
+                    ("terms", Tag::List(vec![pred])),
+                ]),
+                _ => Tag::compound([
+                    ("type", Tag::String("minecraft:any_of".into())),
+                    ("terms", Tag::List(vec![pred])),
+                ]),
+            };
+        }
+        let err = decode("minecraft:predicate", &pred, &reg).unwrap_err();
+        assert!(err.contains("nested too deeply"), "{err}");
+
+        // Mixed item modifiers: sequence <-> filtered (on_pass / on_fail).
+        let mut modifier = Tag::compound([("type", Tag::String("minecraft:set_count".into()))]);
+        for i in 0..MAX_CODEC_DEPTH + 2 {
+            modifier = if i % 2 == 0 {
+                Tag::compound([
+                    ("type", Tag::String("minecraft:sequence".into())),
+                    ("functions", Tag::List(vec![modifier])),
+                ])
+            } else {
+                Tag::compound([
+                    ("type", Tag::String("minecraft:filtered".into())),
+                    ("on_pass", modifier),
+                ])
+            };
+        }
+        let err = decode("minecraft:item_modifier", &modifier, &reg).unwrap_err();
+        assert!(err.contains("nested too deeply"), "{err}");
+
+        // Mixed loot table entries: alternatives -> group -> sequence -> nested loot_table.
+        let mut table = Tag::compound([("pools", Tag::List(vec![]))]);
+        for _ in 0..20 {
+            let nested = Tag::compound([
+                ("type", Tag::String("minecraft:loot_table".into())),
+                ("value", table),
+            ]);
+            let seq = Tag::compound([
+                ("type", Tag::String("minecraft:sequence".into())),
+                ("children", Tag::List(vec![nested])),
+            ]);
+            let grp = Tag::compound([
+                ("type", Tag::String("minecraft:group".into())),
+                ("children", Tag::List(vec![seq])),
+            ]);
+            let alt = Tag::compound([
+                ("type", Tag::String("minecraft:alternatives".into())),
+                ("children", Tag::List(vec![grp])),
+            ]);
+            table = Tag::compound([(
+                "pools",
+                Tag::List(vec![Tag::compound([("entries", Tag::List(vec![alt]))])]),
+            )]);
+        }
+        let err = decode("minecraft:loot_table", &table, &reg).unwrap_err();
+        assert!(err.contains("nested too deeply"), "{err}");
+
+        // Wide list of invalid elements must cap joined error size at MAX_ERROR_BYTES.
+        let wide = Tag::List(vec![
+            Tag::String(
+                "bad_id_value_padding_0123456789abcdef".into()
+            );
+            5_000
+        ]);
+        let err = element_or_list(&wide, &|t| {
+            Err(format!("invalid: {}", as_string(t).unwrap_or_default()))
+        })
+        .unwrap_err();
+        assert!(
+            err.len() < 80_000,
+            "wide list error too large: {}",
+            err.len()
+        );
     }
 }

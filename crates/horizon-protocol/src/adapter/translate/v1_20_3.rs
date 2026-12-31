@@ -330,7 +330,7 @@ pub(super) fn equipment(session: &Session, payload: &[u8]) -> Result<Vec<u8>> {
         play::SetEquipment::read(&mut r)?
     };
     finish(&r)?;
-    if session.kinds.lock().unwrap().get(&packet.id) == Some(&entity::HORSE) {
+    if crate::adapter::lock_unpoison(&session.kinds).get(&packet.id) == Some(&entity::HORSE) {
         for (slot, _) in &mut packet.slots {
             if *slot == 4 {
                 *slot = 6;
@@ -391,11 +391,14 @@ const LIVING: &[i32] = &[
 ];
 
 pub(super) fn entity_data(session: &Session, data: &mut play::SetEntityData) {
-    let Some(kind) = session.kinds.lock().unwrap().get(&data.id).copied() else {
+    let Some(kind) = crate::adapter::lock_unpoison(&session.kinds)
+        .get(&data.id)
+        .copied()
+    else {
         return;
     };
     if LIVING.contains(&kind) {
-        let mut cache = session.legacy_metadata.lock().unwrap();
+        let mut cache = crate::adapter::lock_unpoison(&session.legacy_metadata);
         let (color, ambient) = cache.living.entry(data.id).or_default();
         let mut changed = false;
         data.values.retain_mut(|(index, _, value)| {
@@ -430,7 +433,7 @@ pub(super) fn entity_data(session: &Session, data: &mut play::SetEntityData) {
         }
     }
     if kind == entity::AREA_EFFECT_CLOUD {
-        let mut cache = session.legacy_metadata.lock().unwrap();
+        let mut cache = crate::adapter::lock_unpoison(&session.legacy_metadata);
         let first = !cache.clouds.contains_key(&data.id);
         let (color, particle) = cache.clouds.entry(data.id).or_insert_with(|| {
             (
@@ -533,7 +536,7 @@ pub(super) fn entity_data(session: &Session, data: &mut play::SetEntityData) {
                 id: data.id,
                 slots: vec![(6, item)],
             });
-            session.incoming.lock().unwrap().push_back((
+            crate::adapter::lock_unpoison(&session.incoming).push_back((
                 packet_ids::play::clientbound::SET_EQUIPMENT,
                 strip_id(packet.encode()),
             ));

@@ -24,14 +24,14 @@ pub fn clientbound(
             if let Some(ids) = session.version.ids()
                 && let Some(kind) = ids.entity_type.up(kind)
             {
-                session.kinds.lock().unwrap().insert(entity, kind);
+                crate::adapter::lock_unpoison(&session.kinds).insert(entity, kind);
             }
             None
         }
         (State::Play, cb::REMOVE_ENTITIES) => {
             let mut r = Reader::new(payload);
             let n = r.count(r.remaining())?;
-            let mut kinds = session.kinds.lock().unwrap();
+            let mut kinds = crate::adapter::lock_unpoison(&session.kinds);
             for _ in 0..n {
                 kinds.remove(&r.varint()?);
             }
@@ -43,7 +43,10 @@ pub fn clientbound(
 
 /// 26.3's ZombieVillager data as 26.4 reads it: its entries move up one index.
 pub fn entity_data(session: &Session, data: &mut play::SetEntityData) {
-    let Some(kind) = session.kinds.lock().unwrap().get(&data.id).copied() else {
+    let Some(kind) = crate::adapter::lock_unpoison(&session.kinds)
+        .get(&data.id)
+        .copied()
+    else {
         return;
     };
     if kind != et::ZOMBIE_VILLAGER {

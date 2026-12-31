@@ -160,17 +160,19 @@ impl Session {
         if !self.version.at_most(ServerVersion::V1_20_3) {
             return None;
         }
-        *self.legacy_secure_chat_enforcement.lock().unwrap()
+        *crate::adapter::lock_unpoison(&self.legacy_secure_chat_enforcement)
     }
 
     pub(super) fn set_legacy_secure_chat_enforcement(&self, value: Option<bool>) {
-        *self.legacy_secure_chat_enforcement.lock().unwrap() = value;
+        *crate::adapter::lock_unpoison(&self.legacy_secure_chat_enforcement) = value;
     }
 
     pub(super) fn legacy_registry_context(&self) -> Option<super::ids::LegacyRegistryGuard> {
-        self.version
-            .at_most(ServerVersion::V1_20_3)
-            .then(|| super::ids::legacy_registries(self.legacy_registries.lock().unwrap().clone()))
+        self.version.at_most(ServerVersion::V1_20_3).then(|| {
+            super::ids::legacy_registries(
+                crate::adapter::lock_unpoison(&self.legacy_registries).clone(),
+            )
+        })
     }
 
     /// The old item codec both resolves names and remembers original NBT for this connection.
@@ -287,11 +289,11 @@ impl Session {
 
     /// A packet the translation made that Horizon reads next, already in the pinned version's numbering.
     pub fn next_incoming(&self) -> Option<(i32, Vec<u8>)> {
-        self.incoming.lock().unwrap().pop_front()
+        crate::adapter::lock_unpoison(&self.incoming).pop_front()
     }
     /// Bodies the translation added after the packet just sent, in the server's numbering.
     pub fn take_outgoing(&self) -> Vec<Vec<u8>> {
-        std::mem::take(&mut *self.outgoing.lock().unwrap())
+        std::mem::take(&mut *crate::adapter::lock_unpoison(&self.outgoing))
     }
 
     /// The handshake states this server's protocol, and its intent moves both directions on.
@@ -656,5 +658,38 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(sent, vec![49, 7]);
+    }
+
+    #[test]
+    fn poisoned_session_locks_recover_without_panicking() {
+        let s = Session::new(ServerVersion::V1_20_3);
+        let poison = |f: &dyn Fn()| {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+        };
+        poison(&|| {
+            let _g = s.legacy_secure_chat_enforcement.lock().unwrap();
+            panic!("poison chat");
+        });
+        poison(&|| {
+            let _g = s.legacy_registries.lock().unwrap();
+            panic!("poison registries");
+        });
+        poison(&|| {
+            let _g = s.incoming.lock().unwrap();
+            panic!("poison incoming");
+        });
+        poison(&|| {
+            let _g = s.outgoing.lock().unwrap();
+            panic!("poison outgoing");
+        });
+        poison(&|| {
+            let _g = s.minecart_display.lock().unwrap();
+            panic!("poison minecart");
+        });
+        s.set_legacy_secure_chat_enforcement(Some(true));
+        assert_eq!(s.legacy_secure_chat_enforcement(), Some(true));
+        assert!(s.legacy_registry_context().is_some());
+        assert!(s.next_incoming().is_none());
+        assert!(s.take_outgoing().is_empty());
     }
 }

@@ -741,10 +741,7 @@ impl ClientSession {
         if self.version.at_most(ServerVersion::V1_21_4) {
             let waiting = self.orb.lock().unwrap_or_else(|e| e.into_inner()).take();
             let orb = |add: &play::AddEntity, value: i32| {
-                self.entities
-                    .lock()
-                    .unwrap()
-                    .insert(add.id, (add.kind, add.uuid));
+                crate::adapter::lock_unpoison(&self.entities).insert(add.id, (add.kind, add.uuid));
                 let mut w = Writer::new();
                 // add_experience_orb has been id 2 in every release through 1.21.4 (the id tables name no such
                 // packet)
@@ -831,10 +828,7 @@ impl ClientSession {
             && let Ok(entity) = Reader::new(payload).varint()
             && let Some(mapped) = self.version.clientbound_id_down(state, cb::SET_ENTITY_DATA)
         {
-            let kind = self
-                .entities
-                .lock()
-                .unwrap()
+            let kind = crate::adapter::lock_unpoison(&self.entities)
                 .get(&entity)
                 .map(|&(kind, _)| kind);
             if let Some(data) = step_1_21_4::saddle_data(ids, kind, payload) {
@@ -847,7 +841,7 @@ impl ClientSession {
                 && let Some((horse, saddled)) = step_1_21_4::saddle_slot(payload)
             {
                 let flags = {
-                    let mut horses = self.horse_saddles.lock().unwrap();
+                    let mut horses = crate::adapter::lock_unpoison(&self.horse_saddles);
                     let entry = horses.entry(horse).or_insert((0, false));
                     entry.1 = saddled;
                     entry.0
@@ -1064,13 +1058,13 @@ impl ClientSession {
             return Ok(None);
         }
         let mut p = play::Clientbound::decode(id, payload)?;
-        let mut entities = self.entities.lock().unwrap();
+        let mut entities = crate::adapter::lock_unpoison(&self.entities);
         match &mut p {
             play::Clientbound::AddEntity(e) => {
                 entities.insert(e.id, (e.kind, e.uuid));
                 // A new entity lifetime (a level change sends the entities again with no remove): no saddle yet.
                 if self.version.at_most(ServerVersion::V1_21_4) {
-                    self.horse_saddles.lock().unwrap().remove(&e.id);
+                    crate::adapter::lock_unpoison(&self.horse_saddles).remove(&e.id);
                 }
             }
             play::Clientbound::RemoveEntities(r) => {
@@ -1078,7 +1072,7 @@ impl ClientSession {
                     entities.remove(id);
                 }
                 if self.version.at_most(ServerVersion::V1_21_4) {
-                    let mut horses = self.horse_saddles.lock().unwrap();
+                    let mut horses = crate::adapter::lock_unpoison(&self.horse_saddles);
                     for id in &r.ids {
                         horses.remove(id);
                     }
@@ -1115,7 +1109,7 @@ impl ClientSession {
                     if self.version.at_most(ServerVersion::V1_21_4)
                         && step_1_21_4::is_saddled_by_flags(kind)
                     {
-                        let mut horses = self.horse_saddles.lock().unwrap();
+                        let mut horses = crate::adapter::lock_unpoison(&self.horse_saddles);
                         let entry = horses.entry(d.id).or_insert((0, false));
                         for (index, _, value) in &mut d.values {
                             if let (17, Value::Byte(flags)) = (*index, &mut *value) {
@@ -1379,7 +1373,7 @@ impl ClientSession {
         // 1.20.6 is the oldest release: its use_item is read first, with the client's last rotation.
         if v.at_most(ServerVersion::V1_20_6) {
             let (yaw, pitch) = {
-                let place = self.place.lock().unwrap();
+                let place = crate::adapter::lock_unpoison(&self.place);
                 (place.yaw, place.pitch)
             };
             if let Some(next) = step_1_20_6::serverbound(state, pinned, &payload, (yaw, pitch))? {
@@ -1436,9 +1430,7 @@ impl ClientSession {
         if v.at_most(ServerVersion::V26_1) {
             // Locked only when a packet names an entity (spectate), not for every packet.
             let entity_of = |uuid: u128| {
-                self.entities
-                    .lock()
-                    .unwrap()
+                crate::adapter::lock_unpoison(&self.entities)
                     .iter()
                     .find(|(_, (_, u))| *u == uuid)
                     .map(|(&id, _)| id)
@@ -1708,7 +1700,7 @@ impl ClientSession {
     fn moved(&self, pinned: i32, payload: &[u8]) -> Result<()> {
         use packet_ids::play::serverbound as sb;
         let mut r = Reader::new(payload);
-        let mut place = self.place.lock().unwrap();
+        let mut place = crate::adapter::lock_unpoison(&self.place);
         if pinned != sb::MOVE_PLAYER_ROT {
             place.position = [r.f64()?, r.f64()?, r.f64()?];
         }
@@ -1723,8 +1715,8 @@ impl ClientSession {
     /// now is: the teleport it accepts, and any sent before it, applied in order to where it was.
     fn accept_teleport(&self, payload: &[u8]) -> Result<Vec<u8>> {
         let id = Reader::new(payload).varint()?;
-        let mut place = self.place.lock().unwrap();
-        let mut teleports = self.teleports.lock().unwrap();
+        let mut place = crate::adapter::lock_unpoison(&self.place);
+        let mut teleports = crate::adapter::lock_unpoison(&self.teleports);
         if let Some(i) = teleports.iter().position(|t| t.id == id) {
             for t in teleports.drain(..=i) {
                 *place = t.applied(*place);

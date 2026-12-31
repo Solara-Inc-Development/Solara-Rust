@@ -29,7 +29,7 @@ pub(super) fn registry_data(session: &Session, payload: &[u8]) -> Result<()> {
         ("flow", item::FLOW_ARMOR_TRIM_SMITHING_TEMPLATE),
         ("bolt", item::BOLT_ARMOR_TRIM_SMITHING_TEMPLATE),
     ];
-    let mut patterns = session.trim_patterns.lock().unwrap();
+    let mut patterns = crate::adapter::lock_unpoison(&session.trim_patterns);
     patterns.clear();
     for (id, entry) in registry.entries.into_iter().enumerate() {
         let template = entry
@@ -175,11 +175,7 @@ pub(super) fn experience_orb(session: &Session, payload: &[u8]) -> Result<(i32, 
         head_yaw: 0,
         data: 0,
     };
-    session
-        .kinds
-        .lock()
-        .unwrap()
-        .insert(entity, entity::EXPERIENCE_ORB);
+    crate::adapter::lock_unpoison(&session.kinds).insert(entity, entity::EXPERIENCE_ORB);
     let metadata = play::Clientbound::SetEntityData(play::SetEntityData {
         id: entity,
         values: vec![(
@@ -188,7 +184,7 @@ pub(super) fn experience_orb(session: &Session, payload: &[u8]) -> Result<(i32, 
             crate::entity_data::Value::Int(value),
         )],
     });
-    session.incoming.lock().unwrap().push_back((
+    crate::adapter::lock_unpoison(&session.incoming).push_back((
         packet_ids::play::clientbound::SET_ENTITY_DATA,
         strip_id(metadata.encode()),
     ));
@@ -219,11 +215,14 @@ pub(super) fn container_click(payload: &[u8]) -> Result<Vec<u8>> {
 
 pub(super) fn entity_data(session: &Session, data: &mut play::SetEntityData) {
     use crate::entity_data::{Value, serializer};
-    let Some(kind) = session.kinds.lock().unwrap().get(&data.id).copied() else {
+    let Some(kind) = crate::adapter::lock_unpoison(&session.kinds)
+        .get(&data.id)
+        .copied()
+    else {
         return;
     };
     let mut saddle = None;
-    let mut display_changed = false;
+    let mut display = None;
     data.values.retain_mut(|(index, ser, value)| {
         match (kind, *index) {
             // A mooshroom's variant was its name until 1.21.5 made it an int.
@@ -270,7 +269,7 @@ pub(super) fn entity_data(session: &Session, data: &mut play::SetEntityData) {
                 | entity::TNT_MINECART,
                 11 | 13,
             ) => {
-                let mut cache = session.minecart_display.lock().unwrap();
+                let mut cache = crate::adapter::lock_unpoison(&session.minecart_display);
                 let entry = cache.entry(data.id).or_insert((0, false));
                 match value {
                     Value::Id(block) if *index == 11 => entry.0 = *block,
@@ -284,15 +283,14 @@ pub(super) fn entity_data(session: &Session, data: &mut play::SetEntityData) {
                     Value::Bool(custom) if *index == 13 => entry.1 = *custom,
                     _ => {}
                 }
-                display_changed = true;
+                display = Some(*entry);
                 return false;
             }
             _ => {}
         }
         true
     });
-    if display_changed {
-        let (block, custom) = session.minecart_display.lock().unwrap()[&data.id];
+    if let Some((block, custom)) = display {
         data.values.push((
             11,
             serializer::OPTIONAL_BLOCK_STATE,
@@ -304,7 +302,7 @@ pub(super) fn entity_data(session: &Session, data: &mut play::SetEntityData) {
             id: data.id,
             slots: vec![(7, saddled.then(|| crate::item::Stack::new(item::SADDLE, 1)))],
         });
-        session.incoming.lock().unwrap().push_back((
+        crate::adapter::lock_unpoison(&session.incoming).push_back((
             packet_ids::play::clientbound::SET_EQUIPMENT,
             strip_id(equipment.encode()),
         ));
@@ -699,5 +697,29 @@ mod tests {
         let encoded = strip_id(p.encode());
         let old = container_click(&encoded).unwrap();
         assert_eq!(old, [2, 10, 0, 3, 0, 1, 0, 0]);
+    }
+
+    #[test]
+    fn poisoned_minecart_display_recovers_without_panicking() {
+        let session = Session::new(ServerVersion::V1_21_4);
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _g = session.kinds.lock().unwrap();
+            panic!("poison kinds");
+        }));
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _g = session.minecart_display.lock().unwrap();
+            panic!("poison minecart_display");
+        }));
+        crate::adapter::lock_unpoison(&session.kinds).insert(9, entity::MINECART);
+        let mut data = play::SetEntityData {
+            id: 9,
+            values: vec![
+                (11, serializer::INT, Value::Int(1)),
+                (13, serializer::BOOLEAN, Value::Bool(true)),
+            ],
+        };
+        entity_data(&session, &mut data);
+        assert_eq!(data.values.len(), 1);
+        assert_eq!(data.values[0].0, 11);
     }
 }

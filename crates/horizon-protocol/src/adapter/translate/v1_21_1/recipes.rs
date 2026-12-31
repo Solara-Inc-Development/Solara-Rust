@@ -387,8 +387,8 @@ fn finish(r: &Reader) -> Result<()> {
 pub(crate) fn clientbound(session: &Session, id: i32, payload: &[u8]) -> Result<Option<Vec<u8>>> {
     let mut r = Reader::new(payload);
     if id == cb::UPDATE_RECIPES {
-        let trims = session.trim_patterns.lock().unwrap().clone();
-        let mut state = session.legacy_recipes.lock().unwrap().clone();
+        let trims = crate::adapter::lock_unpoison(&session.trim_patterns).clone();
+        let mut state = crate::adapter::lock_unpoison(&session.legacy_recipes).clone();
         state.recipes.clear();
         {
             let _legacy = session.legacy_item_context();
@@ -433,20 +433,17 @@ pub(crate) fn clientbound(session: &Session, id: i32, payload: &[u8]) -> Result<
         }
         let result = state.properties();
         if state.received_book {
-            session
-                .incoming
-                .lock()
-                .unwrap()
+            crate::adapter::lock_unpoison(&session.incoming)
                 .push_back((cb::RECIPE_BOOK_ADD, encode(&state.current_book())));
         }
-        *session.legacy_recipes.lock().unwrap() = state;
+        *crate::adapter::lock_unpoison(&session.legacy_recipes) = state;
         return Ok(Some(result));
     }
     if id == cb::PLACE_GHOST_RECIPE {
         let container = i32::from(r.u8()?);
         let key = r.string(32767)?;
         finish(&r)?;
-        let state = session.legacy_recipes.lock().unwrap();
+        let state = crate::adapter::lock_unpoison(&session.legacy_recipes);
         let display = state
             .recipes
             .get(&key)
@@ -478,7 +475,7 @@ pub(crate) fn recipe_book(session: &Session, payload: &[u8]) -> Result<(i32, Vec
         }
     }
     finish(&r)?;
-    let mut state = session.legacy_recipes.lock().unwrap();
+    let mut state = crate::adapter::lock_unpoison(&session.legacy_recipes);
     if action == 1
         && state
             .unlocked
@@ -517,7 +514,7 @@ pub(crate) fn recipe_book(session: &Session, payload: &[u8]) -> Result<(i32, Vec
             encode(&state.book(&keys, action == 0, action == 1)),
         )
     };
-    session.incoming.lock().unwrap().push_back(packet);
+    crate::adapter::lock_unpoison(&session.incoming).push_back(packet);
     Ok((cb::RECIPE_BOOK_SETTINGS, encode(&settings)))
 }
 
@@ -535,7 +532,7 @@ pub(crate) fn serverbound(session: &Session, id: i32, payload: &[u8]) -> Result<
         _ => return Ok(None),
     };
     finish(&r)?;
-    let state = session.legacy_recipes.lock().unwrap();
+    let state = crate::adapter::lock_unpoison(&session.legacy_recipes);
     let Some(key) = state.key(display) else {
         return Ok(None);
     };

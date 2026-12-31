@@ -35,7 +35,7 @@ pub(super) fn clientbound(
         finish(&r)?;
         w.uuid(PACK_ID);
         w.bytes(payload);
-        session.legacy_resource_packs.lock().unwrap().requested = true;
+        crate::adapter::lock_unpoison(&session.legacy_resource_packs).requested = true;
         return Ok(Some(w.data));
     }
     if state != State::Play || id != packet_ids::play::clientbound::SET_OBJECTIVE {
@@ -141,7 +141,7 @@ pub(super) fn resource_status(session: &Session, payload: &[u8]) -> Result<Optio
     if !(0..=7).contains(&action) {
         return Err(crate::Error::new("invalid resource-pack response"));
     }
-    if id != PACK_ID || !session.legacy_resource_packs.lock().unwrap().requested {
+    if id != PACK_ID || !crate::adapter::lock_unpoison(&session.legacy_resource_packs).requested {
         return Ok(None);
     }
     let action = match action {

@@ -119,7 +119,7 @@ pub fn clientbound(
         if r.remaining() != 0 || packets.is_empty() {
             return Err(crate::Error::new("invalid legacy registry packet"));
         }
-        *session.legacy_items.lock().unwrap() = Default::default();
+        *crate::adapter::lock_unpoison(&session.legacy_items) = Default::default();
         let mut bodies = Vec::new();
         for packet in packets {
             super::legacy::remember(session, &packet);
@@ -129,10 +129,7 @@ pub fn clientbound(
             bodies.push(w.data);
         }
         let first = bodies.remove(0);
-        session
-            .incoming
-            .lock()
-            .unwrap()
+        crate::adapter::lock_unpoison(&session.incoming)
             .extend(bodies.into_iter().map(|body| (id, body)));
         return Ok(Some((id, Some(first))));
     }
@@ -179,7 +176,7 @@ pub fn clientbound(
     let _trims = (session.version.at_most(ServerVersion::V1_21_4)
         && state == State::Play
         && matches!(id, cb::RECIPE_BOOK_ADD | cb::PLACE_GHOST_RECIPE))
-    .then(|| ids::trim_patterns(session.trim_patterns.lock().unwrap().clone()));
+    .then(|| ids::trim_patterns(crate::adapter::lock_unpoison(&session.trim_patterns).clone()));
     // 1.21.11's configuration ends with the world clocks 26.1 syncs as a registry.
     if session.version.at_most(ServerVersion::V1_21_11)
         && (state, id)
@@ -189,7 +186,7 @@ pub fn clientbound(
             )
     {
         let clocks = v1_21_11::world_clocks();
-        let mut incoming = session.incoming.lock().unwrap();
+        let mut incoming = crate::adapter::lock_unpoison(&session.incoming);
         let mut registries = legacy_registries(session);
         registries.push(clocks);
         let first = registries.remove(0);
@@ -251,33 +248,30 @@ pub fn clientbound(
             strip_id(p.encode())
         }
         (State::Play, cb::LOGIN) => {
-            session.legacy_boats.lock().unwrap().clear();
-            session.legacy_metadata.lock().unwrap().clear();
+            crate::adapter::lock_unpoison(&session.legacy_boats).clear();
+            crate::adapter::lock_unpoison(&session.legacy_metadata).clear();
             let body = login(session, payload, session.version)?;
             let login = play::Login::read(&mut Reader::new(&body))?;
-            *session.local_player.lock().unwrap() = Some((login.player_id, false));
-            *session.dimension.lock().unwrap() = login.spawn.dimension;
+            *crate::adapter::lock_unpoison(&session.local_player) = Some((login.player_id, false));
+            *crate::adapter::lock_unpoison(&session.dimension) = login.spawn.dimension;
             // The local player receives no AddEntity packet; its metadata still needs the player step.
-            session
-                .kinds
-                .lock()
-                .unwrap()
+            crate::adapter::lock_unpoison(&session.kinds)
                 .insert(login.player_id, packet_ids_entity::PLAYER);
             body
         }
         (State::Play, cb::RESPAWN) => {
-            if let Some((_, shift)) = session.local_player.lock().unwrap().as_mut() {
+            if let Some((_, shift)) = crate::adapter::lock_unpoison(&session.local_player).as_mut() {
                 *shift = false;
             }
             let body = respawn(session, payload, session.version)?;
             let dimension = play::Respawn::read(&mut Reader::new(&body))?
                 .spawn
                 .dimension;
-            if *session.dimension.lock().unwrap() != dimension {
-                session.legacy_boats.lock().unwrap().clear();
-                session.legacy_metadata.lock().unwrap().clear();
+            if *crate::adapter::lock_unpoison(&session.dimension) != dimension {
+                crate::adapter::lock_unpoison(&session.legacy_boats).clear();
+                crate::adapter::lock_unpoison(&session.legacy_metadata).clear();
             }
-            *session.dimension.lock().unwrap() = dimension;
+            *crate::adapter::lock_unpoison(&session.dimension) = dimension;
             body
         }
         (State::Play, cb::LEVEL_CHUNK_WITH_LIGHT) => chunk(session, ids, payload)?,
@@ -333,7 +327,7 @@ pub fn clientbound(
         (State::Play, cb::ADD_ENTITY) => {
             let mut p = decode_play(ids, id, payload)?;
             if let play::Clientbound::AddEntity(e) = &mut p {
-                session.legacy_metadata.lock().unwrap().forget(e.id);
+                crate::adapter::lock_unpoison(&session.legacy_metadata).forget(e.id);
                 let falling_block = ids.entity_type.down(packet_ids_entity::FALLING_BLOCK);
                 if Some(e.kind) == falling_block {
                     e.data = ids.block_state.up(e.data).unwrap_or(0);
@@ -676,13 +670,13 @@ pub fn serverbound(
                 let mut follow = Writer::new();
                 follow.varint(accept_id);
                 follow.bytes(&accept_payload);
-                session.outgoing.lock().unwrap().push(follow.data);
+                crate::adapter::lock_unpoison(&session.outgoing).push(follow.data);
                 Ok(Some((pos_rot_id, pos_rot_payload)))
             } else {
                 let mut follow = Writer::new();
                 follow.varint(pos_rot_id);
                 follow.bytes(&pos_rot_payload);
-                session.outgoing.lock().unwrap().push(follow.data);
+                crate::adapter::lock_unpoison(&session.outgoing).push(follow.data);
                 Ok(Some((accept_id, accept_payload)))
             }
         }
@@ -861,14 +855,14 @@ pub(super) fn explode_from_26_3(session: &Session, payload: &[u8]) -> Result<Vec
 /// An older blast's push to the local player, as 26.4 sends it (queued behind the
 /// explode packet itself, which the older client applied it with).
 pub(super) fn queue_explosion_push(session: &Session, push: [f64; 3]) {
-    let Some((player, _)) = *session.local_player.lock().unwrap() else {
+    let Some((player, _)) = *crate::adapter::lock_unpoison(&session.local_player) else {
         return;
     };
     let packet = play::Clientbound::AddEntityMotion(play::AddEntityMotion {
         id: player,
         impulse: push,
     });
-    session.incoming.lock().unwrap().push_back((
+    crate::adapter::lock_unpoison(&session.incoming).push_back((
         packet_ids::play::clientbound::ADD_ENTITY_MOTION,
         strip_id(packet.encode()),
     ));
@@ -1389,7 +1383,10 @@ pub(crate) mod v1_21_10 {
     /// 1.21.11 made the bee's and the wolf's anger end a LONG (an INT before) and an avatar's main arm a
     /// HUMANOID_ARM (a BYTE before, with the same 0 left, 1 right). Indexes as 1.21.10 numbers them.
     pub fn entity_data(session: &Session, data: &mut play::SetEntityData) {
-        let Some(kind) = session.kinds.lock().unwrap().get(&data.id).copied() else {
+        let Some(kind) = crate::adapter::lock_unpoison(&session.kinds)
+            .get(&data.id)
+            .copied()
+        else {
             return;
         };
         for (index, ser, value) in &mut data.values {
@@ -1414,8 +1411,8 @@ pub(crate) mod v1_21_10 {
         #[test]
         fn a_bee_s_anger_and_a_player_s_arm_take_1_21_11_s_types() {
             let session = Session::new(ServerVersion::V1_21_10);
-            session.kinds.lock().unwrap().insert(1, BEE);
-            session.kinds.lock().unwrap().insert(2, PLAYER);
+            crate::adapter::lock_unpoison(&session.kinds).insert(1, BEE);
+            crate::adapter::lock_unpoison(&session.kinds).insert(2, PLAYER);
             let mut bee = play::SetEntityData {
                 id: 1,
                 values: vec![(18, serializer::INT, Value::Int(400))],
@@ -1477,20 +1474,20 @@ pub(crate) mod v1_21_11 {
                 if let Some(ids) = session.version.ids()
                     && let Some(kind) = ids.entity_type.up(kind)
                 {
-                    session.kinds.lock().unwrap().insert(entity, kind);
+                    crate::adapter::lock_unpoison(&session.kinds).insert(entity, kind);
                 }
                 None
             }
             (State::Play, cb::REMOVE_ENTITIES) => {
                 let mut r = Reader::new(payload);
                 let n = r.count(r.remaining())?;
-                let mut kinds = session.kinds.lock().unwrap();
+                let mut kinds = crate::adapter::lock_unpoison(&session.kinds);
                 for _ in 0..n {
                     let entity = r.varint()?;
                     kinds.remove(&entity);
-                    session.minecart_display.lock().unwrap().remove(&entity);
-                    session.legacy_boats.lock().unwrap().remove(&entity);
-                    session.legacy_metadata.lock().unwrap().forget(entity);
+                    crate::adapter::lock_unpoison(&session.minecart_display).remove(&entity);
+                    crate::adapter::lock_unpoison(&session.legacy_boats).remove(&entity);
+                    crate::adapter::lock_unpoison(&session.legacy_metadata).forget(entity);
                 }
                 None
             }
@@ -1568,7 +1565,9 @@ pub(crate) mod v1_21_11 {
 
     /// Entity data of an AgeableMob moves past the entry 26.1 inserted after the baby flag.
     pub fn entity_data(session: &Session, data: &mut play::SetEntityData) {
-        let kind = session.kinds.lock().unwrap().get(&data.id).copied();
+        let kind = crate::adapter::lock_unpoison(&session.kinds)
+            .get(&data.id)
+            .copied();
         // Slime and magma cube became AgeableMobs in 26.1: baby at 16, age lock at 17,
         // their size from 16 to 18 (the mirror of the down step).
         if kind.is_some_and(|k| matches!(k, entity::SLIME | entity::MAGMA_CUBE))
@@ -1622,7 +1621,7 @@ pub(crate) mod v1_21_11 {
         then.varint(0);
         then.varint(hand);
         then.bool(sneaking);
-        session.outgoing.lock().unwrap().push(then.data);
+        crate::adapter::lock_unpoison(&session.outgoing).push(then.data);
         Ok(Some((interact, first.data)))
     }
 
@@ -1682,7 +1681,7 @@ pub(crate) mod v1_21_11 {
             use crate::entity_data::{Value, serializer};
             let session = Session::new(ServerVersion::V1_21_11);
             for (id, kind) in [(1, entity::SLIME), (2, entity::MAGMA_CUBE)] {
-                session.kinds.lock().unwrap().insert(id, kind);
+                crate::adapter::lock_unpoison(&session.kinds).insert(id, kind);
                 let mut p = play::SetEntityData {
                     id,
                     values: vec![(16, serializer::INT, Value::Int(4))],
@@ -1777,13 +1776,13 @@ pub(crate) mod v26_1 {
                 let mut r = Reader::new(payload);
                 let entity = r.varint()?;
                 let uuid = r.uuid()?;
-                session.uuids.lock().unwrap().insert(entity, uuid);
+                crate::adapter::lock_unpoison(&session.uuids).insert(entity, uuid);
                 None
             }
             (State::Play, cb::REMOVE_ENTITIES) => {
                 let mut r = Reader::new(payload);
                 let n = r.count(r.remaining())?;
-                let mut uuids = session.uuids.lock().unwrap();
+                let mut uuids = crate::adapter::lock_unpoison(&session.uuids);
                 for _ in 0..n {
                     uuids.remove(&r.varint()?);
                 }
@@ -1854,7 +1853,10 @@ pub(crate) mod v26_1 {
         let Some(target) = <crate::buf::OptVarInt>::read(&mut Reader::new(payload))? else {
             return Ok(None);
         };
-        let Some(uuid) = session.uuids.lock().unwrap().get(&target).copied() else {
+        let Some(uuid) = crate::adapter::lock_unpoison(&session.uuids)
+            .get(&target)
+            .copied()
+        else {
             return Ok(None);
         };
         let mut w = Writer::new();
@@ -1998,7 +2000,7 @@ pub(crate) mod client_layout_v1_21_5 {
             w.varint(0); // the player's entity: the vanilla server ignores it
             w.varint(if sneak { 0 } else { 1 });
             w.varint(0);
-            session.outgoing.lock().unwrap().push(w.data);
+            crate::adapter::lock_unpoison(&session.outgoing).push(w.data);
         }
         Ok(session
             .version
@@ -2502,7 +2504,10 @@ pub(crate) mod client_layout_v1_21_8 {
     /// which is where decoding stops. `session` knows the entity's kind; other kinds are left alone.
     // TODO(step1.21.8): translate the shoulder data into 1.21.10's Optional VarInt instead of dropping it.
     pub fn entity_data(session: &Session, data: &mut play::SetEntityData) {
-        let Some(kind) = session.kinds.lock().unwrap().get(&data.id).copied() else {
+        let Some(kind) = crate::adapter::lock_unpoison(&session.kinds)
+            .get(&data.id)
+            .copied()
+        else {
             return;
         };
         if kind != v1_21_10::PLAYER {
@@ -2890,7 +2895,7 @@ pub(crate) mod client_layout_v1_21_1 {
             c.varint(0);
             c.varint(if sneak { 0 } else { 1 });
             c.varint(0);
-            session.outgoing.lock().unwrap().push(c.data);
+            crate::adapter::lock_unpoison(&session.outgoing).push(c.data);
         }
         Ok(session
             .version
