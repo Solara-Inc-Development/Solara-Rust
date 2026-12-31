@@ -111,26 +111,10 @@ impl BlockTextureAtlas {
     /// Looks up a stitched `tile_id` by Mojang texture key (`"minecraft:block/oak_planks"`,
     /// `"block/oak_planks"`, or `"oak_planks"`).
     pub fn tile_for_texture(&self, tex_ref: &str) -> Option<u16> {
-        let trimmed = tex_ref
-            .strip_prefix("minecraft:")
-            .unwrap_or(tex_ref)
-            .strip_prefix("textures/")
-            .unwrap_or(tex_ref.strip_prefix("minecraft:").unwrap_or(tex_ref))
-            .strip_prefix("block/")
-            .unwrap_or(
-                tex_ref
-                    .strip_prefix("minecraft:")
-                    .unwrap_or(tex_ref)
-                    .strip_prefix("textures/block/")
-                    .unwrap_or(tex_ref.strip_prefix("minecraft:").unwrap_or(tex_ref)),
-            )
-            .strip_suffix(".png")
-            .unwrap_or(tex_ref);
-        let clean = trimmed
-            .strip_prefix("minecraft:")
-            .unwrap_or(trimmed)
-            .strip_prefix("block/")
-            .unwrap_or(trimmed);
+        let mut clean = tex_ref.strip_prefix("minecraft:").unwrap_or(tex_ref);
+        clean = clean.strip_prefix("textures/").unwrap_or(clean);
+        clean = clean.strip_prefix("block/").unwrap_or(clean);
+        clean = clean.strip_suffix(".png").unwrap_or(clean);
         self.tile_by_name.get(clean).copied()
     }
 
@@ -2302,6 +2286,24 @@ mod tests {
             atlas.tile_for_texture("minecraft:block/stone"),
             Some(u16::from(LAYER_STONE))
         );
+        for key in [
+            "stone",
+            "minecraft:stone",
+            "block/stone",
+            "block/stone.png",
+            "textures/block/stone",
+            "textures/block/stone.png",
+            "minecraft:textures/block/stone",
+            "minecraft:textures/block/stone.png",
+            "minecraft:block/stone.png",
+        ] {
+            assert_eq!(
+                atlas.tile_for_texture(key),
+                Some(u16::from(LAYER_STONE)),
+                "expected tile lookup for {key}"
+            );
+        }
+        assert_eq!(atlas.tile_for_texture("textures/block/no_such_tile"), None);
         // Procedural water animation updates frame on tick step!
         let step0 = atlas.step_animations(0);
         let step4 = atlas.step_animations(4);

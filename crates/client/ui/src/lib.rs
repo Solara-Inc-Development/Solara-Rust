@@ -18,12 +18,13 @@ pub struct UiVertex {
 
 pub use hud_layout::{
     AdvancementEntryUi, AdvancementToastView, BossBarView, ContainerExtraHit, ContainerMenuKind,
-    ContainerWindowModel, F3DebugInfo, HudModel, MerchantOfferUi, QUICK_CRAFT_RECIPES,
+    ContainerWindowModel, F3DebugInfo, HudModel, HudUiLayers, MerchantOfferUi, QUICK_CRAFT_RECIPES,
     RecipeBookEntryUi, RecipeBookHitAction, RecipeBookModel, ScoreboardSidebarView, TabListView,
     TitleOverlayView, UiSlotDisplay, anvil_rename_box_rect, build_full_ui_vertices,
-    container_slot_rects, durability_bar_color_and_ratio, enchant_offer_rects,
-    format_enchantment_line, hit_test_container_extra, hit_test_container_slot,
-    hit_test_recipe_book, is_inside_container_panel, is_inside_recipe_book_panel,
+    build_full_ui_vertices_layered, container_slot_rects, durability_bar_color_and_ratio,
+    enchant_offer_rects, format_enchantment_line, hit_test_container_extra,
+    hit_test_container_slot, hit_test_recipe_book, is_inside_container_panel,
+    is_inside_recipe_book_panel,
 };
 pub use i18n::{LanguageCatalog, ResourcePackEntry, ResourcePackStack, ServerPackPrompt};
 pub use menus::{
@@ -359,5 +360,66 @@ mod tests {
         let mverts = build_full_ui_vertices(&model);
         assert!(!mverts.is_empty());
         assert_eq!(mverts.len() % 3, 0);
+    }
+
+    #[test]
+    fn hud_layers_separate_counts_tooltips_and_death_screen_above_item_sprites() {
+        let mut slot = UiSlotDisplay {
+            item_id: 1,
+            count: 64,
+            damage: 10,
+            max_damage: 100,
+            label: "diamond_pickaxe",
+            top_color: [90, 220, 220, 255],
+            side_color: [60, 180, 180, 255],
+            ..Default::default()
+        };
+        slot.set_enchantments(&[(4, 4), (21, 3)]);
+        let mut model = HudModel {
+            width: 1280,
+            height: 720,
+            health: 20.0,
+            ..Default::default()
+        };
+        model.inventory_slots[0] = slot;
+        model.textured_items.insert(1);
+        model.container = ContainerWindowModel {
+            open: true,
+            menu: ContainerMenuKind::Chest,
+            slots: vec![slot; 63],
+            carried: slot,
+            hovered_slot: Some(0),
+            cursor_px: [640.0, 360.0],
+            ..Default::default()
+        };
+
+        let layers = build_full_ui_vertices_layered(&model);
+        assert!(!layers.hotbar_base.is_empty());
+        assert!(!layers.container_base.is_empty());
+        assert!(!layers.container_fg.is_empty());
+        assert!(!layers.overlay.is_empty());
+        let flat = build_full_ui_vertices(&model);
+        assert_eq!(
+            flat.len(),
+            layers.hotbar_base.len()
+                + layers.container_base.len()
+                + layers.container_fg.len()
+                + layers.overlay.len()
+        );
+
+        // Verify all 43 MC 26.3 enchantment registry IDs (0..=42) format cleanly.
+        for eid in 0..=42u8 {
+            let formatted = format_enchantment_line(eid, 1);
+            assert!(
+                !formatted.starts_with("ENCHANTMENT"),
+                "missing enchantment label for id {eid}"
+            );
+        }
+        assert_eq!(format_enchantment_line(4, 4), "BREACH IV");
+        assert_eq!(format_enchantment_line(5, 1), "CHANNELING");
+        assert_eq!(format_enchantment_line(6, 5), "DENSITY V");
+        assert_eq!(format_enchantment_line(21, 3), "LUNGE III");
+        assert_eq!(format_enchantment_line(24, 1), "MULTISHOT");
+        assert_eq!(format_enchantment_line(42, 3), "WIND BURST III");
     }
 }

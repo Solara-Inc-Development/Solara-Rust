@@ -15,7 +15,7 @@ use client_ui::{
     AppScreen, BossBarView, ClientOptions, ContainerExtraHit, ContainerMenuKind, HudModel,
     KeyAction, MenuHitAction, MenuState, OptionsTab, QUICK_CRAFT_RECIPES, RecipeBookEntryUi,
     RecipeBookHitAction, ServerListEntry, ServerPingState, SingleplayerWorldEntry, UiSlotDisplay,
-    UiVertex, build_full_ui_vertices, build_menu_ui_vertices, hit_test_container_extra,
+    UiVertex, build_full_ui_vertices_layered, build_menu_ui_vertices, hit_test_container_extra,
     hit_test_container_slot, hit_test_menu, hit_test_pause_menu, hit_test_recipe_book,
     is_inside_container_panel, is_inside_recipe_book_panel, menu_band_bounds_px, menu_gui_scale,
 };
@@ -4387,6 +4387,12 @@ pub struct VoxelRenderer {
     entity_index_count: u32,
     hud_vbo: Option<wgpu::Buffer>,
     hud_vertex_count: u32,
+    hud_mid_vbo: Option<wgpu::Buffer>,
+    hud_mid_count: u32,
+    hud_fg_vbo: Option<wgpu::Buffer>,
+    hud_fg_count: u32,
+    hud_top_vbo: Option<wgpu::Buffer>,
+    hud_top_count: u32,
     hud_model: HudModel,
 }
 
@@ -5150,6 +5156,12 @@ impl VoxelRenderer {
             entity_index_count: 0,
             hud_vbo: None,
             hud_vertex_count: 0,
+            hud_mid_vbo: None,
+            hud_mid_count: 0,
+            hud_fg_vbo: None,
+            hud_fg_count: 0,
+            hud_top_vbo: None,
+            hud_top_count: 0,
             hud_model,
         };
         renderer.upload_sections(initial_sections);
@@ -5294,20 +5306,25 @@ impl VoxelRenderer {
         let sh = self.config.height.max(1) as f32;
         self.gui_tex
             .rebuild_hud_overlay(&self.device, sw, sh, &self.hud_model);
-        let verts = build_full_ui_vertices(&self.hud_model);
-        self.hud_vertex_count = verts.len() as u32;
-        if verts.is_empty() {
-            self.hud_vbo = None;
-            return;
-        }
-        self.hud_vbo = Some(
-            self.device
-                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("hud-vbo"),
-                    contents: bytemuck::cast_slice(&verts),
-                    usage: wgpu::BufferUsages::VERTEX,
-                }),
-        );
+        let layers = build_full_ui_vertices_layered(&self.hud_model);
+        let make_hud_vbo = |label: &str, verts: &[UiVertex]| {
+            (!verts.is_empty()).then(|| {
+                self.device
+                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some(label),
+                        contents: bytemuck::cast_slice(verts),
+                        usage: wgpu::BufferUsages::VERTEX,
+                    })
+            })
+        };
+        self.hud_vertex_count = layers.hotbar_base.len() as u32;
+        self.hud_vbo = make_hud_vbo("hud-base-vbo", &layers.hotbar_base);
+        self.hud_mid_count = layers.container_base.len() as u32;
+        self.hud_mid_vbo = make_hud_vbo("hud-mid-vbo", &layers.container_base);
+        self.hud_fg_count = layers.container_fg.len() as u32;
+        self.hud_fg_vbo = make_hud_vbo("hud-fg-vbo", &layers.container_fg);
+        self.hud_top_count = layers.overlay.len() as u32;
+        self.hud_top_vbo = make_hud_vbo("hud-top-vbo", &layers.overlay);
     }
 
     pub fn set_entities(&mut self, entities: Vec<RemoteEntityVisual>) {
@@ -6054,7 +6071,12 @@ impl VoxelRenderer {
         }
 
         let draw_gui_tex = self.gui_tex.nearest_count > 0 && self.gui_tex.nearest_vbo.is_some();
-        if (self.hud_vertex_count > 0 && self.hud_vbo.is_some()) || draw_gui_tex {
+        let has_hud_any = (self.hud_vertex_count > 0 && self.hud_vbo.is_some())
+            || (self.hud_mid_count > 0 && self.hud_mid_vbo.is_some())
+            || (self.hud_fg_count > 0 && self.hud_fg_vbo.is_some())
+            || (self.hud_top_count > 0 && self.hud_top_vbo.is_some())
+            || draw_gui_tex;
+        if has_hud_any {
             let mut hpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("hud-2d-pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -6069,41 +6091,74 @@ impl VoxelRenderer {
                 timestamp_writes: None,
                 occlusion_query_set: None,
             });
-            // Active HUD sprites (hotbar/hearts/food/xp) sit beneath item icons & counts;
-            // Pause menu 9-slice buttons sit above the dimmed dark pause backdrop.
+            let draw_tex =
+                |pass: &mut wgpu::RenderPass<'_>, vbo: &Option<wgpu::Buffer>, count: u32| {
+                    if count > 0
+                        && let Some(buf) = vbo
+                    {
+                        pass.set_pipeline(&self.gui_tex.nearest_pipeline);
+                        pass.set_bind_group(0, &self.gui_tex.nearest_bg, &[]);
+                        pass.set_vertex_buffer(0, buf.slice(..));
+                        pass.draw(0..count, 0..1);
+                    }
+                };
+            let draw_hud =
+                |pass: &mut wgpu::RenderPass<'_>, vbo: &Option<wgpu::Buffer>, count: u32| {
+                    if count > 0
+                        && let Some(buf) = vbo
+                    {
+                        pass.set_pipeline(&self.hud_pipeline);
+                        pass.set_vertex_buffer(0, buf.slice(..));
+                        pass.draw(0..count, 0..1);
+                    }
+                };
+            // Painter's order: chrome -> hotbar items -> hotbar counts/chat/F3/container panels
+            // -> container slot items -> container counts/glints/recipe book -> carried item
+            // -> carried count/tooltips/death/pause -> pause 9-slice buttons.
+            if !self.hud_model.paused {
+                draw_tex(
+                    &mut hpass,
+                    &self.gui_tex.nearest_vbo,
+                    self.gui_tex.nearest_count,
+                );
+            }
+            draw_hud(&mut hpass, &self.hud_vbo, self.hud_vertex_count);
+            if !self.hud_model.paused && self.hud_model.health > 0.0 {
+                draw_tex(
+                    &mut hpass,
+                    &self.gui_tex.overlay_vbo,
+                    self.gui_tex.overlay_count,
+                );
+            }
+            draw_hud(&mut hpass, &self.hud_mid_vbo, self.hud_mid_count);
             if !self.hud_model.paused
-                && draw_gui_tex
-                && let Some(gvbo) = &self.gui_tex.nearest_vbo
+                && self.hud_model.health > 0.0
+                && self.hud_model.container.open
             {
-                hpass.set_pipeline(&self.gui_tex.nearest_pipeline);
-                hpass.set_bind_group(0, &self.gui_tex.nearest_bg, &[]);
-                hpass.set_vertex_buffer(0, gvbo.slice(..));
-                hpass.draw(0..self.gui_tex.nearest_count, 0..1);
+                draw_tex(
+                    &mut hpass,
+                    &self.gui_tex.container_items_vbo,
+                    self.gui_tex.container_items_count,
+                );
             }
-            if self.hud_vertex_count > 0
-                && let Some(hud_vbo) = &self.hud_vbo
-            {
-                hpass.set_pipeline(&self.hud_pipeline);
-                hpass.set_vertex_buffer(0, hud_vbo.slice(..));
-                hpass.draw(0..self.hud_vertex_count, 0..1);
-            }
+            draw_hud(&mut hpass, &self.hud_fg_vbo, self.hud_fg_count);
             if !self.hud_model.paused
-                && self.gui_tex.overlay_count > 0
-                && let Some(ovbo) = &self.gui_tex.overlay_vbo
+                && self.hud_model.health > 0.0
+                && self.hud_model.container.open
             {
-                hpass.set_pipeline(&self.gui_tex.nearest_pipeline);
-                hpass.set_bind_group(0, &self.gui_tex.nearest_bg, &[]);
-                hpass.set_vertex_buffer(0, ovbo.slice(..));
-                hpass.draw(0..self.gui_tex.overlay_count, 0..1);
+                draw_tex(
+                    &mut hpass,
+                    &self.gui_tex.carried_item_vbo,
+                    self.gui_tex.carried_item_count,
+                );
             }
-            if self.hud_model.paused
-                && draw_gui_tex
-                && let Some(gvbo) = &self.gui_tex.nearest_vbo
-            {
-                hpass.set_pipeline(&self.gui_tex.nearest_pipeline);
-                hpass.set_bind_group(0, &self.gui_tex.nearest_bg, &[]);
-                hpass.set_vertex_buffer(0, gvbo.slice(..));
-                hpass.draw(0..self.gui_tex.nearest_count, 0..1);
+            draw_hud(&mut hpass, &self.hud_top_vbo, self.hud_top_count);
+            if self.hud_model.paused {
+                draw_tex(
+                    &mut hpass,
+                    &self.gui_tex.nearest_vbo,
+                    self.gui_tex.nearest_count,
+                );
             }
         }
 
@@ -6130,6 +6185,12 @@ impl VoxelRenderer {
         self.gui_tex
             .rebuild_menu_overlay(&self.device, sw, sh, menu);
         let verts = build_menu_ui_vertices(sw, sh, menu);
+        self.hud_mid_vbo = None;
+        self.hud_mid_count = 0;
+        self.hud_fg_vbo = None;
+        self.hud_fg_count = 0;
+        self.hud_top_vbo = None;
+        self.hud_top_count = 0;
         self.hud_vertex_count = verts.len() as u32;
         if verts.is_empty() {
             self.hud_vbo = None;

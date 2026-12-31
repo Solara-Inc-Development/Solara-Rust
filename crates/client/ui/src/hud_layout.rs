@@ -18,13 +18,17 @@ pub static QUICK_CRAFT_RECIPES: &[(&str, &str)] = &[
 pub const MAX_UI_ENCHANTMENTS: usize = 6;
 pub const MAX_UI_CUSTOM_NAME: usize = 32;
 
-/// Formats a MC `26.3` `minecraft:enchantment` registry ID + level into uppercase HUD text (e.g. `EFFICIENCY IV`).
+/// Formats a MC `26.3` `minecraft:enchantment` registry ID (`0..=42`) + level into uppercase HUD text.
 pub fn format_enchantment_line(ench_id: u8, level: u8) -> String {
     let name = match ench_id {
         0 => "AQUA AFFINITY",
         1 => "BANE OF ARTHROPODS",
         2 => "CURSE OF BINDING",
         3 => "BLAST PROTECTION",
+        4 => "BREACH",
+        5 => "CHANNELING",
+        6 => "DENSITY",
+        7 => "DEPTH STRIDER",
         8 => "EFFICIENCY",
         9 => "FEATHER FALLING",
         10 => "FIRE ASPECT",
@@ -32,24 +36,38 @@ pub fn format_enchantment_line(ench_id: u8, level: u8) -> String {
         12 => "FLAME",
         13 => "FORTUNE",
         14 => "FROST WALKER",
+        15 => "IMPALING",
         16 => "INFINITY",
         17 => "KNOCKBACK",
         18 => "LOOTING",
+        19 => "LOYALTY",
+        20 => "LUCK OF THE SEA",
+        21 => "LUNGE",
+        22 => "LURE",
         23 => "MENDING",
+        24 => "MULTISHOT",
+        25 => "PIERCING",
         26 => "POWER",
         27 => "PROJECTILE PROT",
         28 => "PROTECTION",
         29 => "PUNCH",
+        30 => "QUICK CHARGE",
+        31 => "RESPIRATION",
+        32 => "RIPTIDE",
         33 => "SHARPNESS",
         34 => "SILK TOUCH",
         35 => "SMITE",
+        36 => "SOUL SPEED",
+        37 => "SWEEPING EDGE",
+        38 => "SWIFT SNEAK",
         39 => "THORNS",
         40 => "UNBREAKING",
         41 => "CURSE OF VANISHING",
+        42 => "WIND BURST",
         _ => "ENCHANTMENT",
     };
     let roman = match level {
-        0 | 1 if matches!(ench_id, 0 | 2 | 12 | 16 | 23 | 34 | 41) => "",
+        0 | 1 if matches!(ench_id, 0 | 2 | 5 | 12 | 16 | 23 | 24 | 34 | 41) => "",
         1 => " I",
         2 => " II",
         3 => " III",
@@ -1137,10 +1155,43 @@ fn day_phase_label(day_ticks: i64) -> &'static str {
 
 /// Builds all 2D UI triangles (Telemetry + Crosshair + Hearts + Hunger + Hotbar w/ Stack Counts +
 /// Held Item Banner + Chat Feed + Interactive `T` Chat Bar + `E` Inventory/Crafting + Death/Pause Menus).
+/// Layered 2D HUD geometry interleaved with runtime textured item sprites so stack counts,
+/// durability bars, tooltips, carried items, and death/pause overlays always render on top.
+#[derive(Debug, Clone, Default)]
+pub struct HudUiLayers {
+    /// Underlay HUD chrome, untextured hotbar fallbacks, and bars rendered beneath hotbar item sprites.
+    pub hotbar_base: Vec<UiVertex>,
+    /// Hotbar glints/counts/durability, chat, F3, container panel, and recessed slot bevels.
+    pub container_base: Vec<UiVertex>,
+    /// Container glints/counts/durability, Recipe Book, and untextured carried item fallback.
+    pub container_fg: Vec<UiVertex>,
+    /// Carried item count/durability, hover tooltips, Death Screen, and Pause Menu.
+    pub overlay: Vec<UiVertex>,
+}
+
 pub fn build_full_ui_vertices(m: &HudModel) -> Vec<UiVertex> {
+    let layers = build_full_ui_vertices_layered(m);
+    let total = layers.hotbar_base.len()
+        + layers.container_base.len()
+        + layers.container_fg.len()
+        + layers.overlay.len();
+    let mut out = Vec::with_capacity(total);
+    out.extend(layers.hotbar_base);
+    out.extend(layers.container_base);
+    out.extend(layers.container_fg);
+    out.extend(layers.overlay);
+    out
+}
+
+pub fn build_full_ui_vertices_layered(m: &HudModel) -> HudUiLayers {
     let sw = m.width.max(1) as f32;
     let sh = m.height.max(1) as f32;
     let mut out = Vec::with_capacity(4096);
+    let mut hotbar_fg = Vec::new();
+    let mut container_base_layer = Vec::new();
+    let mut container_fg_layer = Vec::new();
+    let mut tooltip_layer = Vec::new();
+    let mut carried_overlay = Vec::new();
 
     // 0. Underwater / Lava Screen Tint & Animated On-Fire Screen Overlay
     if m.head_in_lava {
@@ -2182,7 +2233,7 @@ pub fn build_full_ui_vertices(m: &HudModel) -> Vec<UiVertex> {
             }
             if slot_disp.enchanted {
                 push_slot_enchant_glint(
-                    &mut out,
+                    &mut hotbar_fg,
                     (sw, sh),
                     [sx + 6.0, sy + 6.0, slot_px - 12.0, slot_px - 12.0],
                     m.container.glint_time + (i as f32) * 0.35,
@@ -2192,7 +2243,7 @@ pub fn build_full_ui_vertices(m: &HudModel) -> Vec<UiVertex> {
                 let cnt_txt = slot_disp.count.to_string();
                 let tx = sx + slot_px - (cnt_txt.len() as f32) * 9.0 - 3.0;
                 push_text_px(
-                    &mut out,
+                    &mut hotbar_fg,
                     (sw, sh),
                     (tx, sy + slot_px - 13.0),
                     1.5,
@@ -2201,7 +2252,7 @@ pub fn build_full_ui_vertices(m: &HudModel) -> Vec<UiVertex> {
                 );
             }
             push_slot_durability_bar(
-                &mut out,
+                &mut hotbar_fg,
                 (sw, sh),
                 [sx, sy, slot_px],
                 slot_disp.damage,
@@ -2209,6 +2260,9 @@ pub fn build_full_ui_vertices(m: &HudModel) -> Vec<UiVertex> {
             );
         }
     }
+
+    let hotbar_base_layer = std::mem::take(&mut out);
+    out = hotbar_fg;
 
     // 4. Recent Chat Feed (bottom-left above hotbar)
     if !m.chat_lines.is_empty() {
@@ -3057,7 +3111,7 @@ pub fn build_full_ui_vertices(m: &HudModel) -> Vec<UiVertex> {
                 }
                 if s.enchanted {
                     push_slot_enchant_glint(
-                        &mut out,
+                        &mut container_fg_layer,
                         (sw, sh),
                         [sx + 4.0, sy + 4.0, sw_px - 8.0, sh_px - 8.0],
                         m.container.glint_time + (slot_idx as f32) * 0.27,
@@ -3066,7 +3120,7 @@ pub fn build_full_ui_vertices(m: &HudModel) -> Vec<UiVertex> {
                 if s.count > 1 {
                     let cstr = s.count.to_string();
                     push_text_px(
-                        &mut out,
+                        &mut container_fg_layer,
                         (sw, sh),
                         (
                             sx + sw_px - (cstr.len() as f32) * 8.0 - 2.0,
@@ -3078,7 +3132,7 @@ pub fn build_full_ui_vertices(m: &HudModel) -> Vec<UiVertex> {
                     );
                 }
                 push_slot_durability_bar(
-                    &mut out,
+                    &mut container_fg_layer,
                     (sw, sh),
                     [sx, sy, sw_px],
                     s.damage,
@@ -3086,6 +3140,9 @@ pub fn build_full_ui_vertices(m: &HudModel) -> Vec<UiVertex> {
                 );
             }
         }
+
+        container_base_layer = std::mem::take(&mut out);
+        out = container_fg_layer;
 
         // Hover tooltip (supports custom name + enchantment lines!)
         if let Some(hov) = m.container.hovered_slot
@@ -3141,7 +3198,7 @@ pub fn build_full_ui_vertices(m: &HudModel) -> Vec<UiVertex> {
             let tx = (m.container.cursor_px[0] + 14.0).min(sw - tw - 8.0);
             let ty = (m.container.cursor_px[1] - th - 4.0).max(8.0);
             push_rect_px(
-                &mut out,
+                &mut tooltip_layer,
                 sw,
                 sh,
                 [tx - 2.0, ty - 2.0, tw + 4.0, th + 4.0],
@@ -3151,9 +3208,15 @@ pub fn build_full_ui_vertices(m: &HudModel) -> Vec<UiVertex> {
                     [62, 70, 92, 240]
                 },
             );
-            push_rect_px(&mut out, sw, sh, [tx, ty, tw, th], [14, 16, 26, 246]);
+            push_rect_px(
+                &mut tooltip_layer,
+                sw,
+                sh,
+                [tx, ty, tw, th],
+                [14, 16, 26, 246],
+            );
             push_text_px(
-                &mut out,
+                &mut tooltip_layer,
                 (sw, sh),
                 (tx + 8.0, ty + 4.0),
                 1.5,
@@ -3166,7 +3229,7 @@ pub fn build_full_ui_vertices(m: &HudModel) -> Vec<UiVertex> {
             );
             for (li, line) in ench_lines.iter().enumerate() {
                 push_text_px(
-                    &mut out,
+                    &mut tooltip_layer,
                     (sw, sh),
                     (tx + 8.0, ty + 22.0 + (li as f32) * 16.0),
                     1.3,
@@ -3409,40 +3472,63 @@ pub fn build_full_ui_vertices(m: &HudModel) -> Vec<UiVertex> {
             }
         }
 
-        // Floating cursor carried stack
+        // Floating cursor carried stack (aligned with 32x32 runtime item sprite)
         if m.container.carried.count > 0 {
             let cs = m.container.carried;
-            let sx = m.container.cursor_px[0] - 14.0;
-            let sy = m.container.cursor_px[1] - 14.0;
+            let sx = m.container.cursor_px[0] - 16.0;
+            let sy = m.container.cursor_px[1] - 16.0;
             if !m.textured_items.contains(&cs.item_id) {
                 push_rect_px(
                     &mut out,
                     sw,
                     sh,
-                    [sx, sy, 28.0, 9.0],
+                    [sx, sy, 32.0, 10.0],
                     [cs.top_color[0], cs.top_color[1], cs.top_color[2], 255],
                 );
                 push_rect_px(
                     &mut out,
                     sw,
                     sh,
-                    [sx, sy + 9.0, 28.0, 19.0],
+                    [sx, sy + 10.0, 32.0, 22.0],
                     [cs.side_color[0], cs.side_color[1], cs.side_color[2], 255],
+                );
+            }
+            if cs.enchanted {
+                push_slot_enchant_glint(
+                    &mut carried_overlay,
+                    (sw, sh),
+                    [sx, sy, 32.0, 32.0],
+                    m.container.glint_time,
                 );
             }
             if cs.count > 1 {
                 let cstr = cs.count.to_string();
                 push_text_px(
-                    &mut out,
+                    &mut carried_overlay,
                     (sw, sh),
-                    (sx + 28.0 - (cstr.len() as f32) * 8.0, sy + 18.0),
+                    (sx + 32.0 - (cstr.len() as f32) * 8.0, sy + 20.0),
                     1.3,
                     &cstr,
                     [255, 255, 255, 255],
                 );
             }
+            push_slot_durability_bar(
+                &mut carried_overlay,
+                (sw, sh),
+                [sx - 4.0, sy - 4.0, 40.0],
+                cs.damage,
+                cs.max_damage,
+            );
         }
     }
+
+    let (container_base_final, container_fg_final) = if m.container.open {
+        (container_base_layer, std::mem::take(&mut out))
+    } else {
+        (std::mem::take(&mut out), Vec::new())
+    };
+    carried_overlay.extend(tooltip_layer);
+    out = carried_overlay;
 
     // 7. Death Screen Overlay (`health <= 0.0`)
     if m.health <= 0.0 {
@@ -3486,7 +3572,7 @@ pub fn build_full_ui_vertices(m: &HudModel) -> Vec<UiVertex> {
 
         let items = [
             "Back to Game",
-            "Settings",
+            "Options...",
             if m.survival_physics {
                 "Mode: Survival"
             } else {
@@ -3523,7 +3609,12 @@ pub fn build_full_ui_vertices(m: &HudModel) -> Vec<UiVertex> {
         }
     }
 
-    out
+    HudUiLayers {
+        hotbar_base: hotbar_base_layer,
+        container_base: container_base_final,
+        container_fg: container_fg_final,
+        overlay: out,
+    }
 }
 
 fn draw_mc_sprite_9x9(

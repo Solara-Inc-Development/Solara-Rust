@@ -174,6 +174,10 @@ pub struct GuiTexRenderer {
     pub nearest_count: u32,
     pub overlay_vbo: Option<wgpu::Buffer>,
     pub overlay_count: u32,
+    pub container_items_vbo: Option<wgpu::Buffer>,
+    pub container_items_count: u32,
+    pub carried_item_vbo: Option<wgpu::Buffer>,
+    pub carried_item_count: u32,
     pub linear_vbo: Option<wgpu::Buffer>,
     pub linear_count: u32,
 }
@@ -523,6 +527,10 @@ impl GuiTexRenderer {
             nearest_count: 0,
             overlay_vbo: None,
             overlay_count: 0,
+            container_items_vbo: None,
+            container_items_count: 0,
+            carried_item_vbo: None,
+            carried_item_count: 0,
             linear_vbo: None,
             linear_count: 0,
         }
@@ -533,32 +541,29 @@ impl GuiTexRenderer {
         device: &wgpu::Device,
         nearest: &[UiTexVertex],
         overlay: &[UiTexVertex],
+        container_items: &[UiTexVertex],
+        carried_item: &[UiTexVertex],
         linear: &[UiTexVertex],
     ) {
+        let make_vbo = |label: &str, data: &[UiTexVertex]| {
+            (!data.is_empty()).then(|| {
+                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some(label),
+                    contents: bytemuck::cast_slice(data),
+                    usage: wgpu::BufferUsages::VERTEX,
+                })
+            })
+        };
         self.nearest_count = nearest.len() as u32;
-        self.nearest_vbo = (!nearest.is_empty()).then(|| {
-            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("gui-tex-nearest-vbo"),
-                contents: bytemuck::cast_slice(nearest),
-                usage: wgpu::BufferUsages::VERTEX,
-            })
-        });
+        self.nearest_vbo = make_vbo("gui-tex-nearest-vbo", nearest);
         self.overlay_count = overlay.len() as u32;
-        self.overlay_vbo = (!overlay.is_empty()).then(|| {
-            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("gui-tex-overlay-vbo"),
-                contents: bytemuck::cast_slice(overlay),
-                usage: wgpu::BufferUsages::VERTEX,
-            })
-        });
+        self.overlay_vbo = make_vbo("gui-tex-overlay-vbo", overlay);
+        self.container_items_count = container_items.len() as u32;
+        self.container_items_vbo = make_vbo("gui-tex-container-items-vbo", container_items);
+        self.carried_item_count = carried_item.len() as u32;
+        self.carried_item_vbo = make_vbo("gui-tex-carried-item-vbo", carried_item);
         self.linear_count = linear.len() as u32;
-        self.linear_vbo = (!linear.is_empty()).then(|| {
-            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("gui-tex-linear-vbo"),
-                contents: bytemuck::cast_slice(linear),
-                usage: wgpu::BufferUsages::VERTEX,
-            })
-        });
+        self.linear_vbo = make_vbo("gui-tex-linear-vbo", linear);
     }
 
     pub fn rebuild_menu_overlay(
@@ -756,12 +761,14 @@ impl GuiTexRenderer {
             }
         }
 
-        self.upload_batches(device, &nearest, &[], &linear);
+        self.upload_batches(device, &nearest, &[], &[], &[], &linear);
     }
 
     pub fn rebuild_hud_overlay(&mut self, device: &wgpu::Device, sw: f32, sh: f32, hud: &HudModel) {
         let mut nearest = Vec::<UiTexVertex>::with_capacity(1024);
-        let mut overlay = Vec::<UiTexVertex>::with_capacity(1024);
+        let mut overlay = Vec::<UiTexVertex>::with_capacity(256);
+        let mut container_items = Vec::<UiTexVertex>::with_capacity(512);
+        let mut carried_item = Vec::<UiTexVertex>::with_capacity(16);
         let white = [255, 255, 255, 255];
         let cx = (sw * 0.5).floor();
         let cy = (sh * 0.5).floor();
@@ -1041,8 +1048,8 @@ impl GuiTexRenderer {
             }
         }
 
-        // Real Vanilla 16x16 item icons inside hotbar slots (drawn on top of empty slot boxes!)
-        if !self.atlas.item_sprites.is_empty() {
+        // Real Vanilla 16x16 item icons inside hotbar slots (hidden behind pause/death overlays).
+        if !hud.paused && hud.health > 0.0 && !self.atlas.item_sprites.is_empty() {
             let slot_px = 44.0f32;
             let gap_px = 4.0f32;
             let total_w = 9.0 * slot_px + 8.0 * gap_px + 12.0;
@@ -1066,8 +1073,12 @@ impl GuiTexRenderer {
             }
         }
 
-        // Real Vanilla container window item sprites when a container screen is open
-        if hud.container.open && !self.atlas.item_sprites.is_empty() {
+        // Real Vanilla container window item sprites when a container screen is open.
+        if !hud.paused
+            && hud.health > 0.0
+            && hud.container.open
+            && !self.atlas.item_sprites.is_empty()
+        {
             for (sidx, [x, y, w, h]) in client_ui::container_slot_rects(sw, sh, hud.container.menu)
             {
                 if let Some(slot) = hud.container.slots.get(sidx)
@@ -1076,7 +1087,7 @@ impl GuiTexRenderer {
                     && let Some(uv) = self.atlas.item_uv_for_id(slot.item_id)
                 {
                     push_tex_rect(
-                        &mut overlay,
+                        &mut container_items,
                         (sw, sh),
                         [x + 2.0, y + 2.0, w - 4.0, h - 4.0],
                         uv,
@@ -1090,7 +1101,7 @@ impl GuiTexRenderer {
             {
                 let [cxp, cyp] = hud.container.cursor_px;
                 push_tex_rect(
-                    &mut overlay,
+                    &mut carried_item,
                     (sw, sh),
                     [cxp - 16.0, cyp - 16.0, 32.0, 32.0],
                     uv,
@@ -1099,7 +1110,14 @@ impl GuiTexRenderer {
             }
         }
 
-        self.upload_batches(device, &nearest, &overlay, &[]);
+        self.upload_batches(
+            device,
+            &nearest,
+            &overlay,
+            &container_items,
+            &carried_item,
+            &[],
+        );
     }
 }
 
@@ -1176,7 +1194,10 @@ fn push_rotated_ascii_text(
         ]);
     };
     for b in text.bytes() {
-        let code = (b as usize).min(127);
+        if !(0x20..=0x7E).contains(&b) {
+            continue;
+        }
+        let code = b as usize;
         let gw = f32::from(widths[code]);
         if code > 0x20 {
             let gx = (code % 16) as f32;
@@ -1289,7 +1310,8 @@ fn push_nine_slice(
 
 fn measure_ascii(scale: f32, widths: &[u8; 128], text: &str) -> f32 {
     text.bytes()
-        .map(|b| (f32::from(widths.get(b as usize).copied().unwrap_or(4)) + 1.0) * scale)
+        .filter(|b| (0x20..=0x7E).contains(b))
+        .map(|b| (f32::from(widths[b as usize]) + 1.0) * scale)
         .sum()
 }
 
@@ -1309,7 +1331,10 @@ fn push_ascii_text(
     let cell_v = (font_uv.v1 - font_uv.v0) / 16.0;
     let (mut cx, cy) = origin;
     for b in text.bytes() {
-        let code = (b as usize).min(127);
+        if !(0x20..=0x7E).contains(&b) {
+            continue;
+        }
+        let code = b as usize;
         let gw = f32::from(widths[code]);
         if code > 0x20 {
             let gx = (code % 16) as f32;
