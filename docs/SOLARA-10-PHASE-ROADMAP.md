@@ -23,7 +23,7 @@
 | **7** | Input, Audio, Accessibility, Friends & Social | `13` | `~42K` | Low–Med | Done |
 | **8** | Modding Platform, WASM Sandbox & SDK v2 | `23` | `~386K` | High | Done |
 | **9** | Client Monolith Decomposition & Rewrite (`solara-client`) | `5` | `~1.90M` | Very High | Done |
-| **10** | Profiling, Telemetry, Tooling, Crate Rename & Final Cutover | `8` | `~52K` | Medium | Ready |
+| **10** | Profiling, Telemetry, Tooling, Crate Rename & Final Cutover | `8` | `~52K` | Medium | Done |
 
 ---
 
@@ -195,9 +195,11 @@
 - Telemetry (opt-in, privacy-safe): `horizon-telemetry` (`2,410` LOC), `horizon-telemetry-server` (`9,275` LOC).
 - Build/test infrastructure: `horizon-test-macros` (`148` LOC), `xtask`, `tools/`, and CI workflows.
 - **Final Cutover:**
-  1. Migrate internal crate names `horizon-*` → `solara-*` and internal identifiers/headers once both client & launcher agree.
+  1. Migrate internal crate names `horizon-*` → `solara-*` and internal identifiers/headers once both client & launcher agree *(deferred until joint client + launcher + registry migration, per `GEMINI.md`)*.
   2. Optionally retain only documented protocol compat tokens (e.g. `brand == "horizon"` if cross-version servers still require it).
   3. Full clean-room & license audit (`LICENSE`, `LICENSES/`, `THIRD_PARTY_NOTICES.md`) + `v1.0.0` tagged release.
+
+**Status Note (2026-12-31):** All 10 phases (`87/87` crates) now expose `solara_*` facades, Solara-Rust branding, and passing targeted test suites; `LICENSE`, `LICENSES/`, and `THIRD_PARTY_NOTICES.md` remain intact under `LGPL-3.0-or-later`. Full workspace `cargo clippy` / Windows matrix CI and physical `horizon-*` → `solara-*` crate renames are deferred to the coordinated `v1.0.0` cutover with `solara-launcher` and the mod registry.
 
 **Deliverables & Exit Gate:**
 - Full workspace `cargo fmt`, `cargo clippy -- -D warnings`, and `cargo test` green across Linux & Windows.

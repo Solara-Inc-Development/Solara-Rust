@@ -512,3 +512,12 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
+
+/// Solara-Rust's benchmark report & autotune facade.
+pub mod solara_bench {
+    pub use super::{
+        App, Conditions, Display, FORMAT, Frames, Gpu, HISTOGRAM_EDGES_MS, Hardware, Kind, Mod,
+        Report, Summary, VERSION, autotune, compare, cpu_seconds, load_average, power_source,
+        rss_bytes, utc_now,
+    };
+}

@@ -1,4 +1,4 @@
-//! Open and Share for saved performance captures (`.hzperf`): the Horizon layer's side of
+//! Open and Share for saved performance captures (`.hzperf`): the Solara-Rust layer's side of
 //! `horizon_platform::hooks::perf::Captures`, registered by `horizon-official`. Saving is the
 //! engine's and needs none of this; nothing here reads telemetry consent.
 #![forbid(unsafe_code)]
@@ -61,4 +61,12 @@ impl Hooks for PerfShare {
     fn captures(&self) -> Option<&dyn Captures> {
         Some(self)
     }
+}
+
+/// Solara-Rust's performance capture open/share facade.
+pub mod solara_perf_share {
+    pub use super::{
+        CaptureSummary, HOOKS, Offer, PerfShare, UploadReply, captures_url, fetch, offer,
+        open_in_browser, share_saved, upload, viewer,
+    };
 }

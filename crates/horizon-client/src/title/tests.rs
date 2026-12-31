@@ -3737,7 +3737,7 @@ fn native_world_list_and_rename_use_real_metadata() {
     let mut title = Title::new(saves.path().to_path_buf(), saves.path(), "");
     title.begin_optimize(worlds[0].clone(), false);
     assert!(matches!(title.mode, Mode::Error { message, return_to, .. }
-        if message.contains("native Horizon chunk storage") && matches!(*return_to, Mode::Main)));
+        if message.contains("native Solara-Rust chunk storage") && matches!(*return_to, Mode::Main)));
     super::world_management::rename(saves.path(), "native", "Renamed").unwrap();
     assert_eq!(super::list_worlds(saves.path())[0].name, "Renamed");
     assert_eq!(std::fs::read(world.join("level.dat")).unwrap(), guard);
@@ -3829,7 +3829,7 @@ fn native_world_optimize_is_refused_before_its_backup() {
     f.click("Optimize World");
     f.click("Create Backup and Optimize");
     assert!(matches!(&f.title.mode, Mode::Error { message, .. }
-        if message.contains("native Horizon chunk storage")));
+        if message.contains("native Solara-Rust chunk storage")));
     assert!(f.title.backup.is_none());
     assert!(f.title.optimize_after_backup.is_none());
 }

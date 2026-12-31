@@ -6507,7 +6507,9 @@ mod force_upgrade_tests {
             .expect_err("native world should refuse --forceUpgrade");
         let _ = std::fs::remove_dir_all(&dir);
         assert!(
-            error.to_string().contains("native Horizon chunk storage"),
+            error
+                .to_string()
+                .contains("native Solara-Rust chunk storage"),
             "{error}"
         );
     }

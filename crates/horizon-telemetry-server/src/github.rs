@@ -154,7 +154,7 @@ pub fn github(repo: String, token: String) -> Box<Filer> {
             .set("Authorization", &format!("Bearer {token}"))
             .set("Accept", "application/vnd.github+json")
             .set("X-GitHub-Api-Version", "2022-11-28")
-            .set("User-Agent", "horizon-telemetry-server")
+            .set("User-Agent", "solara-telemetry-server")
             .timeout(Duration::from_secs(20))
             .send_json(json!({ "title": issue.title, "body": issue.body, "labels": issue.labels }));
         match response {

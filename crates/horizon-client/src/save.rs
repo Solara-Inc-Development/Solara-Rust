@@ -6075,7 +6075,7 @@ pub(crate) fn require_anvil_upload(world: &Path) -> Result<()> {
             })
         || scan_dimension_storage(&world.join("dimensions"), 0, true, false)?
     {
-        return Err(format!("Cannot upload to Realms: {} uses native Horizon chunk storage or has a pending conversion", world.display()).into());
+        return Err(format!("Cannot upload to Realms: {} uses native Solara-Rust chunk storage or has a pending conversion", world.display()).into());
     }
     Ok(())
 }

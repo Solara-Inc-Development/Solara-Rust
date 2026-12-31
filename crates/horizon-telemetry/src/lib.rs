@@ -141,3 +141,13 @@ mod tests {
         assert!(DEFAULT_ENDPOINT.starts_with("https://") && !DEFAULT_ENDPOINT.ends_with('/'));
     }
 }
+
+/// Solara-Rust's opt-in telemetry facade.
+pub mod solara_telemetry {
+    #[cfg(feature = "upload")]
+    pub use super::upload;
+    pub use super::{
+        CONSENT_VERSION, Choices, Consent, DEFAULT_ENDPOINT, Item, Kind, Payload, SCHEMA, Source,
+        batch, consent, dir, endpoint, live, outbox, payload, scrub, server_status, system, today,
+    };
+}

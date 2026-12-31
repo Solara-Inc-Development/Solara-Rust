@@ -31,3 +31,14 @@ pub use error::Error;
 pub use follow::{Entry, Follower};
 pub use read::read_capture;
 pub use summary::{Baseline, DEFAULT_BUDGET, SummaryOptions, summarize};
+
+/// Solara-Rust's `.hzperf` capture reader & analyzer facade.
+pub mod solara_perf {
+    #[cfg(feature = "wasm")]
+    pub use super::wasm;
+    pub use super::{
+        Baseline, DEFAULT_BUDGET, Entry, Error, Follower, SummaryOptions, attach, bare, bench_diff,
+        cli, diff, error, export, follow, ids, mcp, names, ops, query, read, read_capture, request,
+        samples, stats, summarize, summary, view, watch, wire,
+    };
+}

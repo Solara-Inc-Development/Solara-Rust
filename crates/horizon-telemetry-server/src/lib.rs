@@ -1121,3 +1121,11 @@ mod tests {
         assert_eq!(rate_key(ip("203.0.113.8")), IpAddr::from([203, 0, 113, 8]));
     }
 }
+
+/// Solara-Rust's telemetry ingestion server facade.
+pub mod solara_telemetry_server {
+    pub use super::{
+        App, Config, classes, export, game_report, github, header_name, history, hub, intake,
+        listen_address, live, parse_days, router, store, summary,
+    };
+}

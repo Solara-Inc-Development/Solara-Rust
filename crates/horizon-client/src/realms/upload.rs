@@ -540,7 +540,7 @@ fn native_world_is_refused_before_realms_packing() {
         .unwrap();
     let progress = UploadProgress::default();
     assert!(
-        matches!(pack_world(world.path(), &progress), Err(UploadError::Failed(message)) if message.contains("native Horizon chunk storage"))
+        matches!(pack_world(world.path(), &progress), Err(UploadError::Failed(message)) if message.contains("native Solara-Rust chunk storage"))
     );
     assert!(!progress.started());
 }
@@ -555,7 +555,7 @@ fn realms_packing_refuses_active_stores_journals_and_open_worlds() {
     let progress = UploadProgress::default();
     assert!(
         matches!(pack_world(world.path(), &progress), Err(UploadError::Failed(message))
-        if message.contains("native Horizon chunk storage"))
+        if message.contains("native Solara-Rust chunk storage"))
     );
     let backup = dimension.join("chunks.horizon.backup");
     std::fs::create_dir(&backup).unwrap();

@@ -162,7 +162,7 @@ pub fn require_anvil(world: &Path, operation: &str) -> io::Result<()> {
     require_no_conversion_journal(world)?;
     if is_native(world) {
         return Err(io::Error::other(format!(
-            "Cannot {operation}: {} uses native Horizon chunk storage",
+            "Cannot {operation}: {} uses native Solara-Rust chunk storage",
             world.display()
         )));
     }

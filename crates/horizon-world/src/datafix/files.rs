@@ -1802,7 +1802,11 @@ mod upgrade_tests {
             upgrade_world_data(&base).unwrap_err(),
             upgrade_band(&base, horizon_core::version::DATA_VERSION).unwrap_err(),
         ] {
-            assert!(error.to_string().contains("native Horizon chunk storage"));
+            assert!(
+                error
+                    .to_string()
+                    .contains("native Solara-Rust chunk storage")
+            );
         }
         assert_eq!(fs::read(&guard).unwrap(), bytes);
         fs::remove_dir_all(&base).unwrap();

@@ -32,3 +32,15 @@ pub use writer::{
     CHANNEL_CAPACITY, CaptureWriter, FORMAT, Field, FieldSender, PENDING_DEFINITION_CAPACITY,
     RawSend, WRITER_THREAD_NAME, WriterThread,
 };
+
+/// Solara-Rust's `.hzperf` capture contract & writer facade.
+pub mod solara_perf_format {
+    pub use super::{
+        CHANNEL_CAPACITY, CaptureWriter, Counter, CounterReport, CounterReporter, FORMAT, Field,
+        FieldSender, Gauge, Gauges, HealthRecorder, Interner, MAX_PART_BYTES, MAX_PART_FIELD,
+        MAX_PART_INFLATED, MergeError, PENDING_DEFINITION_CAPACITY, PartMerger, ProtoMessage,
+        RawSend, Registry, SLOW_RING_CAPACITY, SLOW_TOP_SPANS, SlowRecord, SlowRing, SlowSpan,
+        TIERS, TimingRecorder, Tps, WRITER_THREAD_NAME, WriterThread, counter, counter_registry,
+        files, gauge, server_brief, v1,
+    };
+}
