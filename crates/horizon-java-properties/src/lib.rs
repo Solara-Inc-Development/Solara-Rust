@@ -1,419 +1,107 @@
-//! `java.util.Properties` as the dedicated server uses it: `load` (the
-//! LineReader and loadConvert of the JDK), `store` with the sorted entries the
-//! JDK writes since Java 18, and `java.util.Date.toString` for the timestamp
-//! comment. Values are kept in a map keyed like Java's Hashtable; iteration
-//! for storing sorts by `String.compareTo` (UTF-16 code units).
+//! Pure-Rust implementation of the `java.util.Properties` file format and JDK UTC date formatting.
+//!
+//! Written as a zero-dependency crate (verified by unit test) so WASM and server-file crates can
+//! parse and serialize Java `.properties` files without pulling in engine dependencies.
+#![forbid(unsafe_code)]
+
+mod calendar;
+mod escape;
+mod reader;
+
 use std::collections::HashMap;
 
-/// A malformed `\uxxxx` escape: Properties.load throws IllegalArgumentException.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Malformed;
-impl std::fmt::Display for Malformed {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Malformed \\uxxxx encoding.")
-    }
-}
-impl std::error::Error for Malformed {}
+pub use calendar::{civil_from_days, date_string, days_from_civil, now_millis};
+pub use escape::Malformed;
 
-/// The key/value pairs, last occurrence winning (Hashtable.put).
+/// Key/value properties map matching `java.util.Properties` (last duplicate key wins).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Properties {
     pub map: HashMap<String, String>,
 }
 
 impl Properties {
+    /// Looks up a key's value.
     pub fn get(&self, key: &str) -> Option<&str> {
         self.map.get(key).map(String::as_str)
     }
+
+    /// Inserts or replaces a key/value entry.
     pub fn put(&mut self, key: &str, value: String) {
         self.map.insert(key.to_owned(), value);
     }
+
+    /// Removes a key and returns its previous value, if present.
     pub fn remove(&mut self, key: &str) -> Option<String> {
         self.map.remove(key)
     }
 
-    /// Java's properties loader over already decoded characters.
+    /// Parses properties from already-decoded characters.
     pub fn load(text: &[char]) -> Result<Self, Malformed> {
-        Self::load_locating(text).map_err(|(e, _)| e)
+        Self::load_with_line(text).map_err(|(err, _)| err)
     }
 
-    /// [`Properties::load_file`], naming on failure the line (from 1) of the entry that broke it: its last
-    /// line when it is continued, lines ending at `\n`, `\r` or `\r\n` as the loader ends them.
-    pub fn load_file_locating(bytes: &[u8]) -> Result<Self, (Malformed, usize)> {
-        Self::load_locating(&decode_file(bytes))
-    }
-
-    fn load_locating(text: &[char]) -> Result<Self, (Malformed, usize)> {
-        let mut out = Self::default();
-        let mut reader = LineReader {
-            chars: text,
-            pos: 0,
-        };
-        while let Some(line) = reader.read_line() {
-            let mut key_len = 0;
-            let mut value_start = line.len();
-            let mut has_sep = false;
-            let mut preceding_backslash = false;
-            while key_len < line.len() {
-                let c = line[key_len];
-                if (c == '=' || c == ':') && !preceding_backslash {
-                    value_start = key_len + 1;
-                    has_sep = true;
-                    break;
-                } else if (c == ' ' || c == '\t' || c == '\u{c}') && !preceding_backslash {
-                    value_start = key_len + 1;
-                    break;
-                }
-                if c == '\\' {
-                    preceding_backslash = !preceding_backslash;
-                } else {
-                    preceding_backslash = false;
-                }
-                key_len += 1;
-            }
-            while value_start < line.len() {
-                let c = line[value_start];
-                if c != ' ' && c != '\t' && c != '\u{c}' {
-                    if !has_sep && (c == '=' || c == ':') {
-                        has_sep = true;
-                    } else {
-                        break;
-                    }
-                }
-                value_start += 1;
-            }
-            let at = |e| (e, line_at(&text[..reader.pos]));
-            let key = load_convert(&line[..key_len]).map_err(at)?;
-            let value = load_convert(&line[value_start..]).map_err(at)?;
-            out.map.insert(key, value);
-        }
-        Ok(out)
-    }
-
-    /// Settings.loadFromFile: UTF-8 with errors reported, falling back to
-    /// ISO-8859-1 for the whole file. A missing file is an empty set.
+    /// Parses bytes as UTF-8, falling back to ISO-8859-1 if the input is not valid UTF-8.
     pub fn load_file(bytes: &[u8]) -> Result<Self, Malformed> {
-        Self::load(&decode_file(bytes))
+        Self::load(&reader::decode_utf8_or_latin1(bytes))
     }
 
-    /// Java's properties loader for an input stream: ISO-8859-1.
+    /// Like [`Properties::load_file`], but also returns the 1-based physical line number of a
+    /// malformed escape sequence (the last line of a multi-line continued entry).
+    pub fn load_file_locating(bytes: &[u8]) -> Result<Self, (Malformed, usize)> {
+        Self::load_with_line(&reader::decode_utf8_or_latin1(bytes))
+    }
+
+    /// Parses bytes unconditionally as ISO-8859-1 (matching `Properties.load(InputStream)`).
     pub fn load_latin1(bytes: &[u8]) -> Result<Self, Malformed> {
-        Self::load(&bytes.iter().map(|&b| char::from(b)).collect::<Vec<_>>())
+        Self::load(&reader::decode_latin1(bytes))
     }
 
-    /// Java's properties store with comments: comment, date, then the entries
-    /// sorted by key, with `escUnicode` off (the Writer variant) or on (the
-    /// OutputStream variant, whose bytes are ISO-8859-1).
+    /// Serializes entries sorted by UTF-16 code-unit order, optionally preceded by a comment and
+    /// always followed by the `#<date>` header line.
     pub fn store(&self, comment: Option<&str>, date: &str, esc_unicode: bool) -> String {
         let nl = line_separator();
         let mut out = String::new();
-        if let Some(c) = comment {
-            write_comments(&mut out, c, nl);
+        if let Some(comment) = comment {
+            escape::write_comment(&mut out, comment, nl);
         }
         out.push('#');
         out.push_str(date);
         out.push_str(nl);
+
         let mut keys: Vec<&String> = self.map.keys().collect();
         keys.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
+
         for key in keys {
-            out.push_str(&save_convert(key, true, esc_unicode));
+            out.push_str(&escape::encode_text(key, true, esc_unicode));
             out.push('=');
-            out.push_str(&save_convert(&self.map[key], false, esc_unicode));
+            out.push_str(&escape::encode_text(&self.map[key], false, esc_unicode));
             out.push_str(nl);
         }
         out
     }
-}
 
-/// Settings.loadFromFile's decoding: UTF-8, or ISO-8859-1 for the whole file when it isn't UTF-8.
-fn decode_file(bytes: &[u8]) -> Vec<char> {
-    match std::str::from_utf8(bytes) {
-        Ok(s) => s.chars().collect(),
-        Err(_) => bytes.iter().map(|&b| char::from(b)).collect(),
+    fn load_with_line(text: &[char]) -> Result<Self, (Malformed, usize)> {
+        let mut props = Self::default();
+        let mut lines = reader::LogicalLines::new(text);
+
+        while let Some(line) = lines.next_line() {
+            let (raw_key, raw_value) = reader::split_entry(&line);
+            let line_no = || reader::line_number_at(&text[..lines.cursor()]);
+            let key = escape::decode_escapes(raw_key).map_err(|err| (err, line_no()))?;
+            let value = escape::decode_escapes(raw_value).map_err(|err| (err, line_no()))?;
+            props.map.insert(key, value);
+        }
+
+        Ok(props)
     }
 }
 
-/// The line `read` ends on: the line reader stops just past a line's last character, or on its `\r` of a
-/// `\r\n`.
-fn line_at(read: &[char]) -> usize {
-    let ends = read
-        .iter()
-        .enumerate()
-        .filter(|&(i, &c)| c == '\n' || (c == '\r' && read.get(i + 1) != Some(&'\n')))
-        .count();
-    match read.last() {
-        Some('\n' | '\r') => ends,
-        _ => ends + 1,
-    }
-}
-
-/// The platform line separator.
+/// Platform line ending (`"\r\n"` on Windows, `"\n"` elsewhere).
 pub fn line_separator() -> &'static str {
     if cfg!(windows) { "\r\n" } else { "\n" }
 }
 
-struct LineReader<'a> {
-    chars: &'a [char],
-    pos: usize,
-}
-impl LineReader<'_> {
-    /// Java's logical-line reader: one logical line, leading whitespace skipped,
-    /// comments and blank lines dropped, backslash-newline continuations joined.
-    fn read_line(&mut self) -> Option<Vec<char>> {
-        let mut line: Vec<char> = Vec::new();
-        let mut skip_white = true;
-        let mut appended = false;
-        let mut backslash = false;
-        let chars = self.chars;
-        loop {
-            if self.pos >= chars.len() {
-                if line.is_empty() {
-                    return None;
-                }
-                if backslash {
-                    line.pop();
-                }
-                return Some(line);
-            }
-            let c = chars[self.pos];
-            self.pos += 1;
-            if skip_white {
-                if c == ' ' || c == '\t' || c == '\u{c}' {
-                    continue;
-                }
-                if !appended && (c == '\r' || c == '\n') {
-                    continue;
-                }
-                skip_white = false;
-                appended = false;
-            }
-            if line.is_empty() && (c == '#' || c == '!') {
-                loop {
-                    let &d = chars.get(self.pos)?;
-                    self.pos += 1;
-                    if d == '\r' || d == '\n' {
-                        break;
-                    }
-                }
-                skip_white = true;
-                continue;
-            }
-            if c != '\n' && c != '\r' {
-                line.push(c);
-                backslash = if c == '\\' { !backslash } else { false };
-                continue;
-            }
-            if line.is_empty() {
-                skip_white = true;
-                continue;
-            }
-            if self.pos >= chars.len() {
-                if backslash {
-                    line.pop();
-                }
-                return Some(line);
-            }
-            if backslash {
-                line.pop();
-                skip_white = true;
-                appended = true;
-                backslash = false;
-                if c == '\r' && chars[self.pos] == '\n' {
-                    self.pos += 1;
-                }
-            } else {
-                return Some(line);
-            }
-        }
-    }
-}
-
-fn load_convert(input: &[char]) -> Result<String, Malformed> {
-    let mut out = String::with_capacity(input.len());
-    let mut units: Vec<u16> = Vec::new();
-    let flush = |units: &mut Vec<u16>, out: &mut String| {
-        if !units.is_empty() {
-            out.extend(char::decode_utf16(units.drain(..)).map(|r| r.unwrap_or('\u{fffd}')));
-        }
-    };
-    let mut i = 0;
-    while i < input.len() {
-        let c = input[i];
-        i += 1;
-        if c != '\\' {
-            flush(&mut units, &mut out);
-            out.push(c);
-            continue;
-        }
-        let Some(&next) = input.get(i) else {
-            // A trailing lone backslash is dropped.
-            break;
-        };
-        i += 1;
-        if next == 'u' {
-            if i + 4 > input.len() {
-                return Err(Malformed);
-            }
-            let mut value = 0u32;
-            for &h in &input[i..i + 4] {
-                value = value * 16 + h.to_digit(16).ok_or(Malformed)?;
-            }
-            i += 4;
-            units.push(value as u16);
-            continue;
-        }
-        flush(&mut units, &mut out);
-        out.push(match next {
-            't' => '\t',
-            'r' => '\r',
-            'n' => '\n',
-            'f' => '\u{c}',
-            other => other,
-        });
-    }
-    flush(&mut units, &mut out);
-    Ok(out)
-}
-
-fn save_convert(s: &str, escape_space: bool, esc_unicode: bool) -> String {
-    let mut out = String::with_capacity(s.len() * 2);
-    // A Rust `str` is valid UTF-8, so its UTF-16 units always pair up and one char at a time writes
-    // what Java's per-`char` loop writes: a NUL stays a character of the value instead of acting as
-    // a marker, and a character past U+FFFF is escaped as the pair of units Java escapes it as.
-    for (index, c) in s.chars().enumerate() {
-        let code = c as u32;
-        if code > 61 && code < 127 {
-            if c == '\\' {
-                out.push_str("\\\\");
-            } else {
-                out.push(c);
-            }
-            continue;
-        }
-        match c {
-            ' ' => {
-                if index == 0 || escape_space {
-                    out.push('\\');
-                }
-                out.push(' ');
-            }
-            '\t' => out.push_str("\\t"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\u{c}' => out.push_str("\\f"),
-            '=' | ':' | '#' | '!' => {
-                out.push('\\');
-                out.push(c);
-            }
-            _ => {
-                if !(0x20..=0x7e).contains(&code) && esc_unicode {
-                    let mut units = [0u16; 2];
-                    for unit in c.encode_utf16(&mut units).iter() {
-                        out.push_str(&format!("\\u{unit:04X}"));
-                    }
-                } else {
-                    out.push(c);
-                }
-            }
-        }
-    }
-    out
-}
-
-/// Java's comments writer.
-fn write_comments(out: &mut String, comments: &str, nl: &str) {
-    out.push('#');
-    let units: Vec<u16> = comments.encode_utf16().collect();
-    let mut current = 0;
-    let mut last = 0;
-    let len = units.len();
-    while current < len {
-        let c = units[current];
-        if c > 0x00ff || c == u16::from(b'\n') || c == u16::from(b'\r') {
-            if last != current {
-                out.push_str(&String::from_utf16_lossy(&units[last..current]));
-            }
-            if c > 0x00ff {
-                out.push_str(&format!("\\u{c:04X}"));
-            } else {
-                out.push_str(nl);
-                if c == u16::from(b'\r')
-                    && current != len - 1
-                    && units[current + 1] == u16::from(b'\n')
-                {
-                    current += 1;
-                }
-                if current == len - 1
-                    || units[current + 1] != u16::from(b'#')
-                        && units[current + 1] != u16::from(b'!')
-                {
-                    out.push('#');
-                }
-            }
-            last = current + 1;
-        }
-        current += 1;
-    }
-    if last != current {
-        out.push_str(&String::from_utf16_lossy(&units[last..current]));
-    }
-    out.push_str(nl);
-}
-
-/// Civil date from days since 1970-01-01 (proleptic Gregorian).
-pub fn civil_from_days(days: i64) -> (i64, u32, u32) {
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    (if m <= 2 { y + 1 } else { y }, m, d)
-}
-/// Days since 1970-01-01 of a civil date.
-pub fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let m = i64::from(m);
-    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + i64::from(d) - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
-}
-
-/// Milliseconds since the epoch, now.
-pub fn now_millis() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as i64)
-}
-
-/// The JDK date string in UTC: "EEE MMM dd HH:mm:ss zzz yyyy".
-pub fn date_string(millis: i64) -> String {
-    const DAYS: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
-    const MONTHS: [&str; 12] = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ];
-    let secs = millis.div_euclid(1000);
-    let days = secs.div_euclid(86_400);
-    let rem = secs.rem_euclid(86_400);
-    let (y, m, d) = civil_from_days(days);
-    format!(
-        "{} {} {:02} {:02}:{:02}:{:02} UTC {}",
-        DAYS[days.rem_euclid(7) as usize],
-        MONTHS[m as usize - 1],
-        d,
-        rem / 3600,
-        rem / 60 % 60,
-        rem % 60,
-        y
-    )
-}
-
-/// Solara-Rust's facade for strict `java.util.Properties` parsing and writing.
+/// Solara-Rust facade for strict `java.util.Properties` parsing and serialization.
 pub mod solara_java_properties {
     pub use super::{
         Malformed, Properties, civil_from_days, date_string, days_from_civil, line_separator,
@@ -424,6 +112,10 @@ pub mod solara_java_properties {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn load(s: &str) -> Properties {
+        Properties::load(&s.chars().collect::<Vec<_>>()).unwrap()
+    }
 
     #[test]
     fn rejects_malformed_unicode_escapes_and_reports_line_numbers() {
@@ -446,9 +138,7 @@ mod tests {
         let p = Properties::load_file(b"motd=caf\xe9\n").unwrap();
         assert_eq!(p.get("motd"), Some("café"));
     }
-    fn load(s: &str) -> Properties {
-        Properties::load(&s.chars().collect::<Vec<_>>()).unwrap()
-    }
+
     #[test]
     fn parses_like_java() {
         let p = load(
@@ -465,9 +155,7 @@ mod tests {
         assert_eq!(p.get("cr"), Some("1"));
         assert_eq!(p.get("next"), Some("2"));
     }
-    /// `LineReader.readLine` (run on JDK 25.0.3) treats `#` and `!` as a comment when the logical line
-    /// is still empty, so after a continuation that left it empty the line is a comment, while on a
-    /// line that has content the `#` is a value character.
+
     #[test]
     fn a_hash_on_an_empty_continued_line_is_a_comment() {
         let p = load("\\\n#x=1\n");
@@ -478,7 +166,6 @@ mod tests {
         assert_eq!((p.get("#c"), p.get("k")), (None, Some("v")));
         let p = load("k=\\\n#v\n");
         assert_eq!(p.get("k"), Some("#v"));
-        // The comment is skipped whole: its bad escape is never read.
         let p = load("\\\n#note=\\uZZZZ\nk=v\n");
         assert_eq!(p.get("k"), Some("v"));
     }
@@ -490,7 +177,6 @@ mod tests {
         p.put("motd", " A=B#".into());
         p.put("b key", "é".into());
         let s = p.store(Some("Minecraft server properties"), "DATE", false);
-        // Each line ends in the platform line separator, as Java's buffered writer newLine writes it.
         assert_eq!(
             s,
             "#Minecraft server properties\n#DATE\nb\\ key=é\nlevel-type=minecraft\\:normal\nmotd=\\ A\\=B\\#\n"
@@ -498,26 +184,50 @@ mod tests {
         );
         assert!(p.store(None, "D", true).contains("b\\ key=\\u00E9"));
     }
+
     #[test]
     fn a_nul_and_a_non_bmp_character_are_written_as_java_writes_them() {
-        // `\u0000` is a character of the value, not a marker of any kind, and the Writer variant
-        // (escUnicode off) writes it as it is.
         let p = load("k=\\u0000\\uD83D\\uDE00x");
         assert_eq!(p.get("k"), Some("\u{0}\u{1F600}x"));
         assert_eq!(
             p.store(None, "D", false),
             format!("#D{nl}k=\u{0}\u{1F600}x{nl}", nl = line_separator())
         );
-        // With escapes on, the NUL and both halves of the pair are `\u` escapes, upper-case hex.
         assert!(
             p.store(None, "D", true)
                 .contains("k=\\u0000\\uD83D\\uDE00x")
         );
     }
+
+    #[test]
+    fn edge_cases_empty_escapes_surrogates_and_comments() {
+        assert!(load("").map.is_empty());
+        assert!(load("   \t\r\n# only comment").map.is_empty());
+
+        let trailing = load("k=v\\");
+        assert_eq!(trailing.get("k"), Some("v"));
+
+        let escaped_sep = load("a\\=b=1\nc\\\\=2");
+        assert_eq!(escaped_sep.get("a=b"), Some("1"));
+        assert_eq!(escaped_sep.get("c\\"), Some("2"));
+
+        let lone_surrogate = load("s=\\uD800");
+        assert_eq!(lone_surrogate.get("s"), Some("\u{FFFD}"));
+
+        let mut p = Properties::default();
+        p.put("k", "v".into());
+        let stored = p.store(Some("line1\r\n!kept\nline3\nπ"), "D", false);
+        let nl = line_separator();
+        assert_eq!(
+            stored,
+            format!("#line1{nl}!kept{nl}#line3{nl}#\\u03C0{nl}#D{nl}k=v{nl}")
+        );
+        assert_eq!(p.remove("k"), Some("v".into()));
+        assert_eq!(p.remove("k"), None);
+    }
+
     #[test]
     fn the_crate_has_no_dependency_beyond_the_standard_library() {
-        // `horizon-mod-wasm` links this crate, and its normal dependency closure must stay free of the
-        // engine's world, protocol and thread crates: any entry in these tables would end that.
         let manifest = include_str!("../Cargo.toml");
         let mut table = "";
         for line in manifest.lines().map(str::trim) {
@@ -528,10 +238,13 @@ mod tests {
             }
         }
     }
+
     #[test]
     fn dates() {
         assert_eq!(date_string(0), "Thu Jan 01 00:00:00 UTC 1970");
         assert_eq!(days_from_civil(2026, 10, 12), 20_738);
         assert_eq!(civil_from_days(20_738), (2026, 10, 12));
+        // Pre-epoch date handling via Euclidean division.
+        assert_eq!(date_string(-1_000), "Wed Dec 31 23:59:59 UTC 1969");
     }
 }

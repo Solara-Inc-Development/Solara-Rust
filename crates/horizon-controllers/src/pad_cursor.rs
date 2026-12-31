@@ -1,17 +1,37 @@
-//! The controller's menu cursor in inventories: a crosshair whose centre is
-//! the point it clicks. Horizon's own art, packed with the button glyphs (`pad_glyph`).
+//! Geometry and sprite asset for the controller inventory pointer cursor.
 
-/// The atlas sprite.
+/// Atlas sprite identifier expected by `pad_glyph` (kept stable for asset compatibility).
 pub const SPRITE: &str = "horizon:gui/controller/crosshair_inv";
-/// The size it's drawn at in GUI pixels (an item's); its texture is twice that.
+
+/// Drawn size in GUI pixels; the backing texture is 2× this dimension.
 pub const DRAWN: f32 = 16.0;
 
-/// Its PNG, packed into the glyph atlas by `pad_glyph`.
+/// Raw PNG bytes packed into the controller glyph atlas.
 pub const PNG: &[u8] =
     include_bytes!("../../horizon-client/assets/horizon/textures/gui/controller/crosshair_inv.png");
 
-/// Where to draw the cursor (top-left, GUI pixels) so its centre lands on
-/// the GUI point `at`.
-pub fn origin(at: (f32, f32)) -> (f32, f32) {
-    (at.0 - DRAWN / 2.0, at.1 - DRAWN / 2.0)
+/// Computes the top-left draw coordinate (GUI pixels) that centers the cursor on `center`.
+#[inline]
+pub fn origin(center: (f32, f32)) -> (f32, f32) {
+    let half = DRAWN * 0.5;
+    (center.0 - half, center.1 - half)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn origin_centers_cursor_on_target_point() {
+        assert_eq!(origin((8.0, 8.0)), (0.0, 0.0));
+        assert_eq!(origin((0.0, 0.0)), (-8.0, -8.0));
+        assert_eq!(origin((100.5, 42.25)), (92.5, 34.25));
+    }
+
+    #[test]
+    fn embedded_png_has_valid_signature() {
+        const PNG_MAGIC: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+        assert!(PNG.len() > PNG_MAGIC.len());
+        assert_eq!(&PNG[..8], PNG_MAGIC);
+    }
 }

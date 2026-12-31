@@ -1,16 +1,16 @@
-//! A `#[test]` for crates with thousands of daily tests (`#[ignore = "daily"]`, `tools/ci/ignored-tests/README.md`).
+//! Conditional `#[test]` procedural macro used to skip `#[ignore = "daily"]` tests during fast
+//! CI builds when `HORIZON_SKIP_DAILY_TESTS=1` is set (see `build.rs`).
 //!
-//! It is the standard `#[test]`, unless the build sets `HORIZON_SKIP_DAILY_TESTS=1`, as the pull request checks do: they
-//! never run a daily test. The compiler still checks a daily test then, so a change that breaks one fails as before, but
-//! generates no code for it. The test stays listed as ignored, and one run anyway fails and says how to build it. The
-//! daily run doesn't set the variable.
+//! Daily tests are still type-checked when skipped; if executed directly, they fail with a clear
+//! message explaining how to enable them.
 #![forbid(unsafe_code)]
 
 use proc_macro::{Delimiter, Group, TokenStream, TokenTree};
 
-/// The standard `#[test]`, or a stand-in for a daily one when the build leaves those out.
-///
-/// Either way a daily test needs a test's signature:
+const SKIP_MSG: &str = "::core::panic!(\"this build left the daily tests out: set HORIZON_SKIP_DAILY_TESTS=0 to build and run them\")";
+
+/// Acts as the standard `#[test]`, or replaces a plain `#[ignore = "daily"] fn name() {}` with an
+/// ignored stand-in that still type-checks the original body when `cfg(skip_daily_tests)` is set.
 ///
 /// ```compile_fail,test_harness
 /// #[horizon_test_macros::test]
@@ -61,78 +61,92 @@ use proc_macro::{Delimiter, Group, TokenStream, TokenTree};
 /// }
 /// ```
 #[proc_macro_attribute]
-pub fn test(_: TokenStream, item: TokenStream) -> TokenStream {
+pub fn test(_attr: TokenStream, item: TokenStream) -> TokenStream {
     if cfg!(skip_daily_tests)
-        && let Some(stand_in) = daily_stand_in(item.clone())
+        && let Some(stub) = build_daily_stub(item.clone())
     {
-        return stand_in;
+        return stub;
     }
-    let mut out = parsed("#[::core::prelude::v1::test]");
-    out.extend(item);
-    out
+    let mut output = parse_tokens("#[::core::prelude::v1::test]");
+    output.extend(item);
+    output
 }
 
-fn parsed(source: &str) -> TokenStream {
-    source.parse().expect("valid tokens")
+fn parse_tokens(source: &str) -> TokenStream {
+    source.parse().expect("static macro tokens must parse")
 }
 
-/// For an `item` with `#[ignore = "daily"]`: an ignored test of its name that holds it as an unused function, and fails.
-///
-/// Only for a plain `fn name() {}` with no attributes but those named below, as nearly all are. The rest is `None`, so
-/// that the standard `#[test]` accepts or refuses it: a daily test built for nothing is better than one judged
-/// differently here.
-fn daily_stand_in(item: TokenStream) -> Option<TokenStream> {
-    let mut daily = false;
-    let mut out = parsed("#[::core::prelude::v1::test] #[ignore = \"daily\"]");
-    let mut tokens = item.into_iter().peekable();
-    while tokens
+/// Scans leading attributes and forwards only `cfg`/`allow`/`expect`/`doc`, verifying there is
+/// exactly one `#[ignore = "daily"]` attribute and rejecting any other attribute.
+fn scan_attributes(
+    iter: &mut std::iter::Peekable<proc_macro::token_stream::IntoIter>,
+) -> Option<(bool, TokenStream)> {
+    let mut is_daily = false;
+    let mut forwarded = TokenStream::new();
+
+    while iter
         .peek()
-        .is_some_and(|token| matches!(token, TokenTree::Punct(mark) if mark.as_char() == '#'))
+        .is_some_and(|tt| matches!(tt, TokenTree::Punct(p) if p.as_char() == '#'))
     {
-        let attribute = [tokens.next()?, tokens.next()?];
-        let words: Vec<String> = match &attribute[1] {
-            TokenTree::Group(group) if group.delimiter() == Delimiter::Bracket => group
-                .stream()
-                .into_iter()
-                .map(|token| token.to_string())
-                .collect(),
-            _ => return None,
+        let hash = iter.next()?;
+        let body = iter.next()?;
+        let TokenTree::Group(group) = &body else {
+            return None;
         };
-        match words.first().map(String::as_str) {
-            Some("ignore") if !daily && words[1..] == ["=", "\"daily\""] => daily = true,
-            // On the stand-in these hold for the test inside too.
-            Some("cfg" | "allow" | "expect" | "doc") => out.extend(attribute),
+        if group.delimiter() != Delimiter::Bracket {
+            return None;
+        }
+        let parts: Vec<String> = group.stream().into_iter().map(|t| t.to_string()).collect();
+        match parts.first().map(String::as_str) {
+            Some("ignore")
+                if !is_daily && parts.get(1..) == Some(&["=".into(), "\"daily\"".into()]) =>
+            {
+                is_daily = true;
+            }
+            Some("cfg" | "allow" | "expect" | "doc") => {
+                forwarded.extend([hash, body]);
+            }
             _ => return None,
         }
     }
-    if !daily {
+
+    Some((is_daily, forwarded))
+}
+
+fn build_daily_stub(item: TokenStream) -> Option<TokenStream> {
+    let mut iter = item.into_iter().peekable();
+    let (is_daily, forwarded_attrs) = scan_attributes(&mut iter)?;
+    if !is_daily {
         return None;
     }
-    let function: Vec<TokenTree> = tokens.collect();
+
+    let fn_tokens: Vec<TokenTree> = iter.collect();
     let [
-        TokenTree::Ident(keyword),
+        TokenTree::Ident(kw),
         name @ TokenTree::Ident(_),
-        arguments @ TokenTree::Group(list),
-        TokenTree::Group(body),
-    ] = function.as_slice()
+        params @ TokenTree::Group(param_group),
+        TokenTree::Group(body_group),
+    ] = fn_tokens.as_slice()
     else {
         return None;
     };
-    if keyword.to_string() != "fn"
-        || list.delimiter() != Delimiter::Parenthesis
-        || !list.stream().is_empty()
-        || body.delimiter() != Delimiter::Brace
+
+    if kw.to_string() != "fn"
+        || param_group.delimiter() != Delimiter::Parenthesis
+        || !param_group.stream().is_empty()
+        || body_group.delimiter() != Delimiter::Brace
     {
         return None;
     }
-    out.extend(parsed("fn"));
-    out.extend([name.clone(), arguments.clone()]);
 
-    let mut held = parsed("#[allow(dead_code)]");
-    held.extend(function);
-    held.extend(parsed(
-        "::core::panic!(\"this build left the daily tests out: set HORIZON_SKIP_DAILY_TESTS=0 to build and run them\")",
-    ));
-    out.extend([TokenTree::Group(Group::new(Delimiter::Brace, held))]);
-    Some(out)
+    let mut stub = parse_tokens("#[::core::prelude::v1::test] #[ignore = \"daily\"]");
+    stub.extend(forwarded_attrs);
+    stub.extend(parse_tokens("fn"));
+    stub.extend([name.clone(), params.clone()]);
+
+    let mut inner = parse_tokens("#[allow(dead_code)]");
+    inner.extend(fn_tokens);
+    inner.extend(parse_tokens(SKIP_MSG));
+    stub.extend([TokenTree::Group(Group::new(Delimiter::Brace, inner))]);
+    Some(stub)
 }

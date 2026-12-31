@@ -1,14 +1,12 @@
-//! Splitscreen's parts that need no `Game` and no window (docs/layers.md): where each
-//! player's view goes in its window (`split_layout`) and the Setup screen's map of the
-//! windows (`split_map`). The rest of splitscreen (`game/split/`, `split_profiles`,
-//! `split_ui`) still lives in the client crates until the app hook and the pages land
-//! (spec #14206); this crate moves with them into the platform layer.
+//! Splitscreen layout and Setup map primitives without window or engine state.
 #![forbid(unsafe_code)]
 
+mod draft;
 pub mod split_layout;
 pub mod split_map;
+mod tiling;
 
-/// Solara-Rust's splitscreen layout & map facade.
+/// Solara-Rust facade for splitscreen layout tiling and Setup map projection.
 pub mod solara_splitscreen {
     pub use super::{split_layout, split_map};
 }
