@@ -1,4 +1,4 @@
-//! Horizon: native Rust client for Minecraft Java Edition 26.3 gameplay.
+//! Solara-Rust: native Rust client for Minecraft: Java Edition 26.4.1 gameplay.
 #![forbid(unsafe_code)]
 
 /// Identifies this executable as the game for launcher imports. `main` reads it so the

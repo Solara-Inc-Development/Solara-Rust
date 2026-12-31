@@ -38,6 +38,19 @@ pub use game::structures_bench;
 pub mod orb_limits;
 pub mod server_impulse;
 
+/// Solara-Rust's application lifecycle, loading screen, launch API & game loop facade.
+pub mod solara_client_app {
+    pub use super::{entry, game, orb_limits, server_impulse};
+}
+
+/// Solara-Rust's unified client facade across all decomposed client subsystems.
+pub mod solara_client {
+    pub use super::{
+        carrier_store, solara_client_app, solara_client_lan, solara_client_lib, solara_client_net,
+        solara_client_ui, solara_entity,
+    };
+}
+
 #[cfg(test)]
 mod test_cwd_isolation {
     #[test]

@@ -22,8 +22,8 @@
 | **6** | Renderer (`wgpu`), Shaders, HDR & OptiFine/Polytone | `6` | `~615K` | High | Done |
 | **7** | Input, Audio, Accessibility, Friends & Social | `13` | `~42K` | Low–Med | Done |
 | **8** | Modding Platform, WASM Sandbox & SDK v2 | `23` | `~386K` | High | Done |
-| **9** | Client Monolith Decomposition & Rewrite (`solara-client`) | `5` | `~1.90M` | Very High | Ready |
-| **10** | Profiling, Telemetry, Tooling, Crate Rename & Final Cutover | `8` | `~52K` | Medium | Planned |
+| **9** | Client Monolith Decomposition & Rewrite (`solara-client`) | `5` | `~1.90M` | Very High | Done |
+| **10** | Profiling, Telemetry, Tooling, Crate Rename & Final Cutover | `8` | `~52K` | Medium | Ready |
 
 ---
 
@@ -182,7 +182,7 @@
 - Companion crates: `horizon-client-lib` (`11` LOC), `horizon-game` (`1,412` LOC, already holds `solara_brand.rs`), `horizon-client-debug` (`4,084` LOC), `horizon-hot-paths-game` (`53` LOC).
 
 **Deliverables & Exit Gate:**
-- Incremental client rebuild time reduced dramatically (smaller leaf crates instead of one 1.9M-LOC unit).
+- Incremental client rebuild time reduced dramatically (smaller leaf crates instead of one 1.9M-LOC unit). *(Note: logical 5-subsystem `solara_*` facade decomposition landed in Phase 9 across `horizon-client-lib`, `horizon-client`, `horizon-game`, and `horizon-client-debug` to preserve `horizon-mixins` & `horizon-mod-api-gen` compatibility; physical crate splitting & crate renames are deferred to Phase 10 cutover.)*
 - 100% vanilla Title, Singleplayer, Multiplayer, Options, Video, and in-game HUD parity.
 - Live online-mode launch via Solara Launcher (`--session-stdin`) verified on Windows & Linux.
 

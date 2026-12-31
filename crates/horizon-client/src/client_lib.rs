@@ -1,4 +1,4 @@
-//! Horizon native client: resources, world streaming, rendering and the
+//! Solara-Rust native client: resources, world streaming, rendering and the
 //! bindings between the validated simulation pieces and the game loop.
 #![forbid(unsafe_code)]
 extern crate self as horizon_client;
@@ -259,3 +259,59 @@ pub use horizon_items::random_sequences;
 
 #[cfg(test)]
 mod brewing_speed_load_tests;
+
+/// Solara-Rust's entity state, AI, physics, projectiles & NBT facade.
+pub mod solara_entity {
+    pub use super::{
+        arrows, attack_strength, attribute_updates, auto_jump, beehive, breathing, cushion,
+        end_crystal, entities, entity_nbt, entity_rules, falling_block, gossip, health, hunger,
+        legacy_combat, living_attributes, mobs, motion, neoforge_mob_maps, patrol, pose,
+        projectile_reach, projectiles, raid, skull_models, spear, sprint, stand_up, text_display,
+    };
+}
+
+/// Solara-Rust's remote session, packet apply, menus & data-map networking facade.
+pub mod solara_client_net {
+    pub use super::{
+        build_mismatch, chunk_ref_net, content_identity, data_maps_net, datapack_net, item_sync,
+        join_seq, last_server, lod_net, menu, menu_extra_net, move_gate, net, packet_source,
+        player_sync, raw_payloads, reconnect, server_packs, viewed_levels_net,
+    };
+}
+
+/// Solara-Rust's integrated server hub, saves, chunk storage & worldgen facade.
+pub mod solara_client_lan {
+    pub use super::{
+        ambience, animate_tick, block_contact, block_entity_item, block_pattern, block_sounds,
+        block_transform, carrier_store, cauldron, chunk_io, chunk_store, clock, command,
+        command_storage, crafting, data_cmd, debugworld, enchantment_levels, end_gateway, file_id,
+        flatgen, furnace, gameplay_knobs, lan, landing, mod_content, mod_registry, modgen,
+        nether_portal, old_world, parallel, portal_sections, postprocess_ready, powder_snow,
+        pregen, random_tick_sections, save, scoreboard_cmd, server, spawn_chunk_order, stations,
+        stopwatches, structure_blocks, tick_chunk_membership, ticket_levels, vanillagen,
+        voxel_occlusion, world_geometry, world_primitives, world_spawn,
+    };
+}
+
+/// Solara-Rust's title screen, splashes, multiplayer, studio & overlay UI facade.
+pub mod solara_client_ui {
+    pub use super::{
+        advancements, api_text, banner, bed_geometry, boss_overlay, confirm_screen,
+        container_screen, controller_notice, creative, desktop, dialog, dialog_screen, extras_hud,
+        fire_render, first_person, fluid_tooltip, game_mode_switcher, game_rules_screen, gizmos,
+        gui_layers, hotbar, item_activation, item_attributes, item_render, item_tooltip,
+        locator_bar, map_decoration_types, merchant, multiplayer, music, no_resources,
+        offline_name, osk, pick_item, realms, recipe_book, recipe_book_screen, screen_layout,
+        screen_narrator, shadows, social_screen, solara_splashes, spectator_menu, splashes, studio,
+        title, toasts, ui_theme, win_screen,
+    };
+}
+
+/// Solara-Rust's reusable client library facade.
+pub mod solara_client_lib {
+    pub use super::{
+        Result, benchmark, control, export, item_damage, json_nbt, native_client_hooks,
+        native_stack_hooks, solara_client_lan, solara_client_net, solara_client_ui, solara_entity,
+        stack_memo, telemetry,
+    };
+}

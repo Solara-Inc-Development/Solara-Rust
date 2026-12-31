@@ -1,5 +1,5 @@
-//! The game as the platform runs it, for an executable to start (docs/layers.md, "How a Horizon
-//! crate plugs in"). The official executable (`horizon-official`, Horizon layer) registers its
+//! The game as the platform runs it, for an executable to start (docs/layers.md, "How a Solara-Rust
+//! crate plugs in"). The official executable (`horizon-official`, platform layer) registers its
 //! hooks (`horizon_platform::hooks`) and then calls [`main`]; it never names an engine crate.
 //!
 //! An executable built on it:
@@ -73,3 +73,12 @@ pub use horizon_mod_host::register_builtin as register_builtin_mod;
 pub use horizon_guest_stack::prepare_main as prepare_main_stack;
 /// Run an executable's whole `main` on a main thread stack the guest fits on.
 pub use horizon_guest_stack::run_main;
+
+/// Solara-Rust's game entrypoint and branding facade.
+pub mod solara_game {
+    pub use super::solara_brand::{ACCENT_AMBER, ACCENT_CYAN, PRODUCT_NAME, TAGLINE};
+    pub use super::{
+        BuiltinMod, GAME_IDENTITY, give_menu_look, main, prepare_main_stack, register_builtin_mod,
+        run_main, set_icon_png, set_launcher_download,
+    };
+}

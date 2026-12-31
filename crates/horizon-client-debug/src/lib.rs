@@ -13,3 +13,11 @@ pub mod debug_layout;
 pub mod debug_overlay;
 pub mod debug_subscriber;
 pub mod debug_widgets;
+
+/// Solara-Rust's F3 debug overlay, charts, key handling & remote debug facade.
+pub mod solara_client_debug {
+    pub use super::{
+        debug_chart, debug_entries, debug_keys, debug_layout, debug_overlay, debug_subscriber,
+        debug_widgets, profiler_chart,
+    };
+}
