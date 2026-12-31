@@ -3726,10 +3726,8 @@ pub fn build_full_ui_vertices_layered(m: &HudModel) -> HudUiLayers {
                 && cursor[0] <= rect[0] + rect[2]
                 && cursor[1] >= rect[1]
                 && cursor[1] <= rect[1] + rect[3];
-            if !m.has_real_buttons {
-                push_mc_button_px(&mut out, (sw, sh), rect, u, true, hovered, idx == 0);
-            }
             if !(m.has_real_buttons && m.has_real_font) {
+                push_mc_button_px(&mut out, (sw, sh), rect, u, true, hovered, idx == 0);
                 push_text_centered_px(
                     &mut out,
                     (sw, sh),

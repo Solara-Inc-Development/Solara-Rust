@@ -351,6 +351,8 @@ pub struct GuiTexRenderer {
     pub container_items_count: u32,
     pub carried_item_vbo: Option<wgpu::Buffer>,
     pub carried_item_count: u32,
+    pub pause_buttons_vbo: Option<wgpu::Buffer>,
+    pub pause_buttons_count: u32,
     pub linear_vbo: Option<wgpu::Buffer>,
     pub linear_count: u32,
 }
@@ -712,6 +714,8 @@ impl GuiTexRenderer {
             container_items_count: 0,
             carried_item_vbo: None,
             carried_item_count: 0,
+            pause_buttons_vbo: None,
+            pause_buttons_count: 0,
             linear_vbo: None,
             linear_count: 0,
         }
@@ -724,6 +728,7 @@ struct GuiTexBatches<'a> {
     container_bg: &'a [UiTexVertex],
     container_items: &'a [UiTexVertex],
     carried_item: &'a [UiTexVertex],
+    pause_buttons: &'a [UiTexVertex],
     linear: &'a [UiTexVertex],
 }
 
@@ -748,6 +753,8 @@ impl GuiTexRenderer {
         self.container_items_vbo = make_vbo("gui-tex-container-items-vbo", batches.container_items);
         self.carried_item_count = batches.carried_item.len() as u32;
         self.carried_item_vbo = make_vbo("gui-tex-carried-item-vbo", batches.carried_item);
+        self.pause_buttons_count = batches.pause_buttons.len() as u32;
+        self.pause_buttons_vbo = make_vbo("gui-tex-pause-buttons-vbo", batches.pause_buttons);
         self.linear_count = batches.linear.len() as u32;
         self.linear_vbo = make_vbo("gui-tex-linear-vbo", batches.linear);
     }
@@ -967,6 +974,7 @@ impl GuiTexRenderer {
                 container_bg: &[],
                 container_items: &[],
                 carried_item: &[],
+                pause_buttons: &[],
                 linear: &linear,
             },
         );
@@ -978,6 +986,7 @@ impl GuiTexRenderer {
         let mut container_bg = Vec::<UiTexVertex>::with_capacity(24);
         let mut container_items = Vec::<UiTexVertex>::with_capacity(512);
         let mut carried_item = Vec::<UiTexVertex>::with_capacity(16);
+        let mut pause_buttons = Vec::<UiTexVertex>::with_capacity(256);
         let white = [255, 255, 255, 255];
         let cx = (sw * 0.5).floor();
         let cy = (sh * 0.5).floor();
@@ -1204,8 +1213,11 @@ impl GuiTexRenderer {
             }
         }
 
-        // Real 9-slice Pause menu buttons when paused (Death Screen takes priority over Pause).
-        if hud.paused && hud.health > 0.0 && self.atlas.has_real_buttons() {
+        // Real 9-slice Pause menu buttons into a dedicated top batch so HUD sprites stay dimmed
+        // beneath the Pause scrim. Only emit sprite buttons when font_ascii is also present so
+        // sprite quads never cover fallback button labels.
+        if hud.paused && hud.health > 0.0 && self.atlas.has_real_buttons() && self.atlas.has_font()
+        {
             let u = menu_gui_scale(sw, sh, 0);
             let bw = 204.0 * u;
             let bh = 20.0 * u;
@@ -1237,7 +1249,7 @@ impl GuiTexRenderer {
                     self.atlas.button_normal
                 };
                 if let Some(sprite) = sp {
-                    push_nine_slice(&mut nearest, (sw, sh), rect, sprite, 3.0 * u, white);
+                    push_nine_slice(&mut pause_buttons, (sw, sh), rect, sprite, 3.0 * u, white);
                 }
                 if let Some(font_uv) = self.atlas.font_ascii {
                     let tw = measure_ascii(u, &self.atlas.ascii_widths, label);
@@ -1249,7 +1261,7 @@ impl GuiTexRenderer {
                         [255, 255, 255, 255]
                     };
                     push_ascii_text(
-                        &mut nearest,
+                        &mut pause_buttons,
                         (sw, sh),
                         (tx, ty),
                         u,
@@ -1335,6 +1347,7 @@ impl GuiTexRenderer {
                 container_bg: &container_bg,
                 container_items: &container_items,
                 carried_item: &carried_item,
+                pause_buttons: &pause_buttons,
                 linear: &[],
             },
         );

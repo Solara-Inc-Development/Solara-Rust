@@ -593,4 +593,28 @@ mod tests {
                 .any(|v| v.color == [255, 255, 85, 255])
         );
     }
+
+    #[test]
+    fn pause_menu_buttons_require_both_button_sprites_and_font_to_skip_fallback() {
+        let mk = |has_real_buttons: bool, has_real_font: bool| {
+            let m = HudModel {
+                width: 1280,
+                height: 720,
+                health: 20.0,
+                paused: true,
+                has_real_buttons,
+                has_real_font,
+                ..Default::default()
+            };
+            build_full_ui_vertices_layered(&m).overlay
+        };
+        let full_fallback = mk(false, false);
+        let btns_only = mk(true, false);
+        let font_only = mk(false, true);
+        let both_real = mk(true, true);
+        // When either button sprites or font is missing, emit full fallback button + label quads.
+        assert_eq!(btns_only.len(), full_fallback.len());
+        assert_eq!(font_only.len(), full_fallback.len());
+        assert!(both_real.len() < full_fallback.len());
+    }
 }
