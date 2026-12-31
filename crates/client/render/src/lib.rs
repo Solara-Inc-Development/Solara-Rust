@@ -5304,6 +5304,12 @@ impl VoxelRenderer {
         self.hud_model.entity_count = self.entities_cache.len();
         let sw = self.config.width.max(1) as f32;
         let sh = self.config.height.max(1) as f32;
+        self.hud_model.container.has_container_bg = self.hud_model.container.open
+            && self
+                .gui_tex
+                .atlas
+                .container_bg_for_menu(self.hud_model.container.menu)
+                .is_some();
         self.gui_tex
             .rebuild_hud_overlay(&self.device, sw, sh, &self.hud_model);
         let layers = build_full_ui_vertices_layered(&self.hud_model);
@@ -6076,6 +6082,7 @@ impl VoxelRenderer {
             || (self.hud_fg_count > 0 && self.hud_fg_vbo.is_some())
             || (self.hud_top_count > 0 && self.hud_top_vbo.is_some())
             || (self.gui_tex.overlay_count > 0 && self.gui_tex.overlay_vbo.is_some())
+            || (self.gui_tex.container_bg_count > 0 && self.gui_tex.container_bg_vbo.is_some())
             || (self.gui_tex.container_items_count > 0
                 && self.gui_tex.container_items_vbo.is_some())
             || (self.gui_tex.carried_item_count > 0 && self.gui_tex.carried_item_vbo.is_some())
@@ -6133,6 +6140,13 @@ impl VoxelRenderer {
                 &self.gui_tex.overlay_vbo,
                 self.gui_tex.overlay_count,
             );
+            if self.hud_model.container.open {
+                draw_tex(
+                    &mut hpass,
+                    &self.gui_tex.container_bg_vbo,
+                    self.gui_tex.container_bg_count,
+                );
+            }
             draw_hud(&mut hpass, &self.hud_mid_vbo, self.hud_mid_count);
             if self.hud_model.container.open {
                 draw_tex(

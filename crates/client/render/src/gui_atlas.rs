@@ -4,8 +4,9 @@
 
 use bytemuck::{Pod, Zeroable};
 use client_ui::{
-    AppScreen, HudModel, MenuState, ServerPingState, collect_menu_buttons, menu_band_bounds_px,
-    menu_gui_scale,
+    AppScreen, ContainerMenuKind, HudModel, MenuState, ServerPingState, collect_menu_buttons,
+    container_bg_key, container_gui_scale, container_logical_size, container_panel_bounds,
+    menu_band_bounds_px, menu_gui_scale,
 };
 use client_world::assets::{RawRgbaImage, RuntimeGuiTextures};
 use std::collections::HashMap;
@@ -66,6 +67,7 @@ pub struct GuiAtlasMap {
     pub armor_half: Option<UvRect>,
     pub air_full: Option<UvRect>,
     pub air_empty: Option<UvRect>,
+    pub white_pixel: Option<UvRect>,
     pub container_bgs: HashMap<String, UvRect>,
     pub item_sprites: HashMap<String, UvRect>,
     pub splashes: Vec<String>,
@@ -109,6 +111,7 @@ impl Default for GuiAtlasMap {
             armor_half: None,
             air_full: None,
             air_empty: None,
+            white_pixel: None,
             container_bgs: HashMap::new(),
             item_sprites: HashMap::new(),
             splashes: Vec::new(),
@@ -162,6 +165,115 @@ impl GuiAtlasMap {
         }
         out
     }
+
+    pub fn container_bg_for_menu(&self, menu: ContainerMenuKind) -> Option<UvRect> {
+        let key = container_bg_key(menu)?;
+        self.container_bgs.get(key).copied()
+    }
+
+    /// Emits full-screen dim scrim (via packed `white_pixel`) and pixel-aligned runtime
+    /// container background quads for `menu`. Returns `true` when a real PNG background
+    /// was emitted so `hud_layout` can skip fallback bevel panels/slots.
+    pub fn emit_container_bg_quads(
+        &self,
+        out: &mut Vec<UiTexVertex>,
+        sw: f32,
+        sh: f32,
+        menu: ContainerMenuKind,
+    ) -> bool {
+        let Some(sheet) = self.container_bg_for_menu(menu) else {
+            return false;
+        };
+        if let Some(wp) = self.white_pixel {
+            let cu = (wp.u0 + wp.u1) * 0.5;
+            let cv = (wp.v0 + wp.v1) * 0.5;
+            let center_uv = UvRect {
+                u0: cu,
+                v0: cv,
+                u1: cu,
+                v1: cv,
+                px_w: 1,
+                px_h: 1,
+            };
+            push_tex_rect(
+                out,
+                (sw, sh),
+                [0.0, 0.0, sw, sh],
+                center_uv,
+                [16, 16, 16, 192],
+            );
+        }
+        let [px, py, pw, ph] = container_panel_bounds(sw, sh, menu);
+        let s = container_gui_scale(sw, sh, menu);
+        let white = [255, 255, 255, 255];
+
+        match menu {
+            ContainerMenuKind::GenericChest { rows } => {
+                let r = u32::from(rows.clamp(1, 6));
+                let top_h = 17 + r * 18;
+                let top_uv = crop_uv_rect(sheet, 0, 0, 176, top_h);
+                let bot_uv = crop_uv_rect(sheet, 0, 125, 176, 97);
+                push_tex_rect(
+                    out,
+                    (sw, sh),
+                    [px, py, pw, (top_h as f32) * s],
+                    top_uv,
+                    white,
+                );
+                push_tex_rect(
+                    out,
+                    (sw, sh),
+                    [px, py + (top_h as f32) * s, pw, 97.0 * s],
+                    bot_uv,
+                    white,
+                );
+            }
+            ContainerMenuKind::Chest => {
+                let top_h = 17 + 3 * 18;
+                let top_uv = crop_uv_rect(sheet, 0, 0, 176, top_h);
+                let bot_uv = crop_uv_rect(sheet, 0, 125, 176, 97);
+                push_tex_rect(
+                    out,
+                    (sw, sh),
+                    [px, py, pw, (top_h as f32) * s],
+                    top_uv,
+                    white,
+                );
+                push_tex_rect(
+                    out,
+                    (sw, sh),
+                    [px, py + (top_h as f32) * s, pw, 97.0 * s],
+                    bot_uv,
+                    white,
+                );
+            }
+            _ => {
+                let (lw, lh) = container_logical_size(menu);
+                let crop = crop_uv_rect(sheet, 0, 0, lw as u32, lh as u32);
+                push_tex_rect(out, (sw, sh), [px, py, pw, ph], crop, white);
+            }
+        }
+        true
+    }
+}
+
+fn crop_uv_rect(base: UvRect, x: u32, y: u32, w: u32, h: u32) -> UvRect {
+    let bw = base.px_w.max(1) as f32;
+    let bh = base.px_h.max(1) as f32;
+    let x0 = (x.min(base.px_w) as f32) / bw;
+    let y0 = (y.min(base.px_h) as f32) / bh;
+    let x1 = (x.saturating_add(w).min(base.px_w) as f32) / bw;
+    let y1 = (y.saturating_add(h).min(base.px_h) as f32) / bh;
+    let du = base.u1 - base.u0;
+    let dv = base.v1 - base.v0;
+    UvRect {
+        u0: base.u0 + du * x0,
+        v0: base.v0 + dv * y0,
+        u1: base.u0 + du * x1,
+        v1: base.v0 + dv * y1,
+        px_w: w.min(base.px_w.saturating_sub(x)),
+        px_h: h.min(base.px_h.saturating_sub(y)),
+    }
 }
 
 pub struct GuiTexRenderer {
@@ -174,6 +286,8 @@ pub struct GuiTexRenderer {
     pub nearest_count: u32,
     pub overlay_vbo: Option<wgpu::Buffer>,
     pub overlay_count: u32,
+    pub container_bg_vbo: Option<wgpu::Buffer>,
+    pub container_bg_count: u32,
     pub container_items_vbo: Option<wgpu::Buffer>,
     pub container_items_count: u32,
     pub carried_item_vbo: Option<wgpu::Buffer>,
@@ -328,6 +442,12 @@ impl GuiTexRenderer {
         atlas.armor_half = pack(&gui.armor_half);
         atlas.air_full = pack(&gui.air_full);
         atlas.air_empty = pack(&gui.air_empty);
+        let white_img = RawRgbaImage {
+            width: 2,
+            height: 2,
+            rgba: vec![255u8; 16],
+        };
+        atlas.white_pixel = packer.insert(&white_img);
         let mut ckeys: Vec<&String> = gui.container_bgs.keys().collect();
         ckeys.sort();
         for k in ckeys {
@@ -527,6 +647,8 @@ impl GuiTexRenderer {
             nearest_count: 0,
             overlay_vbo: None,
             overlay_count: 0,
+            container_bg_vbo: None,
+            container_bg_count: 0,
             container_items_vbo: None,
             container_items_count: 0,
             carried_item_vbo: None,
@@ -535,16 +657,19 @@ impl GuiTexRenderer {
             linear_count: 0,
         }
     }
+}
 
-    fn upload_batches(
-        &mut self,
-        device: &wgpu::Device,
-        nearest: &[UiTexVertex],
-        overlay: &[UiTexVertex],
-        container_items: &[UiTexVertex],
-        carried_item: &[UiTexVertex],
-        linear: &[UiTexVertex],
-    ) {
+struct GuiTexBatches<'a> {
+    nearest: &'a [UiTexVertex],
+    overlay: &'a [UiTexVertex],
+    container_bg: &'a [UiTexVertex],
+    container_items: &'a [UiTexVertex],
+    carried_item: &'a [UiTexVertex],
+    linear: &'a [UiTexVertex],
+}
+
+impl GuiTexRenderer {
+    fn upload_batches(&mut self, device: &wgpu::Device, batches: GuiTexBatches<'_>) {
         let make_vbo = |label: &str, data: &[UiTexVertex]| {
             (!data.is_empty()).then(|| {
                 device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -554,16 +679,18 @@ impl GuiTexRenderer {
                 })
             })
         };
-        self.nearest_count = nearest.len() as u32;
-        self.nearest_vbo = make_vbo("gui-tex-nearest-vbo", nearest);
-        self.overlay_count = overlay.len() as u32;
-        self.overlay_vbo = make_vbo("gui-tex-overlay-vbo", overlay);
-        self.container_items_count = container_items.len() as u32;
-        self.container_items_vbo = make_vbo("gui-tex-container-items-vbo", container_items);
-        self.carried_item_count = carried_item.len() as u32;
-        self.carried_item_vbo = make_vbo("gui-tex-carried-item-vbo", carried_item);
-        self.linear_count = linear.len() as u32;
-        self.linear_vbo = make_vbo("gui-tex-linear-vbo", linear);
+        self.nearest_count = batches.nearest.len() as u32;
+        self.nearest_vbo = make_vbo("gui-tex-nearest-vbo", batches.nearest);
+        self.overlay_count = batches.overlay.len() as u32;
+        self.overlay_vbo = make_vbo("gui-tex-overlay-vbo", batches.overlay);
+        self.container_bg_count = batches.container_bg.len() as u32;
+        self.container_bg_vbo = make_vbo("gui-tex-container-bg-vbo", batches.container_bg);
+        self.container_items_count = batches.container_items.len() as u32;
+        self.container_items_vbo = make_vbo("gui-tex-container-items-vbo", batches.container_items);
+        self.carried_item_count = batches.carried_item.len() as u32;
+        self.carried_item_vbo = make_vbo("gui-tex-carried-item-vbo", batches.carried_item);
+        self.linear_count = batches.linear.len() as u32;
+        self.linear_vbo = make_vbo("gui-tex-linear-vbo", batches.linear);
     }
 
     pub fn rebuild_menu_overlay(
@@ -761,12 +888,23 @@ impl GuiTexRenderer {
             }
         }
 
-        self.upload_batches(device, &nearest, &[], &[], &[], &linear);
+        self.upload_batches(
+            device,
+            GuiTexBatches {
+                nearest: &nearest,
+                overlay: &[],
+                container_bg: &[],
+                container_items: &[],
+                carried_item: &[],
+                linear: &linear,
+            },
+        );
     }
 
     pub fn rebuild_hud_overlay(&mut self, device: &wgpu::Device, sw: f32, sh: f32, hud: &HudModel) {
         let mut nearest = Vec::<UiTexVertex>::with_capacity(1024);
         let mut overlay = Vec::<UiTexVertex>::with_capacity(256);
+        let mut container_bg = Vec::<UiTexVertex>::with_capacity(24);
         let mut container_items = Vec::<UiTexVertex>::with_capacity(512);
         let mut carried_item = Vec::<UiTexVertex>::with_capacity(16);
         let white = [255, 255, 255, 255];
@@ -1073,9 +1211,14 @@ impl GuiTexRenderer {
             }
         }
 
-        // Real Vanilla container window item sprites when a container screen is open
+        // Real Vanilla container background PNG + 16x16 item sprites when a container screen is open
         // (rendered beneath Death/Pause overlays so counts/glints never float over empty slots).
+        if hud.container.open {
+            self.atlas
+                .emit_container_bg_quads(&mut container_bg, sw, sh, hud.container.menu);
+        }
         if hud.container.open && !self.atlas.item_sprites.is_empty() {
+            let s = container_gui_scale(sw, sh, hud.container.menu);
             for (sidx, [x, y, w, h]) in client_ui::container_slot_rects(sw, sh, hud.container.menu)
             {
                 if let Some(slot) = hud.container.slots.get(sidx)
@@ -1086,7 +1229,7 @@ impl GuiTexRenderer {
                     push_tex_rect(
                         &mut container_items,
                         (sw, sh),
-                        [x + 2.0, y + 2.0, w - 4.0, h - 4.0],
+                        [x + s, y + s, w - 2.0 * s, h - 2.0 * s],
                         uv,
                         white,
                     );
@@ -1097,10 +1240,11 @@ impl GuiTexRenderer {
                 && let Some(uv) = self.atlas.item_uv_for_id(hud.container.carried.item_id)
             {
                 let [cxp, cyp] = hud.container.cursor_px;
+                let item_sz = 16.0 * s;
                 push_tex_rect(
                     &mut carried_item,
                     (sw, sh),
-                    [cxp - 16.0, cyp - 16.0, 32.0, 32.0],
+                    [cxp - item_sz * 0.5, cyp - item_sz * 0.5, item_sz, item_sz],
                     uv,
                     white,
                 );
@@ -1109,11 +1253,14 @@ impl GuiTexRenderer {
 
         self.upload_batches(
             device,
-            &nearest,
-            &overlay,
-            &container_items,
-            &carried_item,
-            &[],
+            GuiTexBatches {
+                nearest: &nearest,
+                overlay: &overlay,
+                container_bg: &container_bg,
+                container_items: &container_items,
+                carried_item: &carried_item,
+                linear: &[],
+            },
         );
     }
 }
@@ -1356,5 +1503,135 @@ fn push_ascii_text(
             push_tex_rect(out, screen, [cx, cy, 8.0 * scale, 8.0 * scale], uv, color);
         }
         cx += (gw + 1.0) * scale;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_atlas_with_all_21_containers() -> GuiAtlasMap {
+        let mut packer = ShelfPacker::new(2048, 2048);
+        let white_img = RawRgbaImage {
+            width: 2,
+            height: 2,
+            rgba: vec![255u8; 16],
+        };
+        let white_pixel = packer.insert(&white_img);
+        let mut container_bgs = HashMap::new();
+        let entries: &[(&str, u32, u32)] = &[
+            ("inventory", 256, 256),
+            ("crafting_table", 256, 256),
+            ("generic_54", 256, 256),
+            ("shulker_box", 256, 256),
+            ("furnace", 256, 256),
+            ("blast_furnace", 256, 256),
+            ("smoker", 256, 256),
+            ("brewing_stand", 256, 256),
+            ("enchanting_table", 256, 256),
+            ("anvil", 256, 256),
+            ("grindstone", 256, 256),
+            ("smithing", 256, 256),
+            ("beacon", 256, 256),
+            ("villager", 512, 256),
+            ("hopper", 256, 256),
+            ("dispenser", 256, 256),
+            ("crafter", 256, 256),
+            ("loom", 256, 256),
+            ("cartography_table", 256, 256),
+            ("stonecutter", 256, 256),
+            ("horse", 256, 256),
+        ];
+        for &(name, w, h) in entries {
+            let img = RawRgbaImage {
+                width: w,
+                height: h,
+                rgba: vec![200u8; (w as usize) * (h as usize) * 4],
+            };
+            let uv = packer
+                .insert(&img)
+                .expect("container fits in 2048x2048 atlas");
+            container_bgs.insert(name.to_owned(), uv);
+        }
+        GuiAtlasMap {
+            width: 2048,
+            height: 2048,
+            white_pixel,
+            container_bgs,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn all_21_container_bgs_pack_and_emit_valid_bounded_uvs() {
+        let atlas = test_atlas_with_all_21_containers();
+        assert_eq!(atlas.container_bgs.len(), 21);
+
+        let menus: &[ContainerMenuKind] = &[
+            ContainerMenuKind::Player,
+            ContainerMenuKind::Crafting,
+            ContainerMenuKind::GenericChest { rows: 1 },
+            ContainerMenuKind::GenericChest { rows: 2 },
+            ContainerMenuKind::Chest,
+            ContainerMenuKind::GenericChest { rows: 4 },
+            ContainerMenuKind::GenericChest { rows: 5 },
+            ContainerMenuKind::DoubleChest,
+            ContainerMenuKind::ShulkerBox,
+            ContainerMenuKind::Generic3x3,
+            ContainerMenuKind::Crafter,
+            ContainerMenuKind::Hopper,
+            ContainerMenuKind::Merchant,
+            ContainerMenuKind::Furnace,
+            ContainerMenuKind::Smoker,
+            ContainerMenuKind::BlastFurnace,
+            ContainerMenuKind::BrewingStand,
+            ContainerMenuKind::Enchantment,
+            ContainerMenuKind::Anvil,
+            ContainerMenuKind::Grindstone,
+            ContainerMenuKind::Smithing,
+            ContainerMenuKind::Beacon,
+            ContainerMenuKind::Loom,
+            ContainerMenuKind::Cartography,
+            ContainerMenuKind::Stonecutter,
+            ContainerMenuKind::Mount { columns: 5 },
+        ];
+        for &menu in menus {
+            let mut verts = Vec::new();
+            assert!(
+                atlas.emit_container_bg_quads(&mut verts, 1280.0, 720.0, menu),
+                "missing bg for {menu:?}"
+            );
+            let expected_quads = if matches!(
+                menu,
+                ContainerMenuKind::GenericChest { .. } | ContainerMenuKind::Chest
+            ) {
+                3 // scrim + top + bottom slice
+            } else {
+                2 // scrim + panel
+            };
+            assert_eq!(verts.len(), expected_quads * 6, "quad count for {menu:?}");
+            for v in &verts {
+                assert!(
+                    (0.0..=1.0).contains(&v.uv[0]) && (0.0..=1.0).contains(&v.uv[1]),
+                    "UV out of bounds for {menu:?}: {:?}",
+                    v.uv
+                );
+                assert!(
+                    (-1.01..=1.01).contains(&v.pos_ndc[0])
+                        && (-1.01..=1.01).contains(&v.pos_ndc[1]),
+                    "NDC out of bounds for {menu:?}: {:?}",
+                    v.pos_ndc
+                );
+            }
+        }
+        // Lectern has no runtime PNG in the 21 container_bgs and falls back cleanly.
+        let mut verts = Vec::new();
+        assert!(!atlas.emit_container_bg_quads(
+            &mut verts,
+            1280.0,
+            720.0,
+            ContainerMenuKind::Lectern
+        ));
+        assert!(verts.is_empty());
     }
 }

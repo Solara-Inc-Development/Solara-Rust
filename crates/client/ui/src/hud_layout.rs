@@ -446,272 +446,272 @@ pub struct ContainerWindowModel {
     pub glint_time: f32,
     pub cursor_px: [f32; 2],
     pub hovered_slot: Option<usize>,
+    pub has_container_bg: bool,
     pub recipe_book: RecipeBookModel,
 }
 
-fn container_panel_bounds(sw: f32, sh: f32, menu: ContainerMenuKind) -> [f32; 4] {
-    let pw = 408.0f32;
-    let ph = match menu {
+/// Maps every MC `26.3` container menu kind to its runtime `container_bgs` PNG key.
+/// Returns `None` for `Lectern` (which uses the clean `#C6C6C6` beveled fallback).
+pub const fn container_bg_key(menu: ContainerMenuKind) -> Option<&'static str> {
+    match menu {
+        ContainerMenuKind::Player => Some("inventory"),
+        ContainerMenuKind::Crafting => Some("crafting_table"),
+        ContainerMenuKind::GenericChest { .. }
+        | ContainerMenuKind::Chest
+        | ContainerMenuKind::DoubleChest => Some("generic_54"),
+        ContainerMenuKind::ShulkerBox => Some("shulker_box"),
+        ContainerMenuKind::Generic3x3 => Some("dispenser"),
+        ContainerMenuKind::Crafter => Some("crafter"),
+        ContainerMenuKind::Hopper => Some("hopper"),
+        ContainerMenuKind::Merchant => Some("villager"),
+        ContainerMenuKind::Furnace => Some("furnace"),
+        ContainerMenuKind::Smoker => Some("smoker"),
+        ContainerMenuKind::BlastFurnace => Some("blast_furnace"),
+        ContainerMenuKind::BrewingStand => Some("brewing_stand"),
+        ContainerMenuKind::Enchantment => Some("enchanting_table"),
+        ContainerMenuKind::Anvil => Some("anvil"),
+        ContainerMenuKind::Grindstone => Some("grindstone"),
+        ContainerMenuKind::Smithing => Some("smithing"),
+        ContainerMenuKind::Beacon => Some("beacon"),
+        ContainerMenuKind::Loom => Some("loom"),
+        ContainerMenuKind::Cartography => Some("cartography_table"),
+        ContainerMenuKind::Stonecutter => Some("stonecutter"),
+        ContainerMenuKind::Mount { .. } => Some("horse"),
+        ContainerMenuKind::Lectern => None,
+    }
+}
+
+/// Returns authentic Vanilla MC logical `(width, height)` for `menu`.
+pub const fn container_logical_size(menu: ContainerMenuKind) -> (f32, f32) {
+    match menu {
         ContainerMenuKind::GenericChest { rows } => {
-            let r = rows.clamp(1, 6) as f32;
-            36.0 + r * 40.0 + 12.0 + 120.0 + 40.0 + 14.0
+            let r = if rows < 1 {
+                1
+            } else if rows > 6 {
+                6
+            } else {
+                rows
+            };
+            (176.0, 114.0 + (r as f32) * 18.0)
         }
-        ContainerMenuKind::DoubleChest => 438.0,
-        ContainerMenuKind::Chest | ContainerMenuKind::ShulkerBox => 332.0,
-        _ => 328.0,
-    };
-    let px = ((sw * 0.5) - pw * 0.5).max(12.0);
-    let py = ((sh * 0.5) - ph * 0.5 - 8.0).max(16.0);
+        ContainerMenuKind::Chest => (176.0, 168.0),
+        ContainerMenuKind::DoubleChest => (176.0, 222.0),
+        ContainerMenuKind::Hopper => (176.0, 133.0),
+        ContainerMenuKind::Beacon => (230.0, 219.0),
+        ContainerMenuKind::Merchant => (276.0, 166.0),
+        _ => (176.0, 166.0),
+    }
+}
+
+/// Integer GUI scale factor for container panels (matches `menu_gui_scale`, clamped to fit).
+pub fn container_gui_scale(sw: f32, sh: f32, menu: ContainerMenuKind) -> f32 {
+    let (lw, lh) = container_logical_size(menu);
+    let mut s = crate::menus::menu_gui_scale(sw, sh, 0);
+    while s > 1.0 && (lw * s > sw - 16.0 || lh * s > sh - 16.0) {
+        s -= 1.0;
+    }
+    s.max(1.0)
+}
+
+pub fn container_panel_bounds(sw: f32, sh: f32, menu: ContainerMenuKind) -> [f32; 4] {
+    let (lw, lh) = container_logical_size(menu);
+    let s = container_gui_scale(sw, sh, menu);
+    let pw = lw * s;
+    let ph = lh * s;
+    let px = ((sw - pw) * 0.5).floor().max(8.0);
+    let py = ((sh - ph) * 0.5).floor().max(8.0);
     [px, py, pw, ph]
 }
 
 /// Computes exact `(slot_index, [x, y, size, size])` pixel rects for any open Vanilla container window.
+/// Each rect is the exact `18x18` outer slot box aligned pixel-for-pixel with Vanilla container PNGs.
 pub fn container_slot_rects(sw: f32, sh: f32, menu: ContainerMenuKind) -> Vec<(usize, [f32; 4])> {
     let [px, py, _pw, _ph] = container_panel_bounds(sw, sh, menu);
-    let cell = 36.0f32;
-    let gap = 4.0f32;
-    let gx = px + 24.0;
+    let s = container_gui_scale(sw, sh, menu);
+    let cell = 18.0 * s;
+    let slot_rect =
+        |lx: f32, ly: f32| -> [f32; 4] { [px + (lx - 1.0) * s, py + (ly - 1.0) * s, cell, cell] };
     let mut out = Vec::with_capacity(menu.total_slots());
 
-    let inv_y = match menu {
+    let (inv_x, inv_y) = match menu {
         ContainerMenuKind::GenericChest { rows } => {
             let r = rows.clamp(1, 6) as usize;
-            let cy = py + 36.0;
             for row in 0..r {
                 for col in 0..9usize {
                     out.push((
                         row * 9 + col,
-                        [
-                            gx + (col as f32) * (cell + gap),
-                            cy + (row as f32) * (cell + gap),
-                            cell,
-                            cell,
-                        ],
+                        slot_rect(8.0 + (col as f32) * 18.0, 18.0 + (row as f32) * 18.0),
                     ));
                 }
             }
-            cy + (r as f32) * (cell + gap) + 12.0
+            (8.0, 31.0 + (r as f32) * 18.0)
         }
         ContainerMenuKind::DoubleChest => {
-            let cy = py + 36.0;
             for row in 0..6usize {
                 for col in 0..9usize {
                     out.push((
                         row * 9 + col,
-                        [
-                            gx + (col as f32) * (cell + gap),
-                            cy + (row as f32) * (cell + gap),
-                            cell,
-                            cell,
-                        ],
+                        slot_rect(8.0 + (col as f32) * 18.0, 18.0 + (row as f32) * 18.0),
                     ));
                 }
             }
-            cy + 6.0 * (cell + gap) + 12.0
+            (8.0, 139.0)
         }
-        ContainerMenuKind::Chest | ContainerMenuKind::ShulkerBox => {
-            let cy = py + 36.0;
+        ContainerMenuKind::Chest => {
             for row in 0..3usize {
                 for col in 0..9usize {
                     out.push((
                         row * 9 + col,
-                        [
-                            gx + (col as f32) * (cell + gap),
-                            cy + (row as f32) * (cell + gap),
-                            cell,
-                            cell,
-                        ],
+                        slot_rect(8.0 + (col as f32) * 18.0, 18.0 + (row as f32) * 18.0),
                     ));
                 }
             }
-            cy + 3.0 * (cell + gap) + 12.0
+            (8.0, 85.0)
+        }
+        ContainerMenuKind::ShulkerBox => {
+            for row in 0..3usize {
+                for col in 0..9usize {
+                    out.push((
+                        row * 9 + col,
+                        slot_rect(8.0 + (col as f32) * 18.0, 18.0 + (row as f32) * 18.0),
+                    ));
+                }
+            }
+            (8.0, 84.0)
         }
         ContainerMenuKind::Crafting => {
-            let cy = py + 36.0;
-            let crx = gx + 38.0;
             for row in 0..3usize {
                 for col in 0..3usize {
                     out.push((
                         1 + row * 3 + col,
-                        [
-                            crx + (col as f32) * (cell + gap),
-                            cy + (row as f32) * (cell + gap),
-                            cell,
-                            cell,
-                        ],
+                        slot_rect(30.0 + (col as f32) * 18.0, 17.0 + (row as f32) * 18.0),
                     ));
                 }
             }
-            out.push((
-                0,
-                [crx + 3.0 * (cell + gap) + 46.0, cy + cell + gap, cell, cell],
-            ));
-            cy + 3.0 * (cell + gap) + 12.0
+            out.push((0, slot_rect(124.0, 35.0)));
+            (8.0, 84.0)
         }
         ContainerMenuKind::Enchantment => {
-            let cy = py + 76.0;
-            out.push((0, [gx + 10.0, cy, cell, cell])); // item to enchant
-            out.push((1, [gx + 54.0, cy, cell, cell])); // lapis lazuli
-            py + 168.0
+            out.push((0, slot_rect(15.0, 47.0)));
+            out.push((1, slot_rect(35.0, 47.0)));
+            (8.0, 84.0)
         }
         ContainerMenuKind::Anvil => {
-            let cy = py + 88.0;
-            out.push((0, [gx + 26.0, cy, cell, cell])); // left input
-            out.push((1, [gx + 124.0, cy, cell, cell])); // right input
-            out.push((2, [gx + 250.0, cy, cell, cell])); // output
-            py + 168.0
+            out.push((0, slot_rect(27.0, 47.0)));
+            out.push((1, slot_rect(76.0, 47.0)));
+            out.push((2, slot_rect(134.0, 47.0)));
+            (8.0, 84.0)
         }
         ContainerMenuKind::Generic3x3 | ContainerMenuKind::Crafter => {
-            let cy = py + 36.0;
-            let gx0 = gx + 120.0;
             for row in 0..3usize {
                 for col in 0..3usize {
                     out.push((
                         row * 3 + col,
-                        [
-                            gx0 + (col as f32) * (cell + gap),
-                            cy + (row as f32) * (cell + gap),
-                            cell,
-                            cell,
-                        ],
+                        slot_rect(62.0 + (col as f32) * 18.0, 17.0 + (row as f32) * 18.0),
                     ));
                 }
             }
-            cy + 3.0 * (cell + gap) + 12.0
+            (8.0, 84.0)
         }
         ContainerMenuKind::Hopper => {
-            let cy = py + 76.0;
-            let hx0 = gx + 80.0;
             for col in 0..5usize {
-                out.push((col, [hx0 + (col as f32) * (cell + gap), cy, cell, cell]));
+                out.push((col, slot_rect(44.0 + (col as f32) * 18.0, 20.0)));
             }
-            py + 168.0
+            (8.0, 51.0)
         }
-        ContainerMenuKind::Beacon | ContainerMenuKind::Lectern => {
-            out.push((0, [gx + 158.0, py + 122.0, cell, cell])); // payment ingot/gem or book
-            py + 168.0
+        ContainerMenuKind::Beacon => {
+            out.push((0, slot_rect(136.0, 110.0)));
+            (36.0, 137.0)
+        }
+        ContainerMenuKind::Lectern => {
+            out.push((0, slot_rect(80.0, 36.0)));
+            (8.0, 84.0)
         }
         ContainerMenuKind::Stonecutter => {
-            let cy = py + 76.0;
-            out.push((0, [gx + 56.0, cy, cell, cell])); // input block
-            out.push((1, [gx + 228.0, cy, cell, cell])); // cut output
-            py + 168.0
+            out.push((0, slot_rect(20.0, 33.0)));
+            out.push((1, slot_rect(143.0, 33.0)));
+            (8.0, 84.0)
         }
         ContainerMenuKind::Loom => {
-            let cy = py + 76.0;
-            out.push((0, [gx + 34.0, cy - 22.0, cell, cell])); // banner
-            out.push((1, [gx + 34.0, cy + 26.0, cell, cell])); // dye
-            out.push((2, [gx + 92.0, cy + 2.0, cell, cell])); // pattern
-            out.push((3, [gx + 236.0, cy + 2.0, cell, cell])); // output
-            py + 168.0
+            out.push((0, slot_rect(13.0, 26.0)));
+            out.push((1, slot_rect(33.0, 26.0)));
+            out.push((2, slot_rect(23.0, 45.0)));
+            out.push((3, slot_rect(143.0, 57.0)));
+            (8.0, 84.0)
         }
         ContainerMenuKind::Cartography => {
-            let cy = py + 76.0;
-            out.push((0, [gx + 44.0, cy - 22.0, cell, cell])); // map
-            out.push((1, [gx + 44.0, cy + 26.0, cell, cell])); // paper/glass/map
-            out.push((2, [gx + 228.0, cy + 2.0, cell, cell])); // output
-            py + 168.0
+            out.push((0, slot_rect(15.0, 15.0)));
+            out.push((1, slot_rect(15.0, 52.0)));
+            out.push((2, slot_rect(145.0, 39.0)));
+            (8.0, 84.0)
         }
         ContainerMenuKind::Merchant => {
-            let cy = py + 76.0;
-            out.push((0, [gx + 64.0, cy, cell, cell])); // buy A
-            out.push((1, [gx + 112.0, cy, cell, cell])); // buy B
-            out.push((2, [gx + 216.0, cy, cell, cell])); // result
-            py + 168.0
+            out.push((0, slot_rect(136.0, 37.0)));
+            out.push((1, slot_rect(162.0, 37.0)));
+            out.push((2, slot_rect(220.0, 37.0)));
+            (108.0, 84.0)
         }
         ContainerMenuKind::Smithing => {
-            let cy = py + 76.0;
-            out.push((0, [gx + 28.0, cy, cell, cell])); // template
-            out.push((1, [gx + 86.0, cy, cell, cell])); // base gear
-            out.push((2, [gx + 144.0, cy, cell, cell])); // addition material
-            out.push((3, [gx + 244.0, cy, cell, cell])); // upgraded/trimmed output
-            py + 168.0
+            out.push((0, slot_rect(8.0, 48.0)));
+            out.push((1, slot_rect(26.0, 48.0)));
+            out.push((2, slot_rect(44.0, 48.0)));
+            out.push((3, slot_rect(98.0, 48.0)));
+            (8.0, 84.0)
         }
         ContainerMenuKind::Grindstone => {
-            let cy = py + 42.0;
-            out.push((0, [gx + 76.0, cy, cell, cell])); // top input
-            out.push((1, [gx + 76.0, cy + 46.0, cell, cell])); // bottom input
-            out.push((2, [gx + 224.0, cy + 23.0, cell, cell])); // output
-            py + 168.0
+            out.push((0, slot_rect(49.0, 19.0)));
+            out.push((1, slot_rect(49.0, 40.0)));
+            out.push((2, slot_rect(129.0, 34.0)));
+            (8.0, 84.0)
         }
         ContainerMenuKind::BrewingStand => {
-            out.push((0, [gx + 96.0, py + 98.0, cell, cell])); // left bottle
-            out.push((1, [gx + 158.0, py + 114.0, cell, cell])); // center bottle
-            out.push((2, [gx + 220.0, py + 98.0, cell, cell])); // right bottle
-            out.push((3, [gx + 158.0, py + 36.0, cell, cell])); // top ingredient
-            out.push((4, [gx + 28.0, py + 36.0, cell, cell])); // top-left fuel
-            py + 168.0
+            out.push((0, slot_rect(56.0, 51.0)));
+            out.push((1, slot_rect(79.0, 58.0)));
+            out.push((2, slot_rect(102.0, 51.0)));
+            out.push((3, slot_rect(79.0, 17.0)));
+            out.push((4, slot_rect(17.0, 17.0)));
+            (8.0, 84.0)
         }
         ContainerMenuKind::Mount { columns } => {
-            let cy = py + 38.0;
-            out.push((0, [gx, cy, cell, cell])); // saddle slot
-            out.push((1, [gx, cy + 44.0, cell, cell])); // horse armor slot
+            out.push((0, slot_rect(8.0, 18.0)));
+            out.push((1, slot_rect(8.0, 36.0)));
             let cols = (columns as usize).min(5);
-            if cols > 0 {
-                let cx0 = gx + 150.0;
-                for row in 0..3usize {
-                    for col in 0..cols {
-                        out.push((
-                            2 + row * cols + col,
-                            [
-                                cx0 + (col as f32) * (cell + gap),
-                                cy + (row as f32) * (cell + gap),
-                                cell,
-                                cell,
-                            ],
-                        ));
-                    }
+            for row in 0..3usize {
+                for col in 0..cols {
+                    out.push((
+                        2 + row * cols + col,
+                        slot_rect(80.0 + (col as f32) * 18.0, 18.0 + (row as f32) * 18.0),
+                    ));
                 }
             }
-            py + 168.0
+            (8.0, 84.0)
         }
         ContainerMenuKind::Furnace
         | ContainerMenuKind::Smoker
         | ContainerMenuKind::BlastFurnace => {
-            let cy = py + 44.0;
-            let fx = gx + 80.0;
-            out.push((0, [fx, cy, cell, cell])); // input
-            out.push((1, [fx, cy + cell + 28.0, cell, cell])); // fuel
-            out.push((2, [fx + 108.0, cy + (cell + 28.0) * 0.5, cell, cell])); // output
-            py + 168.0
+            out.push((0, slot_rect(56.0, 17.0)));
+            out.push((1, slot_rect(56.0, 53.0)));
+            out.push((2, slot_rect(116.0, 35.0)));
+            (8.0, 84.0)
         }
         ContainerMenuKind::Player => {
-            let cy = py + 36.0;
             // 4 armor slots (5=helmet..8=boots)
             for (i, sidx) in (5..=8usize).enumerate() {
-                if i < 3 {
-                    out.push((sidx, [gx, cy + (i as f32) * (cell + gap), cell, cell]));
-                } else {
-                    out.push((sidx, [gx + cell + gap, cy + 2.0 * (cell + gap), cell, cell]));
-                }
+                out.push((sidx, slot_rect(8.0, 8.0 + (i as f32) * 18.0)));
             }
             // Offhand (45)
-            out.push((45, [gx + cell + gap, cy + cell + gap, cell, cell]));
+            out.push((45, slot_rect(77.0, 62.0)));
             // 2x2 craft grid (1..=4) + output (0)
-            let crx = gx + 3.0 * (cell + gap) + 14.0;
             for row in 0..2usize {
                 for col in 0..2usize {
                     out.push((
                         1 + row * 2 + col,
-                        [
-                            crx + (col as f32) * (cell + gap),
-                            cy + (row as f32) * (cell + gap),
-                            cell,
-                            cell,
-                        ],
+                        slot_rect(98.0 + (col as f32) * 18.0, 18.0 + (row as f32) * 18.0),
                     ));
                 }
             }
-            out.push((
-                0,
-                [
-                    crx + 2.0 * (cell + gap) + 32.0,
-                    cy + (cell + gap) * 0.5,
-                    cell,
-                    cell,
-                ],
-            ));
-            cy + 3.0 * (cell + gap) + 12.0
+            out.push((0, slot_rect(154.0, 28.0)));
+            (8.0, 84.0)
         }
     };
 
@@ -740,20 +740,15 @@ pub fn container_slot_rects(sw: f32, sh: f32, menu: ContainerMenuKind) -> Vec<(u
         for col in 0..9usize {
             out.push((
                 main_base + row * 9 + col,
-                [
-                    gx + (col as f32) * (cell + gap),
-                    inv_y + (row as f32) * (cell + gap),
-                    cell,
-                    cell,
-                ],
+                slot_rect(inv_x + (col as f32) * 18.0, inv_y + (row as f32) * 18.0),
             ));
         }
     }
-    let hot_y = inv_y + 3.0 * (cell + gap) + 10.0;
+    let hot_y = inv_y + 58.0;
     for col in 0..9usize {
         out.push((
             main_base + 27 + col,
-            [gx + (col as f32) * (cell + gap), hot_y, cell, cell],
+            slot_rect(inv_x + (col as f32) * 18.0, hot_y),
         ));
     }
     out
@@ -785,28 +780,32 @@ pub fn is_inside_container_panel(
 
 pub fn enchant_offer_rects(sw: f32, sh: f32) -> [[f32; 4]; 3] {
     let [px, py, _pw, _ph] = container_panel_bounds(sw, sh, ContainerMenuKind::Enchantment);
-    let ox = px + 132.0;
-    let ow = 250.0;
-    let oh = 36.0;
+    let s = container_gui_scale(sw, sh, ContainerMenuKind::Enchantment);
+    let ox = px + 60.0 * s;
+    let ow = 108.0 * s;
+    let oh = 19.0 * s;
     [
-        [ox, py + 38.0, ow, oh],
-        [ox, py + 78.0, ow, oh],
-        [ox, py + 118.0, ow, oh],
+        [ox, py + 14.0 * s, ow, oh],
+        [ox, py + 33.0 * s, ow, oh],
+        [ox, py + 52.0 * s, ow, oh],
     ]
 }
 
 pub fn anvil_rename_box_rect(sw: f32, sh: f32) -> [f32; 4] {
-    let [px, py, pw, _ph] = container_panel_bounds(sw, sh, ContainerMenuKind::Anvil);
-    [px + 84.0, py + 40.0, pw - 108.0, 28.0]
+    let [px, py, _pw, _ph] = container_panel_bounds(sw, sh, ContainerMenuKind::Anvil);
+    let s = container_gui_scale(sw, sh, ContainerMenuKind::Anvil);
+    [px + 60.0 * s, py + 20.0 * s, 110.0 * s, 16.0 * s]
 }
 
-/// Hit-tests interactive Enchanting offer buttons (`0..=2`) and Anvil rename input box.
+/// Hit-tests interactive Enchanting offer buttons (`0..=2`), Anvil rename input box,
+/// Beacon power buttons, and Merchant trade rows.
 pub fn hit_test_container_extra(
     sw: f32,
     sh: f32,
     container: &ContainerWindowModel,
     cursor: [f32; 2],
 ) -> Option<ContainerExtraHit> {
+    let s = container_gui_scale(sw, sh, container.menu);
     match container.menu {
         ContainerMenuKind::Enchantment => {
             for (idx, rect) in enchant_offer_rects(sw, sh).into_iter().enumerate() {
@@ -826,33 +825,37 @@ pub fn hit_test_container_extra(
         ContainerMenuKind::Beacon => {
             let [px, py, _pw, _ph] = container_panel_bounds(sw, sh, ContainerMenuKind::Beacon);
             let buttons: &[(u32, [f32; 4])] = &[
-                (0, [px + 34.0, py + 44.0, 56.0, 26.0]),  // Speed
-                (2, [px + 96.0, py + 44.0, 56.0, 26.0]),  // Haste
-                (10, [px + 34.0, py + 76.0, 56.0, 26.0]), // Resistance
-                (7, [px + 96.0, py + 76.0, 56.0, 26.0]),  // Jump
-                (4, [px + 158.0, py + 76.0, 56.0, 26.0]), // Strength
+                (0, [px + 42.0 * s, py + 42.0 * s, 22.0 * s, 22.0 * s]), // Speed
+                (2, [px + 66.0 * s, py + 42.0 * s, 22.0 * s, 22.0 * s]), // Haste
+                (10, [px + 42.0 * s, py + 67.0 * s, 22.0 * s, 22.0 * s]), // Resistance
+                (7, [px + 66.0 * s, py + 67.0 * s, 22.0 * s, 22.0 * s]), // Jump
+                (4, [px + 54.0 * s, py + 92.0 * s, 22.0 * s, 22.0 * s]), // Strength
             ];
             for &(eff, rect) in buttons {
                 if point_in_rect(cursor, rect) {
                     return Some(ContainerExtraHit::BeaconPrimary(eff));
                 }
             }
-            if point_in_rect(cursor, [px + 252.0, py + 44.0, 118.0, 26.0]) {
+            if point_in_rect(cursor, [px + 155.0 * s, py + 67.0 * s, 22.0 * s, 22.0 * s]) {
                 return Some(ContainerExtraHit::BeaconSecondary(9)); // Regeneration
             }
-            if point_in_rect(cursor, [px + 252.0, py + 122.0, 62.0, 30.0]) {
+            if point_in_rect(cursor, [px + 164.0 * s, py + 107.0 * s, 22.0 * s, 22.0 * s]) {
                 return Some(ContainerExtraHit::BeaconConfirm);
             }
-            if point_in_rect(cursor, [px + 322.0, py + 122.0, 62.0, 30.0]) {
+            if point_in_rect(cursor, [px + 190.0 * s, py + 107.0 * s, 22.0 * s, 22.0 * s]) {
                 return Some(ContainerExtraHit::BeaconCancel);
             }
             None
         }
         ContainerMenuKind::Merchant => {
             let [px, py, _pw, _ph] = container_panel_bounds(sw, sh, ContainerMenuKind::Merchant);
-            let tx = (px - 224.0).max(8.0);
             for (i, _offer) in container.merchant_offers.iter().take(7).enumerate() {
-                let row = [tx + 8.0, py + 34.0 + (i as f32) * 34.0, 208.0, 30.0];
+                let row = [
+                    px + 5.0 * s,
+                    py + (18.0 + (i as f32) * 20.0) * s,
+                    88.0 * s,
+                    20.0 * s,
+                ];
                 if point_in_rect(cursor, row) {
                     return Some(ContainerExtraHit::SelectTrade(i));
                 }
@@ -2516,59 +2519,98 @@ pub fn build_full_ui_vertices_layered(m: &HudModel) -> HudUiLayers {
 
     // 6b. Interactive Mouse Container Window (`OPEN_SCREEN` / `E` Player Inventory)
     if m.container.open {
-        push_rect_px(&mut out, sw, sh, [0.0, 0.0, sw, sh], [16, 16, 16, 192]);
+        let s = container_gui_scale(sw, sh, m.container.menu);
         let [px, py, pw, ph] = container_panel_bounds(sw, sh, m.container.menu);
-        // Classic Minecraft Java Edition `#C6C6C6` beveled container GUI panel
-        push_rect_px(
-            &mut out,
-            sw,
-            sh,
-            [px - 2.0, py - 2.0, pw + 4.0, ph + 4.0],
-            [0, 0, 0, 255],
-        );
-        push_rect_px(&mut out, sw, sh, [px, py, pw, ph], [198, 198, 198, 255]);
-        push_rect_px(&mut out, sw, sh, [px, py, pw, 3.0], [255, 255, 255, 255]);
-        push_rect_px(&mut out, sw, sh, [px, py, 3.0, ph], [255, 255, 255, 255]);
-        push_rect_px(
-            &mut out,
-            sw,
-            sh,
-            [px, py + ph - 3.0, pw, 3.0],
-            [85, 85, 85, 255],
-        );
-        push_rect_px(
-            &mut out,
-            sw,
-            sh,
-            [px + pw - 3.0, py, 3.0, ph],
-            [85, 85, 85, 255],
-        );
+        if !m.container.has_container_bg {
+            push_rect_px(&mut out, sw, sh, [0.0, 0.0, sw, sh], [16, 16, 16, 192]);
+            // Authentic Minecraft Java Edition `#C6C6C6` beveled container GUI panel fallback
+            push_rect_px(
+                &mut out,
+                sw,
+                sh,
+                [px - s, py - s, pw + 2.0 * s, ph + 2.0 * s],
+                [0, 0, 0, 255],
+            );
+            push_rect_px(&mut out, sw, sh, [px, py, pw, ph], [198, 198, 198, 255]);
+            push_rect_px(
+                &mut out,
+                sw,
+                sh,
+                [px, py, pw, 2.0 * s],
+                [255, 255, 255, 255],
+            );
+            push_rect_px(
+                &mut out,
+                sw,
+                sh,
+                [px, py, 2.0 * s, ph],
+                [255, 255, 255, 255],
+            );
+            push_rect_px(
+                &mut out,
+                sw,
+                sh,
+                [px, py + ph - 2.0 * s, pw, 2.0 * s],
+                [85, 85, 85, 255],
+            );
+            push_rect_px(
+                &mut out,
+                sw,
+                sh,
+                [px + pw - 2.0 * s, py, 2.0 * s, ph],
+                [85, 85, 85, 255],
+            );
+        }
         let title_str = if m.container.title.is_empty() {
-            "Inventory"
+            match m.container.menu {
+                ContainerMenuKind::Player => "Crafting",
+                ContainerMenuKind::Crafting => "Crafting",
+                ContainerMenuKind::Furnace => "Furnace",
+                ContainerMenuKind::Smoker => "Smoker",
+                ContainerMenuKind::BlastFurnace => "Blast Furnace",
+                ContainerMenuKind::Anvil => "Repair & Name",
+                ContainerMenuKind::Enchantment => "Enchant",
+                ContainerMenuKind::BrewingStand => "Brewing Stand",
+                ContainerMenuKind::Grindstone => "Repair & Disenchant",
+                ContainerMenuKind::Smithing => "Upgrade Gear",
+                ContainerMenuKind::Hopper => "Item Hopper",
+                ContainerMenuKind::Merchant => "Villager",
+                ContainerMenuKind::Beacon => "Beacon",
+                ContainerMenuKind::Loom => "Loom",
+                ContainerMenuKind::Cartography => "Cartography Table",
+                ContainerMenuKind::Stonecutter => "Stonecutter",
+                ContainerMenuKind::ShulkerBox => "Shulker Box",
+                ContainerMenuKind::Crafter => "Crafter",
+                ContainerMenuKind::Generic3x3 => "Dispenser",
+                ContainerMenuKind::DoubleChest => "Large Chest",
+                _ => "Chest",
+            }
         } else {
             m.container.title.as_str()
         };
-        crate::font::push_text_shadow_px(
-            &mut out,
-            (sw, sh),
-            (px + 24.0, py + 12.0),
-            1.9,
-            title_str,
-            [64, 64, 64, 255],
-            [0, 0, 0, 0],
-        );
+        let (title_lx, title_ly) = match m.container.menu {
+            ContainerMenuKind::Player => (97.0, 6.0),
+            ContainerMenuKind::Crafting => (29.0, 6.0),
+            ContainerMenuKind::Merchant => (108.0, 6.0),
+            ContainerMenuKind::Anvil => (60.0, 6.0),
+            ContainerMenuKind::Smithing => (44.0, 15.0),
+            _ => (8.0, 6.0),
+        };
+        if m.container.menu != ContainerMenuKind::Beacon {
+            crate::font::push_text_shadow_px(
+                &mut out,
+                (sw, sh),
+                (px + title_lx * s, py + title_ly * s),
+                s,
+                title_str,
+                [64, 64, 64, 255],
+                [0, 0, 0, 0],
+            );
+        }
 
         // Enchanting Table interactive 3-offer cards (`CONTAINER_SET_DATA 0..=9`)
         if m.container.menu == ContainerMenuKind::Enchantment {
             let lapis_count = m.container.slots.get(1).map(|s| s.count).unwrap_or(0);
-            push_text_px(
-                &mut out,
-                (sw, sh),
-                (px + 34.0, py + 118.0),
-                1.2,
-                "ITEM   LAPIS",
-                [148, 178, 232, 235],
-            );
             let offer_rects = enchant_offer_rects(sw, sh);
             for (idx, rect) in offer_rects.into_iter().enumerate() {
                 let cost = m.container.enchant_costs[idx];
@@ -2578,32 +2620,41 @@ pub fn build_full_ui_vertices_layered(m: &HudModel) -> HudUiLayers {
                 let affordable =
                     cost > 0 && m.xp_level >= i32::from(cost) && lapis_count >= req_lapis;
                 let hovered = point_in_rect(m.container.cursor_px, rect);
-                let bg = if cost <= 0 {
-                    [30, 32, 42, 225]
-                } else if affordable {
-                    if hovered {
-                        [76, 62, 118, 248]
+                if !m.container.has_container_bg || hovered || cost > 0 {
+                    let bg = if cost <= 0 {
+                        [
+                            52,
+                            46,
+                            38,
+                            if m.container.has_container_bg {
+                                90
+                            } else {
+                                225
+                            },
+                        ]
+                    } else if affordable {
+                        if hovered {
+                            [112, 92, 68, 220]
+                        } else {
+                            [86, 70, 52, 200]
+                        }
                     } else {
-                        [56, 44, 88, 244]
-                    }
-                } else {
-                    [44, 34, 48, 232]
-                };
-                push_rect_px(&mut out, sw, sh, rect, bg);
+                        [52, 44, 38, 195]
+                    };
+                    push_rect_px(&mut out, sw, sh, rect, bg);
+                }
                 if cost > 0 {
                     let clue_txt = if clue_id >= 0 && clue_lvl > 0 {
-                        format!(
-                            "{}...",
-                            format_enchantment_line(clue_id as u8, clue_lvl as u8)
-                        )
+                        let full = format_enchantment_line(clue_id as u8, clue_lvl as u8);
+                        full.chars().take(12).collect::<String>()
                     } else {
-                        format!("TIER {} ENCHANT", idx + 1)
+                        format!("TIER {}", idx + 1)
                     };
                     push_text_px(
                         &mut out,
                         (sw, sh),
-                        (rect[0] + 10.0, rect[1] + 6.0),
-                        1.3,
+                        (rect[0] + 4.0 * s, rect[1] + 5.0 * s),
+                        s * 0.85,
                         &clue_txt,
                         if affordable {
                             [228, 206, 255, 255]
@@ -2611,38 +2662,21 @@ pub fn build_full_ui_vertices_layered(m: &HudModel) -> HudUiLayers {
                             [150, 128, 165, 220]
                         },
                     );
-                    push_text_px(
-                        &mut out,
-                        (sw, sh),
-                        (rect[0] + 10.0, rect[1] + 21.0),
-                        1.15,
-                        &format!("{req_lapis} LAPIS"),
-                        [116, 166, 255, 235],
-                    );
-                    let cost_s = format!("LVL {cost}");
+                    let cost_s = format!("{cost}");
                     push_text_px(
                         &mut out,
                         (sw, sh),
                         (
-                            rect[0] + rect[2] - (cost_s.len() as f32) * 8.5 - 8.0,
-                            rect[1] + 11.0,
+                            rect[0] + rect[2] - (cost_s.len() as f32) * 6.0 * s - 3.0 * s,
+                            rect[1] + 6.0 * s,
                         ),
-                        1.45,
+                        s,
                         &cost_s,
                         if affordable {
                             [126, 248, 104, 255]
                         } else {
-                            [226, 94, 94, 240]
+                            [134, 94, 94, 240]
                         },
-                    );
-                } else {
-                    push_text_px(
-                        &mut out,
-                        (sw, sh),
-                        (rect[0] + 10.0, rect[1] + 12.0),
-                        1.25,
-                        "PLACE ITEM & LAPIS",
-                        [110, 118, 138, 200],
                     );
                 }
             }
@@ -2651,72 +2685,79 @@ pub fn build_full_ui_vertices_layered(m: &HudModel) -> HudUiLayers {
         // Anvil editable rename text box + XP cost banner
         if m.container.menu == ContainerMenuKind::Anvil {
             let rbox = anvil_rename_box_rect(sw, sh);
-            let border = if m.container.anvil_rename_focused {
-                [120, 235, 170, 255]
-            } else {
-                [82, 92, 114, 240]
-            };
-            push_rect_px(
-                &mut out,
-                sw,
-                sh,
-                [rbox[0] - 2.0, rbox[1] - 2.0, rbox[2] + 4.0, rbox[3] + 4.0],
-                border,
-            );
-            push_rect_px(&mut out, sw, sh, rbox, [14, 16, 22, 248]);
+            if !m.container.has_container_bg {
+                let border = if m.container.anvil_rename_focused {
+                    [255, 255, 255, 255]
+                } else {
+                    [160, 160, 160, 240]
+                };
+                push_rect_px(
+                    &mut out,
+                    sw,
+                    sh,
+                    [
+                        rbox[0] - s,
+                        rbox[1] - s,
+                        rbox[2] + 2.0 * s,
+                        rbox[3] + 2.0 * s,
+                    ],
+                    border,
+                );
+                push_rect_px(&mut out, sw, sh, rbox, [28, 28, 28, 248]);
+            } else if m.container.anvil_rename_focused {
+                push_rect_px(&mut out, sw, sh, rbox, [0, 0, 0, 96]);
+            }
             let shown = if m.container.anvil_rename_text.is_empty() {
                 if m.container.anvil_rename_focused {
                     "_".to_owned()
                 } else {
-                    "CLICK TO RENAME ITEM...".to_owned()
+                    String::new()
                 }
             } else if m.container.anvil_rename_focused {
                 format!("{}_", m.container.anvil_rename_text)
             } else {
                 m.container.anvil_rename_text.clone()
             };
-            let clipped: String = shown.chars().take(28).collect();
+            let clipped: String = shown.chars().take(20).collect();
             push_text_px(
                 &mut out,
                 (sw, sh),
-                (rbox[0] + 8.0, rbox[1] + 8.0),
-                1.45,
+                (rbox[0] + 3.0 * s, rbox[1] + 4.0 * s),
+                s,
                 &clipped,
-                if m.container.anvil_rename_text.is_empty() && !m.container.anvil_rename_focused {
-                    [130, 140, 165, 220]
-                } else {
-                    [246, 250, 255, 255]
-                },
+                [246, 250, 255, 255],
             );
-            push_text_px(
-                &mut out,
-                (sw, sh),
-                (px + 102.0, py + 98.0),
-                2.0,
-                "+",
-                [200, 210, 230, 240],
-            );
-            push_text_px(
-                &mut out,
-                (sw, sh),
-                (px + 206.0, py + 98.0),
-                2.0,
-                "->",
-                [200, 210, 230, 240],
-            );
+            if !m.container.has_container_bg {
+                push_text_px(
+                    &mut out,
+                    (sw, sh),
+                    (px + 54.0 * s, py + 50.0 * s),
+                    s,
+                    "+",
+                    [64, 64, 64, 240],
+                );
+                push_text_px(
+                    &mut out,
+                    (sw, sh),
+                    (px + 104.0 * s, py + 50.0 * s),
+                    s,
+                    "->",
+                    [64, 64, 64, 240],
+                );
+            }
             if m.container.anvil_cost > 0 {
                 let too_exp = m.container.anvil_cost >= 40;
                 let affordable = !too_exp && m.xp_level >= i32::from(m.container.anvil_cost);
                 let banner = if too_exp {
-                    "TOO EXPENSIVE!".to_owned()
+                    "Too Expensive!".to_owned()
                 } else {
-                    format!("ENCHANTMENT COST: {}", m.container.anvil_cost)
+                    format!("Enchantment Cost: {}", m.container.anvil_cost)
                 };
                 push_text_px(
                     &mut out,
                     (sw, sh),
-                    (px + 112.0, py + 140.0),
-                    1.45,
+                    (px + 60.0 * s, py + 69.0 * s),
+                    s * 0.9,
                     &banner,
                     if affordable {
                         [126, 248, 104, 255]
@@ -2727,122 +2768,128 @@ pub fn build_full_ui_vertices_layered(m: &HudModel) -> HudUiLayers {
             }
         }
 
-        // Smithing Table GUI decorations (Netherite upgrade + Armor Trims)
-        if m.container.menu == ContainerMenuKind::Smithing {
+        // Smithing Table fallback arrow when no runtime smithing.png is loaded
+        if m.container.menu == ContainerMenuKind::Smithing && !m.container.has_container_bg {
             push_text_px(
                 &mut out,
                 (sw, sh),
-                (px + 28.0, py + 44.0),
-                1.45,
-                "UPGRADE / TRIM GEAR",
-                [214, 198, 246, 245],
-            );
-            push_text_px(
-                &mut out,
-                (sw, sh),
-                (px + 42.0, py + 122.0),
-                1.1,
-                "TMPL",
-                [168, 174, 192, 235],
-            );
-            push_text_px(
-                &mut out,
-                (sw, sh),
-                (px + 100.0, py + 122.0),
-                1.1,
-                "GEAR",
-                [168, 174, 192, 235],
-            );
-            push_text_px(
-                &mut out,
-                (sw, sh),
-                (px + 158.0, py + 122.0),
-                1.1,
-                "MATL",
-                [168, 174, 192, 235],
-            );
-            push_text_px(
-                &mut out,
-                (sw, sh),
-                (px + 216.0, py + 90.0),
-                1.9,
+                (px + 72.0 * s, py + 52.0 * s),
+                s,
                 "->",
-                [218, 200, 246, 245],
+                [64, 64, 64, 240],
             );
         }
 
-        // Merchant / Villager Trading Panel (left trade list + tier badge + click-to-trade)
+        // Merchant / Villager Trading Panel (integrated inside 276x166 layout)
         if m.container.menu == ContainerMenuKind::Merchant {
-            let tx = (px - 224.0).max(8.0);
-            push_rect_px(&mut out, sw, sh, [tx, py, 224.0, ph], [28, 30, 36, 238]);
-            push_rect_px(&mut out, sw, sh, [tx, py, 224.0, 2.0], [186, 178, 152, 240]);
-            push_text_px(
-                &mut out,
-                (sw, sh),
-                (tx + 12.0, py + 10.0),
-                1.35,
-                &format!("TRADES (LVL {})", m.container.merchant_level.max(1)),
-                [242, 230, 176, 255],
-            );
-            for (i, offer) in m.container.merchant_offers.iter().take(7).enumerate() {
-                let ry = py + 34.0 + (i as f32) * 34.0;
-                let selected = m.container.merchant_selected == Some(i);
-                let bg = if offer.out_of_stock {
-                    [58, 42, 42, 210]
-                } else if selected {
-                    [64, 96, 72, 235]
-                } else {
-                    [48, 52, 62, 220]
-                };
-                push_rect_px(&mut out, sw, sh, [tx + 8.0, ry, 208.0, 30.0], bg);
-                let a_short: String = offer.cost_a_label.chars().take(6).collect();
-                let r_short: String = offer.result_label.chars().take(7).collect();
-                let label = format!(
-                    "{}x{a_short} -> {}x{r_short}",
-                    offer.cost_a_effective, offer.result_count,
+            if !m.container.has_container_bg {
+                push_rect_px(
+                    &mut out,
+                    sw,
+                    sh,
+                    [px + 4.0 * s, py + 17.0 * s, 90.0 * s, 142.0 * s],
+                    [139, 139, 139, 255],
                 );
-                let tc = if offer.out_of_stock {
-                    [180, 110, 110, 240]
-                } else {
-                    [236, 240, 246, 255]
-                };
-                push_text_px(&mut out, (sw, sh), (tx + 14.0, ry + 8.0), 1.15, &label, tc);
+                push_text_px(
+                    &mut out,
+                    (sw, sh),
+                    (px + 186.0 * s, py + 41.0 * s),
+                    s,
+                    "->",
+                    [64, 64, 64, 240],
+                );
             }
             push_text_px(
                 &mut out,
                 (sw, sh),
-                (px + 188.0, py + 84.0),
-                1.6,
-                "->",
-                [226, 216, 178, 245],
+                (px + 12.0 * s, py + 6.0 * s),
+                s,
+                &format!("Trades Lv{}", m.container.merchant_level.max(1)),
+                [64, 64, 64, 255],
             );
+            for (i, offer) in m.container.merchant_offers.iter().take(7).enumerate() {
+                let ry = py + (18.0 + (i as f32) * 20.0) * s;
+                let selected = m.container.merchant_selected == Some(i);
+                let bg = if offer.out_of_stock {
+                    [78, 42, 42, 220]
+                } else if selected {
+                    [64, 118, 72, 235]
+                } else {
+                    [110, 110, 110, 220]
+                };
+                push_rect_px(&mut out, sw, sh, [px + 5.0 * s, ry, 88.0 * s, 19.0 * s], bg);
+                let a_short: String = offer.cost_a_label.chars().take(4).collect();
+                let r_short: String = offer.result_label.chars().take(4).collect();
+                let label = format!(
+                    "{}{a_short}>{}{r_short}",
+                    offer.cost_a_effective, offer.result_count,
+                );
+                let tc = if offer.out_of_stock {
+                    [200, 130, 130, 240]
+                } else {
+                    [246, 246, 246, 255]
+                };
+                push_text_px(
+                    &mut out,
+                    (sw, sh),
+                    (px + 7.0 * s, ry + 6.0 * s),
+                    s * 0.72,
+                    &label,
+                    tc,
+                );
+            }
         }
 
-        // Beacon Power Selection GUI
+        // Beacon Power Selection GUI (exact 230x219 layout)
         if m.container.menu == ContainerMenuKind::Beacon {
             let lvls = m.container.beacon_data[0].max(0) as u8;
             push_text_px(
                 &mut out,
                 (sw, sh),
-                (px + 34.0, py + 24.0),
-                1.25,
-                &format!("PRIMARY (LVL {lvls})"),
-                [218, 244, 246, 245],
+                (px + 34.0 * s, py + 10.0 * s),
+                s * 0.9,
+                "Primary Power",
+                [224, 224, 224, 245],
             );
             push_text_px(
                 &mut out,
                 (sw, sh),
-                (px + 252.0, py + 24.0),
-                1.25,
-                "SECONDARY (LVL 4)",
-                [218, 244, 246, 245],
+                (px + 132.0 * s, py + 10.0 * s),
+                s * 0.9,
+                "Secondary",
+                [224, 224, 224, 245],
             );
             let buttons: &[(u32, u8, &str, [f32; 4])] = &[
-                (0, 1, "SPD", [px + 34.0, py + 44.0, 56.0, 26.0]),
-                (2, 1, "HST", [px + 96.0, py + 44.0, 56.0, 26.0]),
-                (10, 2, "RES", [px + 34.0, py + 76.0, 56.0, 26.0]),
-                (7, 2, "JMP", [px + 96.0, py + 76.0, 56.0, 26.0]),
-                (4, 3, "STR", [px + 158.0, py + 76.0, 56.0, 26.0]),
+                (
+                    0,
+                    1,
+                    "S",
+                    [px + 42.0 * s, py + 42.0 * s, 22.0 * s, 22.0 * s],
+                ),
+                (
+                    2,
+                    1,
+                    "H",
+                    [px + 66.0 * s, py + 42.0 * s, 22.0 * s, 22.0 * s],
+                ),
+                (
+                    10,
+                    2,
+                    "R",
+                    [px + 42.0 * s, py + 67.0 * s, 22.0 * s, 22.0 * s],
+                ),
+                (
+                    7,
+                    2,
+                    "J",
+                    [px + 66.0 * s, py + 67.0 * s, 22.0 * s, 22.0 * s],
+                ),
+                (
+                    4,
+                    3,
+                    "T",
+                    [px + 54.0 * s, py + 92.0 * s, 22.0 * s, 22.0 * s],
+                ),
             ];
             for &(eff, req, label, rect) in buttons {
                 let unlocked = lvls >= req;
@@ -2850,21 +2897,21 @@ pub fn build_full_ui_vertices_layered(m: &HudModel) -> HudUiLayers {
                 let bg = if selected {
                     [58, 174, 186, 250]
                 } else if unlocked {
-                    [62, 74, 88, 240]
+                    [110, 118, 126, 240]
                 } else {
-                    [38, 42, 48, 220]
+                    [62, 62, 62, 220]
                 };
                 push_rect_px(&mut out, sw, sh, rect, bg);
                 push_text_px(
                     &mut out,
                     (sw, sh),
-                    (rect[0] + 10.0, rect[1] + 7.0),
-                    1.2,
+                    (rect[0] + 7.0 * s, rect[1] + 7.0 * s),
+                    s,
                     label,
                     if unlocked {
                         [240, 252, 255, 255]
                     } else {
-                        [120, 126, 134, 200]
+                        [130, 136, 144, 200]
                     },
                 );
             }
@@ -2874,94 +2921,72 @@ pub fn build_full_ui_vertices_layered(m: &HudModel) -> HudUiLayers {
                 &mut out,
                 sw,
                 sh,
-                [px + 252.0, py + 44.0, 118.0, 26.0],
+                [px + 155.0 * s, py + 67.0 * s, 22.0 * s, 22.0 * s],
                 if sec_sel {
                     [204, 82, 168, 250]
                 } else if sec_unlocked {
-                    [62, 74, 88, 240]
+                    [110, 118, 126, 240]
                 } else {
-                    [38, 42, 48, 220]
+                    [62, 62, 62, 220]
                 },
             );
             push_text_px(
                 &mut out,
                 (sw, sh),
-                (px + 266.0, py + 51.0),
-                1.2,
-                "REGEN",
+                (px + 162.0 * s, py + 74.0 * s),
+                s,
+                "+",
                 if sec_unlocked {
                     [255, 232, 246, 255]
                 } else {
-                    [120, 126, 134, 200]
+                    [130, 136, 144, 200]
                 },
             );
             push_rect_px(
                 &mut out,
                 sw,
                 sh,
-                [px + 252.0, py + 122.0, 62.0, 30.0],
+                [px + 164.0 * s, py + 107.0 * s, 22.0 * s, 22.0 * s],
                 [52, 162, 78, 245],
             );
             push_text_px(
                 &mut out,
                 (sw, sh),
-                (px + 266.0, py + 131.0),
-                1.2,
-                "OK",
+                (px + 171.0 * s, py + 114.0 * s),
+                s,
+                "Y",
                 [242, 255, 242, 255],
             );
             push_rect_px(
                 &mut out,
                 sw,
                 sh,
-                [px + 322.0, py + 122.0, 62.0, 30.0],
+                [px + 190.0 * s, py + 107.0 * s, 22.0 * s, 22.0 * s],
                 [168, 62, 62, 245],
             );
             push_text_px(
                 &mut out,
                 (sw, sh),
-                (px + 332.0, py + 131.0),
-                1.2,
-                "CLR",
+                (px + 197.0 * s, py + 114.0 * s),
+                s,
+                "X",
                 [255, 242, 242, 255],
             );
         }
 
-        // Grindstone wheel emblem + output arrow
-        if m.container.menu == ContainerMenuKind::Grindstone {
-            push_rect_px(
-                &mut out,
-                sw,
-                sh,
-                [px + 158.0, py + 58.0, 44.0, 44.0],
-                [112, 116, 124, 240],
-            );
-            push_rect_px(
-                &mut out,
-                sw,
-                sh,
-                [px + 170.0, py + 70.0, 20.0, 20.0],
-                [66, 70, 80, 245],
-            );
+        // Grindstone fallback arrow
+        if m.container.menu == ContainerMenuKind::Grindstone && !m.container.has_container_bg {
             push_text_px(
                 &mut out,
                 (sw, sh),
-                (px + 208.0, py + 74.0),
-                1.9,
+                (px + 94.0 * s, py + 38.0 * s),
+                s,
                 "->",
-                [205, 214, 235, 245],
-            );
-            push_text_px(
-                &mut out,
-                (sw, sh),
-                (px + 110.0, py + 140.0),
-                1.25,
-                "REPAIR & DISENCHANT FOR XP",
-                [168, 224, 186, 235],
+                [64, 64, 64, 240],
             );
         }
 
-        // Brewing Stand fuel gauge + active brew arrow + bubbles (`SET_CONTAINER_DATA`)
+        // Brewing Stand fuel gauge + active brew progress (`SET_CONTAINER_DATA`)
         if m.container.menu == ContainerMenuKind::BrewingStand {
             let brew_left = f32::from(m.container.brewing_data[0].max(0));
             let fuel = f32::from(m.container.brewing_data[1].max(0));
@@ -2974,52 +2999,52 @@ pub fn build_full_ui_vertices_layered(m: &HudModel) -> HudUiLayers {
                 0.0
             };
 
-            // Fuel bar next to blaze slot
-            push_rect_px(
-                &mut out,
-                sw,
-                sh,
-                [px + 96.0, py + 52.0, 36.0, 10.0],
-                [16, 18, 24, 240],
-            );
+            if !m.container.has_container_bg {
+                push_rect_px(
+                    &mut out,
+                    sw,
+                    sh,
+                    [px + 60.0 * s, py + 44.0 * s, 18.0 * s, 4.0 * s],
+                    [55, 55, 55, 240],
+                );
+            }
             if fuel_ratio > 0.0 {
                 push_rect_px(
                     &mut out,
                     sw,
                     sh,
-                    [px + 96.0, py + 52.0, (36.0 * fuel_ratio).max(2.0), 10.0],
+                    [
+                        px + 60.0 * s,
+                        py + 44.0 * s,
+                        (18.0 * fuel_ratio).max(1.0) * s,
+                        4.0 * s,
+                    ],
                     [250, 168, 42, 255],
                 );
             }
-            // Brew progress bar between reagent & bottles
-            push_rect_px(
-                &mut out,
-                sw,
-                sh,
-                [px + 228.0, py + 44.0, 14.0, 44.0],
-                [16, 18, 24, 240],
-            );
+            if !m.container.has_container_bg {
+                push_rect_px(
+                    &mut out,
+                    sw,
+                    sh,
+                    [px + 97.0 * s, py + 16.0 * s, 9.0 * s, 28.0 * s],
+                    [55, 55, 55, 240],
+                );
+            }
             if brew_ratio > 0.0 {
                 push_rect_px(
                     &mut out,
                     sw,
                     sh,
-                    [px + 228.0, py + 44.0, 14.0, (44.0 * brew_ratio).max(2.0)],
-                    [102, 242, 198, 255],
+                    [
+                        px + 97.0 * s,
+                        py + 16.0 * s,
+                        9.0 * s,
+                        (28.0 * brew_ratio).max(1.0) * s,
+                    ],
+                    [240, 240, 240, 255],
                 );
             }
-            push_text_px(
-                &mut out,
-                (sw, sh),
-                (px + 28.0, py + 84.0),
-                1.2,
-                &format!(
-                    "FUEL {}/{}",
-                    m.container.brewing_data[1].max(0),
-                    m.container.brewing_data[3].max(20)
-                ),
-                [248, 192, 92, 235],
-            );
         }
 
         // Furnace burn flame & cook progress bars (`SET_CONTAINER_DATA`)
@@ -3035,135 +3060,128 @@ pub fn build_full_ui_vertices_layered(m: &HudModel) -> HudUiLayers {
             let cook_tot = f32::from(m.container.furnace_data[3].max(1));
             let burn_ratio = (burn_left / burn_max).clamp(0.0, 1.0);
             let cook_ratio = (cook_prog / cook_tot).clamp(0.0, 1.0);
-            let fx = px + 104.0;
-            let fy = py + 84.0;
-            push_rect_px(
-                &mut out,
-                sw,
-                sh,
-                [fx + 6.0, fy, 24.0, 18.0],
-                [16, 18, 24, 240],
-            );
-            if burn_ratio > 0.0 {
-                let bh = (18.0 * burn_ratio).max(2.0);
+            if !m.container.has_container_bg {
                 push_rect_px(
                     &mut out,
                     sw,
                     sh,
-                    [fx + 6.0, fy + (18.0 - bh), 24.0, bh],
+                    [px + 56.0 * s, py + 36.0 * s, 14.0 * s, 14.0 * s],
+                    [55, 55, 55, 240],
+                );
+                push_rect_px(
+                    &mut out,
+                    sw,
+                    sh,
+                    [px + 79.0 * s, py + 34.0 * s, 24.0 * s, 17.0 * s],
+                    [55, 55, 55, 240],
+                );
+            }
+            if burn_ratio > 0.0 {
+                let bh = (14.0 * burn_ratio).max(1.0) * s;
+                push_rect_px(
+                    &mut out,
+                    sw,
+                    sh,
+                    [px + 56.0 * s, py + 50.0 * s - bh, 14.0 * s, bh],
                     [248, 148, 42, 255],
                 );
             }
-            push_rect_px(
-                &mut out,
-                sw,
-                sh,
-                [fx + 46.0, fy - 4.0, 52.0, 12.0],
-                [16, 18, 24, 240],
-            );
             if cook_ratio > 0.0 {
                 push_rect_px(
                     &mut out,
                     sw,
                     sh,
-                    [fx + 46.0, fy - 4.0, (52.0 * cook_ratio).max(2.0), 12.0],
-                    [118, 246, 142, 255],
+                    [
+                        px + 79.0 * s,
+                        py + 34.0 * s,
+                        (24.0 * cook_ratio).max(1.0) * s,
+                        17.0 * s,
+                    ],
+                    [244, 244, 244, 255],
                 );
             }
-        }
-
-        if let ContainerMenuKind::Mount { columns } = m.container.menu {
-            push_text_px(
-                &mut out,
-                (sw, sh),
-                (px + 66.0, py + 48.0),
-                1.25,
-                "SADDLE",
-                [198, 208, 222, 245],
-            );
-            push_text_px(
-                &mut out,
-                (sw, sh),
-                (px + 66.0, py + 92.0),
-                1.25,
-                if columns > 0 { "ARMOR / --" } else { "ARMOR" },
-                [198, 208, 222, 245],
-            );
         }
 
         let rects = container_slot_rects(sw, sh, m.container.menu);
         for (slot_idx, [sx, sy, sw_px, sh_px]) in rects {
             let is_hov = m.container.hovered_slot == Some(slot_idx);
-            // Authentic Minecraft recessed slot bevel (#8B8B8B face, #373737 top/left, #FFFFFF bottom/right)
-            push_rect_px(
-                &mut out,
-                sw,
-                sh,
-                [sx, sy, sw_px, sh_px],
-                [139, 139, 139, 255],
-            );
-            push_rect_px(&mut out, sw, sh, [sx, sy, sw_px, 2.0], [55, 55, 55, 255]);
-            push_rect_px(&mut out, sw, sh, [sx, sy, 2.0, sh_px], [55, 55, 55, 255]);
-            push_rect_px(
-                &mut out,
-                sw,
-                sh,
-                [sx, sy + sh_px - 2.0, sw_px, 2.0],
-                [255, 255, 255, 255],
-            );
-            push_rect_px(
-                &mut out,
-                sw,
-                sh,
-                [sx + sw_px - 2.0, sy, 2.0, sh_px],
-                [255, 255, 255, 255],
-            );
+            if !m.container.has_container_bg {
+                // Authentic Minecraft recessed slot bevel (#8B8B8B face, #373737 top/left, #FFFFFF bottom/right)
+                push_rect_px(
+                    &mut out,
+                    sw,
+                    sh,
+                    [sx, sy, sw_px, sh_px],
+                    [139, 139, 139, 255],
+                );
+                push_rect_px(&mut out, sw, sh, [sx, sy, sw_px, s], [55, 55, 55, 255]);
+                push_rect_px(&mut out, sw, sh, [sx, sy, s, sh_px], [55, 55, 55, 255]);
+                push_rect_px(
+                    &mut out,
+                    sw,
+                    sh,
+                    [sx, sy + sh_px - s, sw_px, s],
+                    [255, 255, 255, 255],
+                );
+                push_rect_px(
+                    &mut out,
+                    sw,
+                    sh,
+                    [sx + sw_px - s, sy, s, sh_px],
+                    [255, 255, 255, 255],
+                );
+            }
             if is_hov {
                 push_rect_px(
                     &mut out,
                     sw,
                     sh,
-                    [sx + 2.0, sy + 2.0, sw_px - 4.0, sh_px - 4.0],
+                    [sx + s, sy + s, sw_px - 2.0 * s, sh_px - 2.0 * s],
                     [255, 255, 255, 110],
                 );
             }
-            if let Some(&s) = m.container.slots.get(slot_idx)
-                && s.count > 0
+            if let Some(&st) = m.container.slots.get(slot_idx)
+                && st.count > 0
             {
-                if !m.textured_items.contains(&s.item_id) {
+                if !m.textured_items.contains(&st.item_id) {
                     push_rect_px(
                         &mut out,
                         sw,
                         sh,
-                        [sx + 6.0, sy + 6.0, sw_px - 12.0, 9.0],
-                        [s.top_color[0], s.top_color[1], s.top_color[2], 255],
+                        [sx + 3.0 * s, sy + 3.0 * s, sw_px - 6.0 * s, 4.0 * s],
+                        [st.top_color[0], st.top_color[1], st.top_color[2], 255],
                     );
                     push_rect_px(
                         &mut out,
                         sw,
                         sh,
-                        [sx + 6.0, sy + 15.0, sw_px - 12.0, sh_px - 21.0],
-                        [s.side_color[0], s.side_color[1], s.side_color[2], 255],
+                        [
+                            sx + 3.0 * s,
+                            sy + 7.0 * s,
+                            sw_px - 6.0 * s,
+                            sh_px - 10.0 * s,
+                        ],
+                        [st.side_color[0], st.side_color[1], st.side_color[2], 255],
                     );
                 }
-                if s.enchanted {
+                if st.enchanted {
                     push_slot_enchant_glint(
                         &mut container_fg_layer,
                         (sw, sh),
-                        [sx + 4.0, sy + 4.0, sw_px - 8.0, sh_px - 8.0],
+                        [sx + s, sy + s, sw_px - 2.0 * s, sh_px - 2.0 * s],
                         m.container.glint_time + (slot_idx as f32) * 0.27,
                     );
                 }
-                if s.count > 1 {
-                    let cstr = s.count.to_string();
+                if st.count > 1 {
+                    let cstr = st.count.to_string();
                     push_text_px(
                         &mut container_fg_layer,
                         (sw, sh),
                         (
-                            sx + sw_px - (cstr.len() as f32) * 8.0 - 2.0,
-                            sy + sh_px - 12.0,
+                            sx + sw_px - (cstr.len() as f32) * 6.0 * s - 1.0 * s,
+                            sy + sh_px - 9.0 * s,
                         ),
-                        1.3,
+                        s,
                         &cstr,
                         [255, 255, 255, 255],
                     );
@@ -3172,8 +3190,8 @@ pub fn build_full_ui_vertices_layered(m: &HudModel) -> HudUiLayers {
                     &mut container_fg_layer,
                     (sw, sh),
                     [sx, sy, sw_px],
-                    s.damage,
-                    s.max_damage,
+                    st.damage,
+                    st.max_damage,
                 );
             }
         }
