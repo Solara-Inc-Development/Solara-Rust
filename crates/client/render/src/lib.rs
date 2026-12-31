@@ -3746,6 +3746,193 @@ pub fn build_remote_players_mesh(players: &[RemoteEntityVisual]) -> (Vec<EntityV
     build_entities_and_outline_mesh(players, None)
 }
 
+/// Helper emitting an unculled billboarded quad centered at `center`.
+fn push_sky_quad(
+    verts: &mut Vec<EntityVertex>,
+    indices: &mut Vec<u32>,
+    center: Vec3,
+    right: Vec3,
+    up: Vec3,
+    half_extents: [f32; 2],
+    color: [u8; 4],
+) {
+    let base = verts.len() as u32;
+    let r = right * half_extents[0];
+    let u = up * half_extents[1];
+    verts.push(EntityVertex {
+        pos: (center - r - u).to_array(),
+        color,
+    });
+    verts.push(EntityVertex {
+        pos: (center + r - u).to_array(),
+        color,
+    });
+    verts.push(EntityVertex {
+        pos: (center + r + u).to_array(),
+        color,
+    });
+    verts.push(EntityVertex {
+        pos: (center - r + u).to_array(),
+        color,
+    });
+    indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+}
+
+/// Builds Overworld sun, moon, night stars, and flat scrolling clouds at `y = 192.0`.
+/// Keeps all celestial geometry inside `z_far` so chunks occlude the sky cleanly.
+pub fn build_overworld_sky_mesh(
+    camera_pos: Vec3,
+    z_far: f32,
+    day_time_ticks: i64,
+    is_raining: bool,
+) -> (Vec<EntityVertex>, Vec<u32>) {
+    let mut verts = Vec::with_capacity(768);
+    let mut indices = Vec::with_capacity(1152);
+    let dist = (z_far * 0.72).clamp(120.0, 340.0);
+    let tick_mod = day_time_ticks.rem_euclid(24_000) as f32;
+    // MC 26.3 celestial angle: 0 = sunrise (+X), 6000 = noon (+Y), 12000 = sunset (-X), 18000 = midnight (-Y).
+    let theta = (tick_mod / 24_000.0) * std::f32::consts::TAU;
+    let (sin_t, cos_t) = theta.sin_cos();
+    let sun_dir = Vec3::new(cos_t, sin_t, 0.14).normalize();
+    let moon_dir = -sun_dir;
+    let rain_dim = if is_raining { 0.35 } else { 1.0 };
+
+    // Night star visibility fades cleanly between dusk and dawn.
+    let night_factor = ((-sin_t + 0.15) / 0.55).clamp(0.0, 1.0);
+    let star_alpha = (night_factor * rain_dim * 215.0).round() as u8;
+    if star_alpha > 4 {
+        let mut seed = 0x517C_C1B7_2722_0A95u64;
+        let next_f = |s: &mut u64| -> f32 {
+            *s = s
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            ((*s >> 40) as f32) / ((1u32 << 24) as f32)
+        };
+        for _ in 0..72 {
+            let sx = next_f(&mut seed) * 2.0 - 1.0;
+            let sy = next_f(&mut seed) * 0.92 + 0.08;
+            let sz = next_f(&mut seed) * 2.0 - 1.0;
+            let base_d = Vec3::new(sx, sy, sz).normalize();
+            // Rotate star field slowly around Z axis with celestial day time.
+            let dir = Vec3::new(
+                base_d.x * cos_t - base_d.y * sin_t,
+                base_d.x * sin_t + base_d.y * cos_t,
+                base_d.z,
+            );
+            if dir.y <= -0.05 {
+                continue;
+            }
+            let right = dir.cross(Vec3::Z).try_normalize().unwrap_or(Vec3::X);
+            let up = right.cross(dir).normalize();
+            let sz_star = 0.65 + next_f(&mut seed) * 0.75;
+            push_sky_quad(
+                &mut verts,
+                &mut indices,
+                camera_pos + dir * (dist * 0.98),
+                right,
+                up,
+                [sz_star, sz_star],
+                [235, 240, 255, star_alpha],
+            );
+        }
+    }
+
+    // Square Minecraft Sun + soft horizon halo.
+    let sun_a = (((sin_t + 0.22) / 0.32).clamp(0.0, 1.0) * rain_dim * 255.0).round() as u8;
+    if sun_a > 4 {
+        let right = sun_dir.cross(Vec3::Z).try_normalize().unwrap_or(Vec3::X);
+        let up = right.cross(sun_dir).normalize();
+        let center = camera_pos + sun_dir * (dist * 0.92);
+        push_sky_quad(
+            &mut verts,
+            &mut indices,
+            center - sun_dir * 0.8,
+            right,
+            up,
+            [24.0, 24.0],
+            [255, 214, 128, (f32::from(sun_a) * 0.32) as u8],
+        );
+        push_sky_quad(
+            &mut verts,
+            &mut indices,
+            center,
+            right,
+            up,
+            [15.0, 15.0],
+            [255, 250, 206, sun_a],
+        );
+    }
+
+    // Square Minecraft Moon opposite the sun.
+    let moon_a = (((-sin_t + 0.22) / 0.32).clamp(0.0, 1.0) * rain_dim * 245.0).round() as u8;
+    if moon_a > 4 {
+        let right = moon_dir.cross(Vec3::Z).try_normalize().unwrap_or(Vec3::X);
+        let up = right.cross(moon_dir).normalize();
+        let center = camera_pos + moon_dir * (dist * 0.92);
+        push_sky_quad(
+            &mut verts,
+            &mut indices,
+            center - moon_dir * 0.8,
+            right,
+            up,
+            [18.0, 18.0],
+            [176, 198, 255, (f32::from(moon_a) * 0.22) as u8],
+        );
+        push_sky_quad(
+            &mut verts,
+            &mut indices,
+            center,
+            right,
+            up,
+            [11.0, 11.0],
+            [228, 236, 255, moon_a],
+        );
+    }
+
+    // Flat Minecraft cloud layer at y = 192.0 scrolling gently westward.
+    let cloud_y = 192.0f32;
+    if camera_pos.y < cloud_y + 120.0 {
+        let drift = (day_time_ticks.rem_euclid(240_000) as f32) * 0.03;
+        let cell = 24.0f32;
+        let base_cx = ((camera_pos.x + drift) / cell).floor() as i32;
+        let base_cz = (camera_pos.z / cell).floor() as i32;
+        let cloud_day = (0.36 + 0.64 * ((sin_t + 0.25) / 0.85).clamp(0.0, 1.0)).clamp(0.28, 1.0);
+        let shade = if is_raining { 0.62 } else { 1.0 } * cloud_day;
+        let rgb = (248.0 * shade).round() as u8;
+        let blue = (255.0 * shade).round() as u8;
+        for dz in -5i32..=5 {
+            for dx in -5i32..=5 {
+                let gx = base_cx + dx;
+                let gz = base_cz + dz;
+                let h = (gx.wrapping_mul(374_761_393) ^ gz.wrapping_mul(668_265_263))
+                    .wrapping_mul(1_274_126_177);
+                if (h & 7) >= 3 {
+                    continue;
+                }
+                let wx = (gx as f32) * cell - drift;
+                let wz = (gz as f32) * cell;
+                let horiz_d = ((wx - camera_pos.x).powi(2) + (wz - camera_pos.z).powi(2)).sqrt();
+                let fade = (1.0 - (horiz_d / (cell * 6.0))).clamp(0.0, 1.0);
+                let alpha = (fade * if is_raining { 170.0 } else { 145.0 }).round() as u8;
+                if alpha < 8 {
+                    continue;
+                }
+                push_sky_quad(
+                    &mut verts,
+                    &mut indices,
+                    Vec3::new(wx, cloud_y, wz),
+                    Vec3::X,
+                    Vec3::Z,
+                    [cell * 0.5, cell * 0.5],
+                    [rgb, rgb, blue, alpha],
+                );
+            }
+        }
+    }
+
+    (verts, indices)
+}
+
 /// First-person 3D voxel camera producing `[0, 1]` depth view-projection matrices for `wgpu`.
 #[derive(Debug, Clone)]
 pub struct VoxelCamera {
@@ -4361,6 +4548,10 @@ pub struct VoxelRenderer {
     menu_has_panorama: bool,
     gui_tex: GuiTexRenderer,
     hud_pipeline: wgpu::RenderPipeline,
+    sky_pipeline: wgpu::RenderPipeline,
+    sky_vbo: wgpu::Buffer,
+    sky_ibo: wgpu::Buffer,
+    sky_index_cap: u32,
     camera_buf: wgpu::Buffer,
     voxel_global_bg: wgpu::BindGroup,
     translucent_global_bg: wgpu::BindGroup,
@@ -4804,6 +4995,57 @@ impl VoxelRenderer {
             cache: None,
         });
 
+        let sky_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("sky-pipeline"),
+            layout: Some(&entity_layout),
+            vertex: wgpu::VertexState {
+                module: &entity_shader,
+                entry_point: Some("vs_entity"),
+                buffers: &[entity_vertex_layout()],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &entity_shader,
+                entry_point: Some("fs_entity"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: config.format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                cull_mode: None,
+                front_face: wgpu::FrontFace::Ccw,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: false,
+                depth_compare: wgpu::CompareFunction::Less,
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+        let sky_vert_cap = 1024usize;
+        let sky_index_cap = 1536u32;
+        let sky_vbo = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("sky-vbo"),
+            size: (sky_vert_cap * std::mem::size_of::<EntityVertex>()) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let sky_ibo = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("sky-ibo"),
+            size: (sky_index_cap as usize * std::mem::size_of::<u32>()) as u64,
+            usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
         let glint_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("enchanted-glint-wgsl"),
             source: wgpu::ShaderSource::Wgsl(include_str!("glint.wgsl").into()),
@@ -5130,6 +5372,10 @@ impl VoxelRenderer {
             menu_has_panorama,
             gui_tex,
             hud_pipeline,
+            sky_pipeline,
+            sky_vbo,
+            sky_ibo,
+            sky_index_cap,
             camera_buf,
             voxel_global_bg,
             translucent_global_bg,
@@ -5954,6 +6200,32 @@ impl VoxelRenderer {
             }
         }
 
+        let mut sky_index_count = 0u32;
+        if !self.hud_model.in_nether
+            && !self.hud_model.in_end
+            && !self.hud_model.head_in_lava
+            && !self.hud_model.head_in_water
+            && !self.client_effects.has_blindness_or_darkness()
+        {
+            let (sverts, sinds) = build_overworld_sky_mesh(
+                camera.position,
+                camera.z_far,
+                self.hud_model.day_time_ticks,
+                self.particle_world.is_raining(),
+            );
+            let max_verts = 1024usize;
+            if sverts.len() <= max_verts
+                && sinds.len() <= self.sky_index_cap as usize
+                && !sinds.is_empty()
+            {
+                self.queue
+                    .write_buffer(&self.sky_vbo, 0, bytemuck::cast_slice(&sverts));
+                self.queue
+                    .write_buffer(&self.sky_ibo, 0, bytemuck::cast_slice(&sinds));
+                sky_index_count = sinds.len() as u32;
+            }
+        }
+
         let frame = self.surface.get_current_texture()?;
         let view = frame
             .texture
@@ -6016,6 +6288,14 @@ impl VoxelRenderer {
                         );
                     }
                 }
+            }
+
+            if sky_index_count > 0 {
+                rpass.set_pipeline(&self.sky_pipeline);
+                rpass.set_bind_group(0, &self.entity_camera_bg, &[]);
+                rpass.set_vertex_buffer(0, self.sky_vbo.slice(..));
+                rpass.set_index_buffer(self.sky_ibo.slice(..), wgpu::IndexFormat::Uint32);
+                rpass.draw_indexed(0..sky_index_count, 0, 0..1);
             }
 
             if self.entity_index_count > 0
@@ -9451,5 +9731,33 @@ mod tests {
             assert!((0.1..=1.0).contains(&cur.1));
             prev = cur;
         }
+    }
+
+    #[test]
+    fn overworld_sky_mesh_renders_sun_at_noon_stars_and_moon_at_night_and_clouds() {
+        let cam = Vec3::new(0.0, 70.0, 0.0);
+        let (noon_v, noon_i) = build_overworld_sky_mesh(cam, 512.0, 6_000, false);
+        let (night_v, night_i) = build_overworld_sky_mesh(cam, 512.0, 18_000, false);
+        assert_eq!(noon_i.len(), (noon_v.len() / 4) * 6);
+        assert_eq!(night_i.len(), (night_v.len() / 4) * 6);
+        assert!(
+            night_v.len() > noon_v.len() + 100,
+            "midnight sky should include stars in addition to moon and clouds"
+        );
+        // Sun sits near zenith (+Y) at noon; moon sits near zenith at midnight.
+        assert!(
+            noon_v
+                .iter()
+                .any(|v| v.color[0] == 255 && v.color[1] == 250 && v.pos[1] > 200.0)
+        );
+        assert!(
+            night_v
+                .iter()
+                .any(|v| v.color[2] == 255 && v.color[0] == 228 && v.pos[1] > 200.0)
+        );
+        // Clouds sit flat at y = 192.0 and never exceed pre-allocated sky buffer capacity.
+        assert!(noon_v.iter().any(|v| (v.pos[1] - 192.0).abs() < 0.01));
+        assert!(noon_v.len() <= 1024 && noon_i.len() <= 1536);
+        assert!(night_v.len() <= 1024 && night_i.len() <= 1536);
     }
 }
