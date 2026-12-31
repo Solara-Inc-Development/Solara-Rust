@@ -1,13 +1,13 @@
 use std::io::Read;
 use std::path::Path;
-use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use url::Url;
 
-const MAX_BYTES: u64 = 64 * 1024 * 1024;
-const CONTENT_TYPE: &str = "application/vnd.horizon.perf";
+use crate::http::{
+    CONTENT_TYPE, MAX_BYTES, agent, parse_http_url, read_bounded, response, response_status,
+};
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -45,25 +45,6 @@ struct ShareReply {
     expires_utc: String,
 }
 
-#[derive(Debug, Deserialize)]
-struct ErrorReply {
-    error: ErrorDetail,
-}
-
-#[derive(Debug, Deserialize)]
-struct ErrorDetail {
-    code: String,
-    message: String,
-}
-
-fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new()
-        .user_agent("Solara-Rust/0.1")
-        .timeout(Duration::from_secs(60))
-        .redirects(0)
-        .build()
-}
-
 /// Why a pin failed: the upload is gone from the server (expired or deleted), or anything else.
 enum PinError {
     Gone(String),
@@ -84,43 +65,8 @@ impl PinError {
     }
 }
 
-fn response(result: Result<ureq::Response, ureq::Error>) -> Result<ureq::Response, String> {
-    response_status(result).map_err(|(_, message)| message)
-}
-
-fn response_status(
-    result: Result<ureq::Response, ureq::Error>,
-) -> Result<ureq::Response, (Option<u16>, String)> {
-    result.map_err(|error| match error {
-        ureq::Error::Status(status, response) => {
-            let message = match serde_json::from_reader::<_, ErrorReply>(
-                response.into_reader().take(16 * 1024),
-            ) {
-                Ok(reply) => format!(
-                    "upload API {status}: {} ({})",
-                    reply.error.message, reply.error.code
-                ),
-                Err(_) => format!("upload API answered HTTP {status}"),
-            };
-            (Some(status), message)
-        }
-        other => (None, other.to_string()),
-    })
-}
-
-fn url(text: &str) -> Result<Url, String> {
-    let url = Url::parse(text).map_err(|e| e.to_string())?;
-    if !matches!(url.scheme(), "https" | "http")
-        || !url.username().is_empty()
-        || url.password().is_some()
-    {
-        return Err("capture URLs must use HTTP or HTTPS without credentials".into());
-    }
-    Ok(url)
-}
-
 pub fn fetch(link: &str) -> Result<Vec<u8>, String> {
-    let mut target = url(link)?;
+    let mut target = parse_http_url(link)?;
     let id = target
         .path()
         .strip_prefix("/perf/c/")
@@ -149,16 +95,7 @@ pub fn fetch(link: &str) -> Result<Vec<u8>, String> {
     if content_type != CONTENT_TYPE && content_type != "application/octet-stream" {
         return Err("the link did not return a capture".into());
     }
-    let mut bytes = Vec::new();
-    reply
-        .into_reader()
-        .take(MAX_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|e| e.to_string())?;
-    if bytes.len() as u64 > MAX_BYTES {
-        return Err("the capture exceeds 64 MiB".into());
-    }
-    Ok(bytes)
+    read_bounded(reply.into_reader())
 }
 
 pub fn upload(endpoint: &str, bytes: &[u8], share: bool) -> Result<UploadReply, String> {
@@ -168,7 +105,7 @@ pub fn upload(endpoint: &str, bytes: &[u8], share: bool) -> Result<UploadReply, 
     if !bytes.starts_with(&[0x1f, 0x8b]) {
         return Err("not a capture: a .hzperf file is gzip".into());
     }
-    let mut endpoint = url(endpoint)?;
+    let mut endpoint = parse_http_url(endpoint)?;
     endpoint.set_query(None);
     endpoint.set_fragment(None);
     let result = response(
@@ -204,7 +141,7 @@ fn pin(mut endpoint: Url, upload: &mut UploadReply) -> Result<(), PinError> {
             "the share reply did not match the uploaded capture".into(),
         ));
     }
-    let link = url(&shared.url)?;
+    let link = parse_http_url(&shared.url)?;
     if link.origin() != endpoint.origin() || link.path() != format!("/perf/c/{}", upload.id) {
         return Err(PinError::Other(
             "the share link did not match the upload endpoint".into(),
@@ -238,13 +175,8 @@ fn sha256(bytes: &[u8]) -> String {
 }
 
 fn read_capture(path: &Path) -> Result<Vec<u8>, String> {
-    let mut bytes = Vec::new();
-    std::fs::File::open(path)
-        .map_err(|e| e.to_string())?
-        .take(MAX_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|e| e.to_string())?;
-    Ok(bytes)
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    read_bounded(file)
 }
 
 /// The capture's fresh upload and its receipt, written over any old one; the receipt is private to its owner.
@@ -281,7 +213,7 @@ fn upload_with_receipt(
 
 /// Uploads and pins the capture at `path`, reusing the upload its receipt names; a capture that changed since, or whose upload the server no longer has, is uploaded again and its receipt replaced.
 pub fn share_saved(endpoint: &str, path: &Path) -> Result<UploadReply, String> {
-    let mut endpoint = url(endpoint)?;
+    let mut endpoint = parse_http_url(endpoint)?;
     endpoint.set_query(None);
     endpoint.set_fragment(None);
     let bytes = read_capture(path)?;

@@ -1,5 +1,6 @@
 //! Source-only test identities for CI. Input: PACKAGE<TAB>TARGET<TAB>crate-root<TAB>manifest-directory.
 //! Output: JSONL records with package, target, path, line, name, ignored and reason.
+#![forbid(unsafe_code)]
 use std::{
     collections::BTreeMap,
     io::{self, BufRead},

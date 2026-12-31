@@ -36,3 +36,32 @@ pub fn register() {
 pub mod solara_official {
     pub use super::register;
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mod_links_cover_minecraft_and_engine_with_https_urls() {
+        assert_eq!(MOD_LINKS.len(), 2);
+        assert_eq!(MOD_LINKS[0].id, "minecraft");
+        assert_eq!(MOD_LINKS[1].id, "horizon");
+        for link in &MOD_LINKS {
+            if let Some(homepage) = link.homepage {
+                assert!(homepage.starts_with("https://"), "{homepage}");
+            }
+            if let Some(issues) = link.issues {
+                assert!(issues.starts_with("https://"), "{issues}");
+            }
+            if let Some(license) = link.license {
+                assert!(license.starts_with("https://"), "{license}");
+            }
+        }
+    }
+
+    #[test]
+    fn register_is_safe_and_idempotent() {
+        register();
+        register();
+    }
+}

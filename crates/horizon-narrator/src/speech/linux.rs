@@ -127,8 +127,14 @@ impl super::Speech for Flite {
                 break;
             }
             // JNA hands flite the string up to its first NUL.
-            let text = CString::new(unit.split('\0').next().unwrap_or_default())
-                .expect("cut at the first NUL");
+            let Ok(text) = CString::new(unit.split('\0').next().unwrap_or_default()) else {
+                continue;
+            };
+            let volume = if volume.is_finite() {
+                volume.clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
             // SAFETY: the functions are flite's, alive with `library`; the text
             // is a C string that outlives the call; the wave belongs to the
             // utterance, which is deleted last. A null utterance or wave (flite

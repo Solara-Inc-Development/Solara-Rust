@@ -6,9 +6,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use url::Url;
+use crate::http::{parse_http_url, read_bounded};
 
-const MAX_BYTES: u64 = 64 * 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(120);
 const REQUEST_HEAD: usize = 8 * 1024;
 /// What a connection gets to send its whole request head, so one that trickles it does not keep the viewer waiting.
@@ -39,19 +38,15 @@ pub fn offer(file: &Path, viewer: &str) -> Result<Offer, String> {
 }
 
 pub(crate) fn offer_for(file: &Path, viewer: &str, timeout: Duration) -> Result<Offer, String> {
-    let origin = Url::parse(viewer)
-        .map_err(|e| format!("the viewer address is not a URL: {e}"))?
+    let origin = parse_http_url(viewer)
+        .map_err(|e| format!("the viewer address is not a valid HTTP(S) URL: {e}"))?
         .origin()
         .ascii_serialization();
-    let mut bytes = Vec::new();
-    std::fs::File::open(file)
-        .map_err(|e| e.to_string())?
-        .take(MAX_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|e| e.to_string())?;
-    if bytes.len() as u64 > MAX_BYTES {
-        return Err("the capture exceeds 64 MiB".into());
+    if origin == "null" {
+        return Err("the viewer address has no web origin".into());
     }
+    let file = std::fs::File::open(file).map_err(|e| e.to_string())?;
+    let bytes = read_bounded(file)?;
     let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(|e| e.to_string())?;
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
@@ -148,7 +143,7 @@ struct Head {
 fn read_head(stream: &mut impl Read) -> io::Result<Option<Head>> {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 1024];
-    while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+    loop {
         if buf.len() > REQUEST_HEAD {
             return Ok(None);
         }
@@ -156,7 +151,11 @@ fn read_head(stream: &mut impl Read) -> io::Result<Option<Head>> {
         if n == 0 {
             return Ok(None);
         }
+        let start = buf.len().saturating_sub(3);
         buf.extend_from_slice(&chunk[..n]);
+        if buf[start..].windows(4).any(|w| w == b"\r\n\r\n") {
+            break;
+        }
     }
     let text = String::from_utf8_lossy(&buf);
     let mut lines = text.split("\r\n");
@@ -289,6 +288,14 @@ mod tests {
     }
 
     #[test]
+    fn offer_refuses_non_http_viewer() {
+        let dir = tempdir::Dir::new();
+        let file = dir.0.join("capture.hzperf");
+        std::fs::write(&file, b"bytes").unwrap();
+        assert!(offer_for(&file, "data:text/html,hi", Duration::from_secs(1)).is_err());
+    }
+
+    #[test]
     #[ignore = "daily"]
     fn the_right_token_is_served_once_and_then_refused() {
         let (offer, port, token, _dir) = offer_of(b"\x1f\x8bcapture", Duration::from_secs(30));
@@ -364,7 +371,6 @@ mod tests {
         assert!(server.join().unwrap());
     }
 
-    /// Runs `offer` to its end and gives how long that took.
     fn ended_after(offer: Offer, started: Instant) -> Duration {
         assert!(!offer.wait());
         started.elapsed()
@@ -376,7 +382,6 @@ mod tests {
         let (offer, port, ..) = offer_of(b"capture", Duration::from_millis(400));
         let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
         let trickle = std::thread::spawn(move || {
-            // A byte every 50 ms, until the offer hangs up or 5 s pass.
             for _ in 0..100 {
                 if stream.write_all(b"G").is_err() {
                     break;
@@ -391,14 +396,12 @@ mod tests {
 
     #[test]
     fn a_viewer_that_stops_reading_does_not_outlive_the_offer() {
-        // More than the sockets hold, so the write waits for the reader.
         let capture = vec![7; 32 << 20];
         let started = Instant::now();
         let (offer, port, token, _dir) = offer_of(&capture, Duration::from_millis(800));
         let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
         stream.write_all(get(&token, "").as_bytes()).unwrap();
         let watch = std::thread::spawn(move || ended_after(offer, started));
-        // Without a deadline the offer ends only once this side hangs up.
         while !watch.is_finished() && started.elapsed() < Duration::from_secs(5) {
             std::thread::sleep(Duration::from_millis(20));
         }

@@ -3,6 +3,7 @@
 //! engine's and needs none of this; nothing here reads telemetry consent.
 #![forbid(unsafe_code)]
 
+mod http;
 mod local;
 mod share;
 

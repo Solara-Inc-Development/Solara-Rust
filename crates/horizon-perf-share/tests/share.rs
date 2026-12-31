@@ -42,7 +42,7 @@ fn sharing_retries_the_pin_without_reuploading_or_exposing_the_owner_token() {
             let (status, reply) = if step == 0 {
                 assert_eq!(request, "POST /api/perf/captures HTTP/1.1\r\n");
                 assert_eq!(body, bytes);
-                assert!(headers.contains("user-agent: horizon/0.1"));
+                assert!(headers.contains("user-agent: solara-rust/0.1"));
                 (
                     201,
                     serde_json::json!({"id":"abcdefghij","url":link,"delete_token":"owner-secret","shared":false,"expires_utc":"temporary","bytes":bytes.len(),"summary":{"kind":"client","seconds":1.0,"version":"test"}}),

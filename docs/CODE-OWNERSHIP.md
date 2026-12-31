@@ -48,11 +48,22 @@ These 5 small leaf crates were decomposed and rewritten in-tree with `#![forbid(
 | `horizon-chat-filter` | `src/lib.rs`, `src/config.rs`, `src/filter.rs`, `src/guard.rs`, `src/log.rs`, `src/normalise.rs` | `horizon-server-files`, `serde`, `serde_json`, `toml` | 25 unit + `normalise_invariants.rs` |
 | `horizon-pvp-hud` | `src/lib.rs`, `src/widgets.rs`, `src/metrics.rs`, `src/layout.rs`, `src/pvp_hud.rs` | `horizon-client-core` | 13 unit |
 
-## Remaining Queue (78 Crates — Still Horizon-Derived Underneath)
+## Wave 4 — Modular In-Tree Rewrites & Hardening (7 Small Leaf & Platform Crates)
 
-1. **Wave 4 — Remaining Small Leaf & Platform Crates:** `horizon-game-discovery`, `horizon-narrator`, `horizon-hdr`, `horizon-perf-share`, `horizon-gamecontroller`, `horizon-official`, `horizon-game`.
-2. **Wave 5 — Server Files, Protocol & Core Primitives (candidate reuse from `solara-rust-legacy` `v0.1.5`):** `horizon-server-files`, `horizon-command`, `horizon-chunk-codec`, `horizon-chunk-store`, `horizon-protocol`.
-3. **Wave 6 — Worldgen, Gameplay, Simulation & Dedicated Server:** `horizon-world`, `horizon-gameplay`, `horizon-server`, `horizon-anticheat`, `horizon-antidupe`.
-4. **Wave 7 — Renderer, Shaders, Modding Runtime & Client Monolith:** `horizon-client-render`, `horizon-shaders`, `horizon-mod-*`, `horizon-client` (`~1.90M` LOC — requires true multi-crate decomposition into `solara-entity`, `solara-client-net`, `solara-client-lan`, `solara-client-ui`, `solara-client-app`).
-5. **Vanilla-First Default (`horizon-extras` — DONE):** Horizon's optional addons/extras (cosmetics, emotes, Play with Friends hosting, Horizon Settings & Mods pages, animated reload overlay) are now **off by default** across `horizon-client`, `horizon-game`, and `horizon-mod-host` (`--features horizon-extras` opts back in). All engine optimizations remain active.
-6. **Legal Clean-Room Option:** If the goal is dropping `LGPL-3.0-or-later` completely rather than maintaining a Solara fork, build from a fresh specification-only repository reusing `solara-rust-legacy` (`v0.1.5`) and verified spec docs without reading Horizon implementation files.
+| Crate | Modules | Safety / Hardening | Tests Passed |
+| --- | --- | --- | --- |
+| `horizon-game-discovery` | `src/lib.rs`, `src/declarations.rs`, `src/hooks.rs`, `src/exports.rs`, `src/main.rs` | `#![forbid(unsafe_code)]` (lib + bin), removed `.unwrap()` on `file_stem()`, unique temp dirs in tests | 6 unit |
+| `horizon-narrator` | `src/lib.rs`, `src/status.rs`, `src/narrator.rs`, `src/screen.rs`, `src/speech.rs`, `src/speech/*.rs` | `#[deny(unsafe_code)]` on `status.rs`/`narrator.rs`, poisoned-mutex recovery in `speech.rs`, removed `.expect()` & clamped non-finite volume in `speech/linux.rs` & `narrator.rs` | 24 unit |
+| `horizon-hdr` | `src/lib.rs`, `src/device.rs`, `src/metadata.rs`, `src/vulkan_interop/mod.rs`, `src/vulkan_interop/validation.rs`, `src/wayland.rs` | `#[deny(unsafe_code)]` on `validation.rs`, sanitized non-finite/inverted HDR luminance values | 7 unit |
+| `horizon-perf-share` | `src/lib.rs`, `src/http.rs`, `src/local.rs`, `src/share.rs` | `#![forbid(unsafe_code)]`, shared URL/bounded-read helpers, rejects non-HTTP(S)/`"null"` CORS viewer origins, fixed stale `user-agent` assertion in `tests/share.rs` | 12 unit + 4 integration (`--include-ignored`) |
+| `horizon-gamecontroller` | `src/lib.rs`, `src/profile.rs`, `src/macos.rs` | `#[cfg_attr(not(target_os = "macos"), forbid(unsafe_code))]`, clamps triggers `0..=1` and sanitizes `NaN` on sticks/triggers | 7 unit (non-macOS host; `macos.rs` uncompiled here) |
+| `horizon-official` | `src/lib.rs`, `src/main.rs` | `#![forbid(unsafe_code)]`, already minimal Solara-branded facade; added `MOD_LINKS`/idempotency unit tests | 2 unit + `horizon-extras` off/on check |
+| `horizon-game` | `src/lib.rs`, `src/main.rs`, `src/solara_brand.rs` | `#![forbid(unsafe_code)]`, already minimal Solara-branded facade; added `solara_brand` unit test | 1 unit |
+
+## Remaining Queue (71 Crates — Still Horizon-Derived Underneath)
+
+1. **Wave 5 — Server Files, Protocol & Core Primitives (candidate reuse from `solara-rust-legacy` `v0.1.5`):** `horizon-server-files`, `horizon-command`, `horizon-chunk-codec`, `horizon-chunk-store`, `horizon-protocol`.
+2. **Wave 6 — Worldgen, Gameplay, Simulation & Dedicated Server:** `horizon-world`, `horizon-gameplay`, `horizon-server`, `horizon-anticheat`, `horizon-antidupe`.
+3. **Wave 7 — Renderer, Shaders, Modding Runtime & Client Monolith:** `horizon-client-render`, `horizon-shaders`, `horizon-mod-*`, `horizon-client` (`~1.90M` LOC — requires true multi-crate decomposition into `solara-entity`, `solara-client-net`, `solara-client-lan`, `solara-client-ui`, `solara-client-app`).
+4. **Vanilla-First Default (`horizon-extras` — DONE):** Horizon's optional addons/extras (cosmetics, emotes, Play with Friends hosting, Horizon Settings & Mods pages, animated reload overlay) are now **off by default** across `horizon-client`, `horizon-game`, and `horizon-mod-host` (`--features horizon-extras` opts back in). `options_ui::HORIZON_EXTRAS` also now defaults to `false` directly at definition (and `entry.rs` explicitly stores `cfg!(feature = "horizon-extras")`). All engine optimizations remain active.
+5. **Legal Clean-Room Option:** If the goal is dropping `LGPL-3.0-or-later` completely rather than maintaining a Solara fork, build from a fresh specification-only repository reusing `solara-rust-legacy` (`v0.1.5`) and verified spec docs without reading Horizon implementation files.

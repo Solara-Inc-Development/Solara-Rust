@@ -70,7 +70,7 @@ struct Queue {
 impl Queue {
     fn send(&self, command: Command) {
         const MAX_PENDING: usize = 32;
-        let mut pending = self.pending.lock().unwrap();
+        let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
         if command.interrupts() {
             pending.clear();
         } else if pending.len() == MAX_PENDING {
@@ -88,13 +88,13 @@ impl Queue {
     fn interrupted(&self) -> bool {
         self.pending
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .front()
             .is_some_and(Command::interrupts)
     }
 
     fn next(&self, ready: bool) -> Option<Command> {
-        let pending = self.pending.lock().unwrap();
+        let pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
         let (mut pending, timeout) = self
             .wake
             .wait_timeout_while(pending, Duration::from_millis(50), |pending| {
@@ -102,7 +102,7 @@ impl Queue {
                     .front()
                     .is_none_or(|command| !ready && !command.interrupts())
             })
-            .unwrap();
+            .unwrap_or_else(|e| e.into_inner());
         if timeout.timed_out() {
             return None;
         }

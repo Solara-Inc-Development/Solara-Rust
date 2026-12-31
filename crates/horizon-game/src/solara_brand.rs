@@ -17,3 +17,17 @@ pub const ACCENT_AMBER: u32 = 0xFF_B5_5A;
 pub(crate) fn install_menu_look() {
     menu_style::install(menu_style::NEUTRAL);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn branding_constants_and_menu_look_are_valid() {
+        assert_eq!(PRODUCT_NAME, "Solara-Rust");
+        assert!(!TAGLINE.is_empty());
+        assert_ne!(ACCENT_CYAN, ACCENT_AMBER);
+        install_menu_look();
+        install_menu_look();
+    }
+}
