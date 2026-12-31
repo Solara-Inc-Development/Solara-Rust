@@ -7019,6 +7019,7 @@ impl ApplicationHandler for VoxelApp {
                         }
                         self.menu.has_real_logo = renderer.gui_tex.atlas.has_title_logo();
                         self.menu.has_real_buttons = renderer.gui_tex.atlas.has_real_buttons();
+                        self.menu.has_real_sliders = renderer.gui_tex.atlas.has_real_sliders();
                         self.menu.has_real_font = renderer.gui_tex.atlas.has_font();
                         self.menu.has_real_ping = renderer.gui_tex.atlas.has_real_ping();
                         self.menu.has_client_jar = cfg.has_client_jar;

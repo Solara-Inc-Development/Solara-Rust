@@ -4,9 +4,9 @@
 
 use bytemuck::{Pod, Zeroable};
 use client_ui::{
-    AppScreen, ContainerMenuKind, HudModel, MenuState, ServerPingState, collect_menu_buttons,
-    container_bg_key, container_gui_scale, container_logical_size, container_panel_bounds,
-    menu_band_bounds_px, menu_gui_scale,
+    AppScreen, ContainerMenuKind, HudModel, MenuState, ServerPingState, UiSlider,
+    collect_menu_buttons, collect_menu_sliders, container_bg_key, container_gui_scale,
+    container_logical_size, container_panel_bounds, menu_band_bounds_px, menu_gui_scale,
 };
 use client_world::assets::{RawRgbaImage, RuntimeGuiTextures};
 use std::collections::HashMap;
@@ -128,6 +128,65 @@ impl GuiAtlasMap {
         self.button_normal.is_some()
             && self.button_hover.is_some()
             && self.button_disabled.is_some()
+    }
+
+    pub fn has_real_sliders(&self) -> bool {
+        self.slider_normal.is_some()
+            && self.slider_hover.is_some()
+            && self.slider_handle.is_some()
+            && self.slider_handle_hover.is_some()
+    }
+
+    pub fn emit_slider_quads(
+        &self,
+        out: &mut Vec<UiTexVertex>,
+        sw: f32,
+        sh: f32,
+        u: f32,
+        slider: &UiSlider,
+        hovered: bool,
+    ) -> bool {
+        if !self.has_real_sliders() {
+            return false;
+        }
+        let white = [255, 255, 255, 255];
+        let track_uv = if hovered {
+            self.slider_hover
+        } else {
+            self.slider_normal
+        };
+        let handle_uv = if hovered {
+            self.slider_handle_hover
+        } else {
+            self.slider_handle
+        };
+        if let Some(track) = track_uv {
+            push_nine_slice(out, (sw, sh), slider.rect, track, 3.0 * u, white);
+        }
+        if let Some(handle) = handle_uv {
+            let [x, y, w, h] = slider.rect;
+            let thumb_w = 8.0 * u;
+            let clamped = slider.ratio.clamp(0.0, 1.0);
+            let tx = x + ((w - thumb_w) * clamped).floor();
+            push_nine_slice(out, (sw, sh), [tx, y, thumb_w, h], handle, 2.0 * u, white);
+        }
+        if let Some(font_uv) = self.font_ascii {
+            let tw = measure_ascii(u, &self.ascii_widths, &slider.label);
+            let tx = (slider.rect[0] + (slider.rect[2] - tw) * 0.5).floor();
+            let ty = (slider.rect[1] + (slider.rect[3] - 8.0 * u) * 0.5).floor();
+            let col = if hovered { [255, 255, 160, 255] } else { white };
+            push_ascii_text(
+                out,
+                (sw, sh),
+                (tx, ty),
+                u,
+                font_uv,
+                &self.ascii_widths,
+                &slider.label,
+                col,
+            );
+        }
+        true
     }
 
     pub fn has_font(&self) -> bool {
@@ -843,6 +902,18 @@ impl GuiTexRenderer {
                         col,
                     );
                 }
+            }
+        }
+
+        // Real Vanilla 9-slice Options sliders (`slider_*` track & handle + crisp ascii.png labels)
+        if self.atlas.has_real_sliders() {
+            for slider in collect_menu_sliders(sw, sh, menu) {
+                let hov = menu.cursor_px[0] >= slider.rect[0]
+                    && menu.cursor_px[0] <= slider.rect[0] + slider.rect[2]
+                    && menu.cursor_px[1] >= slider.rect[1]
+                    && menu.cursor_px[1] <= slider.rect[1] + slider.rect[3];
+                self.atlas
+                    .emit_slider_quads(&mut nearest, sw, sh, u, &slider, hov);
             }
         }
 
@@ -1633,5 +1704,61 @@ mod tests {
             ContainerMenuKind::Lectern
         ));
         assert!(verts.is_empty());
+    }
+
+    #[test]
+    fn slider_uv_states_clamp_ratio_and_switch_hover_sprites() {
+        let mut packer = ShelfPacker::new(256, 256);
+        let mk = |p: &mut ShelfPacker, w, h| {
+            p.insert(&RawRgbaImage {
+                width: w,
+                height: h,
+                rgba: vec![255u8; (w as usize) * (h as usize) * 4],
+            })
+            .expect("sprite fits")
+        };
+        let atlas = GuiAtlasMap {
+            width: 256,
+            height: 256,
+            slider_normal: Some(mk(&mut packer, 200, 20)),
+            slider_hover: Some(mk(&mut packer, 200, 20)),
+            slider_handle: Some(mk(&mut packer, 8, 20)),
+            slider_handle_hover: Some(mk(&mut packer, 8, 20)),
+            ..Default::default()
+        };
+        assert!(atlas.has_real_sliders());
+
+        let slider_lo = UiSlider {
+            rect: [100.0, 80.0, 200.0, 40.0],
+            label: "FOV".into(),
+            ratio: -0.5,
+        };
+        let slider_hi = UiSlider {
+            rect: [100.0, 80.0, 200.0, 40.0],
+            label: "FOV".into(),
+            ratio: 1.5,
+        };
+        let mut norm = Vec::new();
+        let mut hov = Vec::new();
+        assert!(atlas.emit_slider_quads(&mut norm, 1280.0, 720.0, 2.0, &slider_lo, false));
+        assert!(atlas.emit_slider_quads(&mut hov, 1280.0, 720.0, 2.0, &slider_hi, true));
+        // 9-slice track (9 quads) + 9-slice handle (9 quads) = 18 quads = 108 verts.
+        assert_eq!(norm.len(), 18 * 6);
+        assert_eq!(hov.len(), 18 * 6);
+        assert_ne!(norm[0].uv, hov[0].uv, "hover must switch track sprite");
+        assert_ne!(norm[54].uv, hov[54].uv, "hover must switch handle sprite");
+        // Clamped ratio 0.0 puts handle left edge at x=100; ratio 1.0 puts handle right edge at x=300.
+        let lo_handle_min_x = norm[54..]
+            .iter()
+            .map(|v| v.pos_ndc[0])
+            .fold(f32::INFINITY, f32::min);
+        let hi_handle_max_x = hov[54..]
+            .iter()
+            .map(|v| v.pos_ndc[0])
+            .fold(f32::NEG_INFINITY, f32::max);
+        let exp_lo = (100.0 / 1280.0) * 2.0 - 1.0;
+        let exp_hi = (300.0 / 1280.0) * 2.0 - 1.0;
+        assert!((lo_handle_min_x - exp_lo).abs() < 1e-4);
+        assert!((hi_handle_max_x - exp_hi).abs() < 1e-4);
     }
 }

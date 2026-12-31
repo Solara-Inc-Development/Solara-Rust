@@ -29,8 +29,9 @@ pub use hud_layout::{
 };
 pub use i18n::{LanguageCatalog, ResourcePackEntry, ResourcePackStack, ServerPackPrompt};
 pub use menus::{
-    AppScreen, MenuHitAction, MenuState, OptionsTab, UiButton, build_menu_ui_vertices,
-    collect_menu_buttons, hit_test_menu, hit_test_pause_menu, menu_band_bounds_px, menu_gui_scale,
+    AppScreen, MenuHitAction, MenuState, OptionsTab, UiButton, UiSlider, build_menu_ui_vertices,
+    collect_menu_buttons, collect_menu_sliders, hit_test_menu, hit_test_pause_menu,
+    menu_band_bounds_px, menu_gui_scale,
 };
 pub use options::{
     AudioOptions, ClientOptions, KeyAction, KeyBindings, ServerListEntry, ServerPingState,

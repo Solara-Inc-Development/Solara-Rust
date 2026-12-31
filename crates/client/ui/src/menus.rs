@@ -60,6 +60,7 @@ pub struct MenuState {
     pub anim_time: f32,
     pub has_real_logo: bool,
     pub has_real_buttons: bool,
+    pub has_real_sliders: bool,
     pub has_real_font: bool,
     pub has_real_ping: bool,
     pub has_client_jar: bool,
@@ -91,6 +92,7 @@ impl Default for MenuState {
             anim_time: 0.0,
             has_real_logo: false,
             has_real_buttons: false,
+            has_real_sliders: false,
             has_real_font: false,
             has_real_ping: false,
             has_client_jar: false,
@@ -328,41 +330,124 @@ fn draw_mc_text_field(
     );
 }
 
+#[derive(Debug, Clone)]
+pub struct UiSlider {
+    /// Physical-pixel rect `[x, y, w, h]`.
+    pub rect: [f32; 4],
+    pub label: String,
+    pub ratio: f32,
+}
+
+/// Collects Options screen sliders using a single layout shared by fallback and runtime sprites.
+pub fn collect_menu_sliders(sw: f32, sh: f32, m: &MenuState) -> Vec<UiSlider> {
+    let AppScreen::Options { tab, .. } = m.screen else {
+        return Vec::new();
+    };
+    let u = menu_gui_scale(sw, sh, m.options.gui_scale);
+    let cx = (sw * 0.5).floor();
+    let (header_h, _footer_y) = menu_band_bounds_px(sw, sh, m);
+    let pw = (310.0 * u).min(sw - 16.0 * u);
+    let px = (cx - pw * 0.5).floor();
+    let col_w = ((pw - 8.0 * u) * 0.5).floor();
+    let rx = px + col_w + 8.0 * u;
+    let y0 = header_h + 14.0 * u;
+    let mut sliders = Vec::new();
+
+    match tab {
+        OptionsTab::Video => {
+            let row_step = 26.0 * u;
+            let rd_ratio = ((m.options.render_distance.clamp(2, 16) as f32) - 2.0) / 14.0;
+            sliders.push(UiSlider {
+                rect: [rx + 22.0 * u, y0, col_w - 44.0 * u, 20.0 * u],
+                label: format!("{} chunks", m.options.render_distance),
+                ratio: rd_ratio,
+            });
+            let fov_ratio = (m.options.fov_deg.clamp(50.0, 110.0) - 50.0) / 60.0;
+            sliders.push(UiSlider {
+                rect: [rx + 22.0 * u, y0 + row_step, col_w - 44.0 * u, 20.0 * u],
+                label: format!("{:.0}", m.options.fov_deg),
+                ratio: fov_ratio,
+            });
+        }
+        OptionsTab::Audio => {
+            let row_step = 24.0 * u;
+            for (idx, (lbl, _k)) in AudioOptions::SLIDER_LABELS.iter().enumerate() {
+                let col = idx % 2;
+                let row = idx / 2;
+                let lx = px + (col as f32) * (col_w + 8.0 * u);
+                let ry = y0 + (row as f32) * row_step;
+                let pct = m.options.audio.get_slider(idx);
+                sliders.push(UiSlider {
+                    rect: [lx + 20.0 * u, ry, col_w - 40.0 * u, 20.0 * u],
+                    label: format!(
+                        "{}: {}%",
+                        lbl.split_whitespace().next().unwrap_or(lbl),
+                        (pct * 100.0).round() as u32
+                    ),
+                    ratio: pct,
+                });
+            }
+        }
+        OptionsTab::Controls => {
+            let sens = m.options.mouse_sensitivity.clamp(0.0, 2.0);
+            sliders.push(UiSlider {
+                rect: [px + 20.0 * u, y0, pw - 40.0 * u, 20.0 * u],
+                label: format!("Sensitivity: {}%", (sens * 100.0).round() as u32),
+                ratio: sens * 0.5,
+            });
+        }
+    }
+    sliders
+}
+
 fn draw_mc_slider(
     out: &mut Vec<UiVertex>,
-    sw: f32,
-    sh: f32,
-    rect: [f32; 4],
-    label: &str,
-    ratio: f32,
+    screen: (f32, f32),
+    slider: &UiSlider,
+    hovered: bool,
     u: f32,
+    skip_label: bool,
 ) {
-    let [x, y, w, h] = rect;
-    push_rect_px(out, sw, sh, [x, y, w, h], [0, 0, 0, 255]);
+    let (sw, sh) = screen;
+    let [x, y, w, h] = slider.rect;
+    let border = if hovered {
+        [255, 255, 255, 255]
+    } else {
+        [0, 0, 0, 255]
+    };
+    push_rect_px(out, sw, sh, [x, y, w, h], border);
     push_rect_px(
         out,
         sw,
         sh,
         [x + u, y + u, w - 2.0 * u, h - 2.0 * u],
-        [44, 44, 44, 255],
+        if hovered {
+            [56, 56, 60, 255]
+        } else {
+            [44, 44, 44, 255]
+        },
     );
     let thumb_w = 8.0 * u;
-    let clamped = ratio.clamp(0.0, 1.0);
+    let clamped = slider.ratio.clamp(0.0, 1.0);
     let tx = x + ((w - thumb_w) * clamped).floor();
-    push_rect_px(out, sw, sh, [tx, y, thumb_w, h], [0, 0, 0, 255]);
+    push_rect_px(out, sw, sh, [tx, y, thumb_w, h], border);
     push_rect_px(
         out,
         sw,
         sh,
         [tx + u, y + u, thumb_w - 2.0 * u, h - 2.0 * u],
-        [124, 124, 124, 255],
+        if hovered {
+            [144, 144, 152, 255]
+        } else {
+            [124, 124, 124, 255]
+        },
     );
     push_rect_px(
         out,
         sw,
         sh,
         [tx + u, y + u, thumb_w - 2.0 * u, u],
-        [182, 182, 182, 255],
+        [196, 196, 196, 255],
     );
     push_rect_px(
         out,
@@ -371,15 +456,21 @@ fn draw_mc_slider(
         [tx + u, y + h - 2.0 * u, thumb_w - 2.0 * u, u],
         [72, 72, 72, 255],
     );
-    push_text_centered_px(
-        out,
-        (sw, sh),
-        x + w * 0.5,
-        (y + (h - 7.0 * u) * 0.5).floor(),
-        u,
-        label,
-        [224, 224, 224, 255],
-    );
+    if !skip_label {
+        push_text_centered_px(
+            out,
+            (sw, sh),
+            x + w * 0.5,
+            (y + (h - 7.0 * u) * 0.5).floor(),
+            u,
+            &slider.label,
+            if hovered {
+                [255, 255, 160, 255]
+            } else {
+                [224, 224, 224, 255]
+            },
+        );
+    }
 }
 
 /// Clean-room blocky 3D-extruded Minecraft-style title emblem (`SOLARA`) used ONLY when no
@@ -1466,7 +1557,6 @@ pub fn build_menu_ui_vertices(sw: f32, sh: f32, m: &MenuState) -> Vec<UiVertex> 
             let pw = (310.0 * u).min(sw - 16.0 * u);
             let px = (cx - pw * 0.5).floor();
             let col_w = ((pw - 8.0 * u) * 0.5).floor();
-            let rx = px + col_w + 8.0 * u;
             push_text_centered_px(
                 &mut out,
                 (sw, sh),
@@ -1478,10 +1568,15 @@ pub fn build_menu_ui_vertices(sw: f32, sh: f32, m: &MenuState) -> Vec<UiVertex> 
             );
 
             let y0 = header_h + 14.0 * u;
+            if !m.has_real_sliders {
+                for slider in collect_menu_sliders(sw, sh, m) {
+                    let hovered = point_in_rect(m.cursor_px, slider.rect);
+                    draw_mc_slider(&mut out, (sw, sh), &slider, hovered, u, m.has_real_font);
+                }
+            }
             match tab {
                 OptionsTab::Video => {
                     let row_step = 26.0 * u;
-                    let rd_ratio = ((m.options.render_distance.clamp(2, 16) as f32) - 2.0) / 14.0;
                     push_text_px(
                         &mut out,
                         (sw, sh),
@@ -1490,16 +1585,6 @@ pub fn build_menu_ui_vertices(sw: f32, sh: f32, m: &MenuState) -> Vec<UiVertex> 
                         "Render Distance",
                         [224, 224, 224, 255],
                     );
-                    draw_mc_slider(
-                        &mut out,
-                        sw,
-                        sh,
-                        [rx + 22.0 * u, y0, col_w - 44.0 * u, 20.0 * u],
-                        &format!("{} chunks", m.options.render_distance),
-                        rd_ratio,
-                        u,
-                    );
-                    let fov_ratio = (m.options.fov_deg.clamp(50.0, 110.0) - 50.0) / 60.0;
                     push_text_px(
                         &mut out,
                         (sw, sh),
@@ -1508,52 +1593,10 @@ pub fn build_menu_ui_vertices(sw: f32, sh: f32, m: &MenuState) -> Vec<UiVertex> 
                         "FOV",
                         [224, 224, 224, 255],
                     );
-                    draw_mc_slider(
-                        &mut out,
-                        sw,
-                        sh,
-                        [rx + 22.0 * u, y0 + row_step, col_w - 44.0 * u, 20.0 * u],
-                        &format!("{:.0}", m.options.fov_deg),
-                        fov_ratio,
-                        u,
-                    );
                 }
-                OptionsTab::Audio => {
-                    let row_step = 24.0 * u;
-                    for (idx, (lbl, _k)) in AudioOptions::SLIDER_LABELS.iter().enumerate() {
-                        let col = idx % 2;
-                        let row = idx / 2;
-                        let lx = px + (col as f32) * (col_w + 8.0 * u);
-                        let ry = y0 + (row as f32) * row_step;
-                        let pct = m.options.audio.get_slider(idx);
-                        let short_lbl = format!(
-                            "{}: {}%",
-                            lbl.split_whitespace().next().unwrap_or(lbl),
-                            (pct * 100.0).round() as u32
-                        );
-                        draw_mc_slider(
-                            &mut out,
-                            sw,
-                            sh,
-                            [lx + 20.0 * u, ry, col_w - 40.0 * u, 20.0 * u],
-                            &short_lbl,
-                            pct,
-                            u,
-                        );
-                    }
-                }
+                OptionsTab::Audio => {}
                 OptionsTab::Controls => {
                     let row_step = 22.0 * u;
-                    let sens = m.options.mouse_sensitivity.clamp(0.0, 2.0);
-                    draw_mc_slider(
-                        &mut out,
-                        sw,
-                        sh,
-                        [px + 20.0 * u, y0, pw - 40.0 * u, 20.0 * u],
-                        &format!("Sensitivity: {}%", (sens * 100.0).round() as u32),
-                        sens * 0.5,
-                        u,
-                    );
                     for (idx, &action) in KeyAction::ALL.iter().enumerate() {
                         let col = idx % 2;
                         let row = idx / 2;
