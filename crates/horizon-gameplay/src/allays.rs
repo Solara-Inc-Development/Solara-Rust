@@ -122,15 +122,13 @@ pub fn tick_allays<L: AllayLevel + ?Sized>(l: &mut L) {
         if reach.intersects(e.bounds()) {
             let (item, id) = (e.clone(), p.mobs[i].id);
             let max = p.mobs[i].kind.inventory_stack_limit(&e.stack);
-            let take = p.mobs[i]
-                .extra
-                .allay
-                .as_mut()
-                .unwrap()
-                .add(e.stack.clone(), max);
+            let Some(pocket) = p.mobs[i].extra.allay.as_mut() else {
+                continue;
+            };
+            let take = pocket.add(e.stack.clone(), max);
             l.take(id, item);
             let e = &mut l.parts().dropped[j];
-            e.stack.count -= take;
+            e.stack.count = e.stack.count.saturating_sub(take);
             if e.stack.count == 0 {
                 l.discard_item(j);
             }
@@ -231,7 +229,9 @@ pub fn deliver<L: AllayLevel + ?Sized>(l: &mut L, i: usize) {
     }
     l.trigger_block_for(uuid, "minecraft:allay_drop_item_on_block", below, &stack);
     let m = &mut l.parts().mobs[i];
-    m.extra.allay.as_mut().unwrap().take(1);
+    if let Some(pocket) = m.extra.allay.as_mut() {
+        pocket.take(1);
+    }
     allay::set_pickup_cooldown(m, Some(60));
     // ItemEntity.setDefaultPickUpDelay; BehaviorUtils.throwItem sets the allay
     // as the thrower.

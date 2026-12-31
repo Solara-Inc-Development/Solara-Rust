@@ -79,7 +79,7 @@ fn entry<'a, V: Default>(map: &'a mut BTreeMap<String, V>, key: &str) -> &'a mut
 impl Stats {
     /// `PhantomSpawner.tick`'s countdown: one tick down, true when the spawner runs.
     pub fn phantom_due(&mut self) -> bool {
-        self.phantom_tick -= 1;
+        self.phantom_tick = self.phantom_tick.saturating_sub(1);
         self.phantom_tick <= 0
     }
     /// Sets the ticks until the phantom spawner runs.
@@ -88,7 +88,7 @@ impl Stats {
     }
     /// Ticks until the phantom spawner runs again, added to the countdown.
     pub fn phantom_delay(&mut self, ticks: i32) {
-        self.phantom_tick += ticks;
+        self.phantom_tick = self.phantom_tick.saturating_add(ticks);
     }
     pub fn add(&mut self, ty: &str, key: &str, n: i32) {
         self.add_recorded(ty, key, n, true);

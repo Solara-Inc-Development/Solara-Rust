@@ -429,10 +429,25 @@ impl CaseStore {
     }
 
     pub fn record_flag(&mut self, report: FlagReport<'_>) -> (u64, AlertDecision) {
+        let now_ms = if report.now_ms.is_finite() {
+            report.now_ms
+        } else {
+            0.0
+        };
+        let vl = if report.vl.is_finite() && report.vl > 0.0 {
+            report.vl
+        } else {
+            0.0
+        };
+        let confidence = if report.confidence.is_finite() {
+            report.confidence
+        } else {
+            0.0
+        };
         let family = CheckFamily::of(report.check);
         let check_bit = 1u32 << (report.check as u32);
         let ruled_out_str = report.ruled_out.summary();
-        let recommended = if report.severity == Severity::Critical && report.confidence >= 0.85 {
+        let recommended = if report.severity == Severity::Critical && confidence >= 0.85 {
             RecommendedAction::HighConfidence
         } else if report.severity >= Severity::High {
             RecommendedAction::Investigate
@@ -446,28 +461,28 @@ impl CaseStore {
             c.player_id == report.player_id
                 && c.family == family
                 && c.label.is_none()
-                && report.now_ms - c.updated_ms <= self.case_window_ms
+                && now_ms - c.updated_ms <= self.case_window_ms
         });
 
         let mut created_new_case = false;
         let case_id = if let Some(idx) = existing_idx {
             let c = &mut self.cases[idx];
-            c.updated_ms = report.now_ms;
+            c.updated_ms = now_ms;
             c.last_check = report.check.name().to_owned();
             c.last_why = report.why.to_owned();
             c.checks_mask |= check_bit;
             c.flag_count = c.flag_count.saturating_add(1);
-            c.total_vl += report.vl;
-            c.peak_vl = c.peak_vl.max(report.vl);
+            c.total_vl += vl;
+            c.peak_vl = c.peak_vl.max(vl);
             let stronger = report
                 .severity
                 .cmp(&c.severity)
-                .then_with(|| report.confidence.total_cmp(&c.confidence))
+                .then_with(|| confidence.total_cmp(&c.confidence))
                 .is_gt();
             if stronger {
                 c.check = report.check.name().to_owned();
-                c.flagged_ms = report.now_ms;
-                c.confidence = report.confidence;
+                c.flagged_ms = now_ms;
+                c.confidence = confidence;
                 c.severity = report.severity;
                 c.recommended_action = recommended;
                 c.why = report.why.to_owned();
@@ -496,18 +511,18 @@ impl CaseStore {
                 id,
                 player_id: report.player_id,
                 player_name: report.player_name.to_owned(),
-                started_ms: report.now_ms,
-                updated_ms: report.now_ms,
+                started_ms: now_ms,
+                updated_ms: now_ms,
                 family,
                 check: report.check.name().to_owned(),
                 last_check: report.check.name().to_owned(),
                 last_why: report.why.to_owned(),
                 checks_mask: check_bit,
                 flag_count: 1,
-                total_vl: report.vl,
-                peak_vl: report.vl,
-                flagged_ms: report.now_ms,
-                confidence: report.confidence,
+                total_vl: vl,
+                peak_vl: vl,
+                flagged_ms: now_ms,
+                confidence,
                 severity: report.severity,
                 recommended_action: recommended,
                 why: report.why.to_owned(),
@@ -534,7 +549,7 @@ impl CaseStore {
         }
         if self.alert_agg.len() > MAX_PROFILES * 4 {
             self.alert_agg
-                .retain(|_, a| report.now_ms - a.window_start_ms <= ALERT_AGG_WINDOW_MS);
+                .retain(|_, a| now_ms - a.window_start_ms <= ALERT_AGG_WINDOW_MS);
         }
         let prof = self
             .profiles
@@ -546,9 +561,9 @@ impl CaseStore {
             });
         prof.player_name = report.player_name.to_owned();
         prof.total_flags = prof.total_flags.saturating_add(1);
-        prof.last_flag_ms = report.now_ms;
+        prof.last_flag_ms = now_ms;
         let ci = report.check as usize;
-        prof.peak_vl_by_check[ci] = prof.peak_vl_by_check[ci].max(report.vl);
+        prof.peak_vl_by_check[ci] = prof.peak_vl_by_check[ci].max(vl);
         if created_new_case {
             prof.total_cases = prof.total_cases.saturating_add(1);
             if prof.recent_case_ids.len() >= 16 {
@@ -560,21 +575,21 @@ impl CaseStore {
         // Alert aggregation: suppress low-confidence chat noise; batch repeated alerts over 20s.
         // A flag that sends nothing leaves the window and its cooldown alone, or it would hide
         // the first alert behind it.
-        let decision = if !report.alert || report.confidence < self.alert_min_confidence {
+        let decision = if !report.alert || confidence < self.alert_min_confidence {
             AlertDecision::Suppressed
         } else {
             let agg = self.alert_agg.entry((report.player_id, ci)).or_default();
-            if report.now_ms - agg.window_start_ms > ALERT_AGG_WINDOW_MS || agg.count == 0 {
-                agg.window_start_ms = report.now_ms;
+            if now_ms - agg.window_start_ms > ALERT_AGG_WINDOW_MS || agg.count == 0 {
+                agg.window_start_ms = now_ms;
                 agg.count = 1;
-                agg.peak_vl = report.vl;
-                agg.last_sent_ms = report.now_ms;
+                agg.peak_vl = vl;
+                agg.last_sent_ms = now_ms;
                 AlertDecision::First
             } else {
                 agg.count = agg.count.saturating_add(1);
-                agg.peak_vl = agg.peak_vl.max(report.vl);
-                if report.now_ms - agg.last_sent_ms >= 5000.0 {
-                    agg.last_sent_ms = report.now_ms;
+                agg.peak_vl = agg.peak_vl.max(vl);
+                if now_ms - agg.last_sent_ms >= 5000.0 {
+                    agg.last_sent_ms = now_ms;
                     AlertDecision::Summary {
                         count: agg.count,
                         peak_vl: agg.peak_vl,
@@ -657,11 +672,12 @@ impl CaseStore {
         let idx = self.cases.iter().position(|c| c.id == id)?;
         let player_id = self.cases[idx].player_id;
         let prev_decision = self.cases[idx].label.as_ref().map(|l| l.decision);
+        let at_ms = if now_ms.is_finite() { now_ms } else { 0.0 };
         self.cases[idx].label = Some(CaseLabel {
             decision,
             moderator: moderator.to_owned(),
             note: note.to_owned(),
-            at_ms: now_ms,
+            at_ms,
         });
         if let Some(prof) = self.profiles.get_mut(&player_id)
             && prev_decision != Some(decision)
@@ -1020,5 +1036,40 @@ mod tests {
         let c = store.get_case(id).unwrap();
         assert_eq!((c.why.as_str(), c.flag_pos[0]), ("stronger", 4.0));
         assert_eq!(c.recommended_action, RecommendedAction::HighConfidence);
+    }
+
+    #[test]
+    fn non_finite_report_values_never_poison_case_totals() {
+        let mut store = CaseStore::default();
+        let (id, _) = store.record_flag(FlagReport {
+            player_id: 7,
+            player_name: "Alex",
+            check: Check::Reach,
+            now_ms: f64::NAN,
+            vl: f32::NAN,
+            confidence: f32::INFINITY,
+            severity: Severity::Low,
+            alert: true,
+            ping_ms: 0,
+            jitter_ms: 0,
+            server_tick_ms: 0.0,
+            why: "bad",
+            ruled_out: RuledOutFactors::default(),
+            data_reliability: "ok",
+            flag_pos: [0.0; 3],
+            dimension: "minecraft:overworld",
+            evidence: CheckEvidence::Generic {
+                observed: 0.0,
+                expected: 0.0,
+            },
+            samples: Vec::new(),
+        });
+        let c = store.get_case(id).unwrap();
+        assert!(c.total_vl.is_finite() && c.peak_vl.is_finite());
+        assert!(c.updated_ms.is_finite() && c.confidence.is_finite());
+        let labeled = store
+            .label_case(id, LabelDecision::Unsure, "Mod", "", f64::NAN)
+            .unwrap();
+        assert!(labeled.label.as_ref().unwrap().at_ms.is_finite());
     }
 }

@@ -139,8 +139,11 @@ impl GraceState {
         }
         let dur = cfg.duration_ms(reason);
         if dur.is_finite() && dur > 0.0 {
-            let idx = reason as usize;
-            self.until_ms[idx] = self.until_ms[idx].max(now_ms + dur);
+            let end = now_ms + dur;
+            if end.is_finite() {
+                let idx = reason as usize;
+                self.until_ms[idx] = self.until_ms[idx].max(end);
+            }
         }
     }
 
@@ -429,7 +432,13 @@ impl CircuitBreaker {
         now_ms: f64,
         cfg: &CircuitBreakerConfig,
     ) -> Option<BreakerTrip> {
-        if !cfg.enabled || !now_ms.is_finite() {
+        if !cfg.enabled
+            || !now_ms.is_finite()
+            || !cfg.window_ms.is_finite()
+            || cfg.window_ms <= 0.0
+            || !cfg.cooldown_ms.is_finite()
+            || cfg.cooldown_ms < 0.0
+        {
             return None;
         }
         let i = check as usize;
@@ -605,5 +614,27 @@ mod tests {
         }
         let trip = trip.expect("30 flags, ten from each of three players");
         assert_eq!((trip.distinct_players, trip.total_flags), (3, 30));
+    }
+
+    #[test]
+    fn non_finite_breaker_and_grace_config_are_ignored() {
+        let mut grace = GraceState::default();
+        let cfg = GraceConfig {
+            teleport_ms: f64::MAX,
+            ..GraceConfig::default()
+        };
+        grace.grant(GraceReason::Teleport, f64::MAX, &cfg);
+        assert_eq!(grace.active_for(Check::Reach, 100.0), None);
+        let mut cb = CircuitBreaker::default();
+        let bad_cb = CircuitBreakerConfig {
+            window_ms: f64::NAN,
+            ..CircuitBreakerConfig::default()
+        };
+        assert_eq!(cb.record_flag(Check::Reach, 1, 100.0, &bad_cb), None);
+        let bad_cd = CircuitBreakerConfig {
+            cooldown_ms: -5.0,
+            ..CircuitBreakerConfig::default()
+        };
+        assert_eq!(cb.record_flag(Check::Reach, 1, 100.0, &bad_cd), None);
     }
 }

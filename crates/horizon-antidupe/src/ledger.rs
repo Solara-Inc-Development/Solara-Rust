@@ -604,7 +604,9 @@ impl State {
     fn mark_missing(&mut self, tick: u64, place: &PlaceKey, ids: &HashSet<u64>) {
         if let Some(home) = self.homes.get(place) {
             for id in home.difference(ids) {
-                let entry = self.active.get_mut(id).unwrap();
+                let Some(entry) = self.active.get_mut(id) else {
+                    continue;
+                };
                 if !entry.missed() && !entry.mod_held() {
                     entry.missing_since_tick = Some(tick);
                     if entry.missed() {

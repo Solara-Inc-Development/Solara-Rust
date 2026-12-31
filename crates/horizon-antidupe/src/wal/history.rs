@@ -81,7 +81,7 @@ impl Catalogue {
     }
 
     fn refresh(&self, limits: Limits) -> io::Result<()> {
-        let _exclusive = self.readers.write().unwrap();
+        let _exclusive = crate::write_unpoison(&self.readers);
         self.refresh_locked(limits)
     }
 
@@ -102,7 +102,7 @@ impl Catalogue {
                             segment.generation
                         );
                     }
-                    total -= segment.bytes;
+                    total = total.saturating_sub(segment.bytes);
                     false
                 }
                 Err(err) => {
@@ -156,7 +156,7 @@ impl Catalogue {
                 }
             }
         }
-        *self.segments.lock().unwrap() = segments;
+        *crate::lock_unpoison(&self.segments) = segments;
         Ok(())
     }
 
@@ -390,7 +390,7 @@ type Reports = Vec<(u64, Report)>;
 type Completed = Arc<Mutex<VecDeque<(u64, Report)>>>;
 
 fn complete(out: &Completed, ticket: u64, report: Report) {
-    let mut out = out.lock().unwrap();
+    let mut out = crate::lock_unpoison(out);
     if out.len() == TRACE_QUEUE {
         out.pop_front();
     }
@@ -413,7 +413,7 @@ impl History {
             readers: Arc::default(),
         };
         // Include recoverable segments in status even if the writer is rebuilding indexes.
-        *catalogue.segments.lock().unwrap() = catalogue.list()?;
+        *crate::lock_unpoison(&catalogue.segments) = catalogue.list()?;
         let (request, requests) = mpsc::sync_channel::<Trace>(TRACE_QUEUE);
         let completed: Completed = Arc::default();
         let worker_catalogue = catalogue.clone();
@@ -427,11 +427,15 @@ impl History {
                 }) = requests.recv()
                 {
                     let (pending, ready) = &*worker_catalogue.pending;
-                    let guard = pending.lock().unwrap();
-                    drop(ready.wait_while(guard, |pending| *pending != 0).unwrap());
+                    let guard = crate::lock_unpoison(pending);
+                    drop(
+                        ready
+                            .wait_while(guard, |pending| *pending != 0)
+                            .unwrap_or_else(std::sync::PoisonError::into_inner),
+                    );
                     // Hold the pin across index selection and every parent hop.
-                    let _reader = worker_catalogue.readers.read().unwrap();
-                    let segments = worker_catalogue.segments.lock().unwrap().clone();
+                    let _reader = crate::read_unpoison(&worker_catalogue.readers);
+                    let segments = crate::lock_unpoison(&worker_catalogue.segments).clone();
                     let mut output = TraceOutput::default();
                     for child in request.children {
                         output.child(child);
@@ -486,7 +490,7 @@ impl History {
                         log::error!("maintain anti-dupe WAL history: {err}");
                     }
                     let (pending, ready) = &*catalogue.pending;
-                    let mut count = pending.lock().unwrap();
+                    let mut count = crate::lock_unpoison(pending);
                     *count = count.saturating_sub(1);
                     ready.notify_all();
                 }
@@ -501,7 +505,7 @@ impl History {
     }
 
     pub(crate) fn stats(&self) -> (usize, u64) {
-        let segments = self.catalogue.segments.lock().unwrap();
+        let segments = crate::lock_unpoison(&self.catalogue.segments);
         (
             segments.len(),
             segments.iter().map(|segment| segment.bytes).sum(),
@@ -523,7 +527,7 @@ impl History {
     }
 
     pub(crate) fn reports(&self, out: &mut Reports) {
-        out.extend(self.completed.lock().unwrap().drain(..));
+        out.extend(crate::lock_unpoison(&self.completed).drain(..));
     }
 }
 
@@ -535,7 +539,7 @@ pub(super) struct IndexWriter {
 
 impl IndexWriter {
     pub(super) fn refresh(&self) {
-        let mut pending = self.catalogue.pending.0.lock().unwrap();
+        let mut pending = crate::lock_unpoison(&self.catalogue.pending.0);
         if self
             .send
             .as_ref()
@@ -553,7 +557,7 @@ impl Drop for IndexWriter {
             && join.join().is_err()
         {
             log::error!("anti-dupe history index writer panicked");
-            *self.catalogue.pending.0.lock().unwrap() = 0;
+            *crate::lock_unpoison(&self.catalogue.pending.0) = 0;
             self.catalogue.pending.1.notify_all();
         }
     }

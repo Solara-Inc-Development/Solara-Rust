@@ -354,7 +354,17 @@ pub fn check_hitbox_ray(
     target_height: f64,
     max_miss_blocks: f64,
 ) -> Option<HitboxFoul> {
-    if !yaw_deg.is_finite() || !pitch_deg.is_finite() {
+    if !yaw_deg.is_finite()
+        || !pitch_deg.is_finite()
+        || !attacker_eye.iter().all(|v| v.is_finite())
+        || !target_pos.iter().all(|v| v.is_finite())
+        || !target_half_width.is_finite()
+        || !target_height.is_finite()
+        || !max_miss_blocks.is_finite()
+        || target_half_width < 0.0
+        || target_height < 0.0
+        || max_miss_blocks < 0.0
+    {
         return None;
     }
     let yaw = f64::from(yaw_deg).to_radians();
@@ -399,6 +409,15 @@ pub fn check_reach_with_attr(
         || !input.target_height.is_finite()
         || input.target_half_width <= 0.0
         || input.target_height <= 0.0
+        || [
+            config.creative_reach,
+            config.survival_reach,
+            config.base_margin,
+            config.latency_margin_per_100ms,
+            config.max_latency_margin,
+        ]
+        .iter()
+        .any(|v| !v.is_finite() || *v < 0.0)
     {
         return None;
     }
@@ -479,6 +498,9 @@ struct HopAt {
 impl Hop {
     /// A move to height `y` (none: only turned), claiming the ground or not, in client tick `tick`.
     pub fn moved(&mut self, y: Option<f64>, on_ground: bool, tick: u64) {
+        if y.is_some_and(|y| !y.is_finite()) {
+            return;
+        }
         let Some(y) = y.or(self.at.map(|at| at.y)) else {
             return;
         };
@@ -513,6 +535,9 @@ impl Hop {
     /// the ground they left: the hop a client makes up to have its hit called critical. Vanilla's
     /// jump rises 0.42 in its first tick, and a player who walks off an edge doesn't rise.
     pub fn faked(&self, max_hop: f64) -> Option<f64> {
+        if !max_hop.is_finite() || max_hop <= 0.0 {
+            return None;
+        }
         let at = self.at.filter(|at| at.in_air)?;
         let fell = at.y < at.ground + at.rise;
         (at.rise > 0.0 && at.rise < max_hop && fell && at.y >= at.ground).then_some(at.rise)
@@ -721,5 +746,44 @@ mod tests {
             hop.moved(Some(y), on_ground, tick as u64);
         }
         assert_eq!(hop.faked(0.2), None);
+    }
+
+    #[test]
+    fn non_finite_reach_ray_and_hop_inputs_never_panic_or_poison() {
+        let bad_reach = crate::ReachConfig {
+            max_latency_margin: -1.0,
+            ..crate::ReachConfig::default()
+        };
+        let input = ReachInput {
+            attacker_eye: [0.0, 1.62, 0.0],
+            target_pos: [0.0, 0.0, 10.0],
+            target_half_width: 0.3,
+            target_height: 1.8,
+            creative: false,
+            ping_ms: 100,
+        };
+        assert_eq!(check_reach(input, &bad_reach), None);
+        let nan_reach = crate::ReachConfig {
+            max_latency_margin: f64::NAN,
+            ..crate::ReachConfig::default()
+        };
+        assert_eq!(check_reach(input, &nan_reach), None);
+        assert_eq!(
+            check_hitbox_ray([f64::NAN, 0.0, 0.0], 0.0, 0.0, [0.0; 3], 0.3, 1.8, 0.45),
+            None
+        );
+        assert_eq!(
+            check_hitbox_ray([0.0; 3], 0.0, 0.0, [0.0; 3], 0.3, 1.8, -0.1),
+            None
+        );
+        let mut hop = Hop::default();
+        hop.moved(Some(64.0), true, 1);
+        hop.moved(Some(64.0), true, 2);
+        hop.moved(Some(f64::NAN), false, 3);
+        hop.moved(Some(64.0625), false, 4);
+        hop.moved(Some(64.0), false, 5);
+        assert_eq!(hop.faked(f64::NAN), None);
+        assert_eq!(hop.faked(-0.2), None);
+        assert_eq!(hop.faked(0.2), Some(0.0625));
     }
 }

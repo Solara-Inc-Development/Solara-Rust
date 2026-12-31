@@ -190,12 +190,13 @@ fn add_kind(dim: &'static str, id: &str, started: Instant) {
             }
             let kinds = sums.entry(dim).or_default();
             // The id is copied once, for a type's first sample in a level.
-            if !kinds.contains_key(id) {
-                kinds.insert(id.to_owned(), Cost::default());
-            }
-            let cost = kinds.get_mut(id).expect("just inserted");
-            cost.nanos += nanos;
-            cost.mob_ticks += 1;
+            let cost = if let Some(cost) = kinds.get_mut(id) {
+                cost
+            } else {
+                kinds.entry(id.to_owned()).or_default()
+            };
+            cost.nanos = cost.nanos.saturating_add(nanos);
+            cost.mob_ticks = cost.mob_ticks.saturating_add(1);
         }
     });
 }

@@ -8,6 +8,7 @@
 //!   `flag_and_temporary_restriction` (which only drops/blocks the targeted invalid action).
 //! - **Zero-allocation hot path:** fixed-size per-player state, wall-clock VL decay, observation
 //!   windows so single isolated outliers do not trigger restrictions or alerts.
+#![forbid(unsafe_code)]
 
 use std::fmt;
 
@@ -936,8 +937,10 @@ impl Player {
 
         let restrict = a.mode.allows_restrictions() && samples_met && reached(a.restrict);
         if restrict && a.restrict_duration_ms > 0 {
-            self.restricted_until[i] =
-                self.restricted_until[i].max(now + f64::from(a.restrict_duration_ms));
+            let until = now + f64::from(a.restrict_duration_ms);
+            if until.is_finite() {
+                self.restricted_until[i] = self.restricted_until[i].max(until);
+            }
         }
         let kick = config.punishment.allow_auto_kick
             && a.auto_kick

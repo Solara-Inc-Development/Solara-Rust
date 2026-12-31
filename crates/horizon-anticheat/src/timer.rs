@@ -77,6 +77,9 @@ impl Balance {
         server_tick_ms: f64,
         config: &TimerConfig,
     ) -> Option<(f64, f64)> {
+        if !self.ms.is_finite() {
+            self.ms = 0.0;
+        }
         let rate = if tick_rate.is_finite() {
             tick_rate.max(1.0)
         } else {
@@ -92,9 +95,23 @@ impl Balance {
         } else {
             50.0
         };
-        let spike_extra = (tick_ms - 50.0).min(config.tick_spike_tolerance_ms.max(0.0));
-        let effective_tol =
-            config.tolerance_ms + jitter * config.jitter_factor.max(0.0) + spike_extra;
+        let spike_cap = if config.tick_spike_tolerance_ms.is_finite() {
+            config.tick_spike_tolerance_ms.max(0.0)
+        } else {
+            0.0
+        };
+        let jitter_factor = if config.jitter_factor.is_finite() {
+            config.jitter_factor.max(0.0)
+        } else {
+            0.0
+        };
+        let tolerance_ms = if config.tolerance_ms.is_finite() {
+            config.tolerance_ms.max(0.0)
+        } else {
+            0.0
+        };
+        let spike_extra = (tick_ms - 50.0).min(spike_cap);
+        let effective_tol = tolerance_ms + jitter * jitter_factor + spike_extra;
         self.ms -= 1000.0 / f64::from(rate);
         if self.ms < -effective_tol {
             let ahead = -self.ms;
@@ -230,5 +247,24 @@ mod tests {
             assert!(b.ms.is_finite());
         }
         assert_eq!(b.tick_end(20.0, &c), None);
+    }
+
+    #[test]
+    fn non_finite_state_and_config_recover_safely() {
+        let mut b = Balance {
+            ms: f64::NAN,
+            window_ms: f64::NAN,
+        };
+        let bad = TimerConfig {
+            tolerance_ms: f64::NAN,
+            max_lag_ms: f64::NAN,
+            jitter_factor: f64::INFINITY,
+            tick_spike_tolerance_ms: -5.0,
+            ..TimerConfig::default()
+        };
+        let _ = b.tick_end_with_context(f32::NAN, f64::NAN, f64::INFINITY, &bad);
+        assert!(b.ms.is_finite());
+        b.elapse(50.0, &bad);
+        assert!(b.ms.is_finite());
     }
 }

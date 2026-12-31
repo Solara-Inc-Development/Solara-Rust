@@ -56,7 +56,7 @@ impl DigPackets {
         self.stops[self.next_stop] = self
             .start
             .filter(|&(started, _)| started == pos)
-            .map(|(_, tick)| (pos, self.client_ticks - tick));
+            .map(|(_, tick)| (pos, self.client_ticks.saturating_sub(tick)));
         self.next_stop = (self.next_stop + 1) % self.stops.len();
     }
 
@@ -78,7 +78,7 @@ impl DigPackets {
         self.held
             || self
                 .last_dig
-                .is_some_and(|tick| self.client_ticks - tick <= DIG_SWING_TICKS)
+                .is_some_and(|tick| self.client_ticks.saturating_sub(tick) <= DIG_SWING_TICKS)
     }
 
     /// The client ticks between the START and the STOP heard on `pos`, the longest when several
@@ -141,7 +141,11 @@ impl WorldTracker {
         self.on_dig_progress(pos, per_tick_progress);
         self.dig_pos = None;
         let client_ticks = client_ticks?;
-        if self.dig_best <= 0.0 || self.dig_best >= 1.0 {
+        if self.dig_best <= 0.0
+            || self.dig_best >= 1.0
+            || !cfg.fast_break_factor.is_finite()
+            || !(0.0..=1.0).contains(&cfg.fast_break_factor)
+        {
             return None;
         }
         let expected = (1.0 / f64::from(self.dig_best)).ceil();
@@ -283,5 +287,19 @@ mod tests {
             digs.tick_end();
         }
         assert!(!digs.mining(), "an instant break has no end packet");
+    }
+
+    #[test]
+    fn invalid_fast_break_factor_skips_flagging() {
+        for bad in [f64::NAN, -0.5, 1.5, f64::INFINITY] {
+            let mut wt = WorldTracker::default();
+            wt.on_dig_start(100, POS);
+            wt.on_dig_progress(POS, 0.05);
+            let cfg = WorldInteractionConfig {
+                fast_break_factor: bad,
+                ..WorldInteractionConfig::default()
+            };
+            assert_eq!(wt.on_dig_stop(101, POS, 0.05, Some(1), 20, &cfg), None);
+        }
     }
 }

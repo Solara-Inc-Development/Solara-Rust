@@ -53,6 +53,9 @@ impl Shadow {
         weight: f32,
         now: f64,
     ) -> Option<WouldKick> {
+        if !now.is_finite() {
+            return None;
+        }
         if !self.level.is_finite() || self.level < 0.0 {
             self.level = 0.0;
         }
@@ -176,5 +179,17 @@ mod tests {
             assert_eq!(s.add(&c, 1, bad, 10), None);
         }
         assert_eq!(s.add(&c, 1, 5.0, 20), None);
+    }
+
+    #[test]
+    fn non_finite_timestamp_never_poisons_shadow_window() {
+        let c = config();
+        let mut s = Shadow::default();
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(s.add_at(&c, 1, 5.0, bad), None);
+        }
+        assert!(s.at.is_finite());
+        assert!(s.recent.is_empty());
+        assert_eq!(s.add_at(&c, 1, 5.0, 100.0), None);
     }
 }

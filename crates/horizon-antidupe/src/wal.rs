@@ -171,13 +171,21 @@ impl Allocator {
                 if body.len() != 12 || body[0] != VERSION || body[11] > 1 {
                     return Err(invalid("invalid ID state"));
                 }
-                let old_instance = u16::from_le_bytes(body[1..3].try_into().unwrap());
+                let old_instance = u16::from_le_bytes(
+                    body[1..3]
+                        .try_into()
+                        .map_err(|_| invalid("invalid ID state"))?,
+                );
                 if old_instance != instance {
                     return Err(invalid(format!(
                         "antidupe.instance is {instance}, but this world uses {old_instance}; restore that setting"
                     )));
                 }
-                let bound = u64::from_le_bytes(body[3..11].try_into().unwrap());
+                let bound = u64::from_le_bytes(
+                    body[3..11]
+                        .try_into()
+                        .map_err(|_| invalid("invalid ID state"))?,
+                );
                 if bound > MAX_SEQ {
                     return Err(invalid("ID state exceeds available sequence numbers"));
                 }
@@ -217,19 +225,26 @@ impl Allocator {
             return Ok(0..0);
         }
         let count = u64::from(count);
-        let last = self.next + count - 1;
+        let last = self
+            .next
+            .checked_add(count - 1)
+            .ok_or_else(|| io::Error::other("anti-dupe ID space exhausted"))?;
         // Range<u64> cannot represent a range ending just after u64::MAX.
         let max = MAX_SEQ - u64::from(self.instance == 4095);
         if last > max {
             return Err(io::Error::other("anti-dupe ID space exhausted"));
         }
         if last > self.bound {
-            let bound = (self.next - 1 + count.max(ID_BLOCK)).min(max);
+            let bound = self
+                .next
+                .saturating_sub(1)
+                .saturating_add(count.max(ID_BLOCK))
+                .min(max);
             self.persist(bound, false)?;
             self.bound = bound;
         }
         let start = StackId::new(self.instance, self.next).raw();
-        self.next = last + 1;
+        self.next = last.saturating_add(1);
         Ok(start..start + count)
     }
 
@@ -238,7 +253,7 @@ impl Allocator {
             self.persist(seq, false)?;
             self.bound = seq;
         }
-        self.next = self.next.max(seq + 1);
+        self.next = self.next.max(seq.saturating_add(1));
         Ok(())
     }
 
@@ -321,7 +336,7 @@ impl<R: Read> Read for Hashed<R> {
         use sha2::Digest as _;
         let read = self.inner.read(buf)?;
         self.hasher.update(&buf[..read]);
-        self.len += read as u64;
+        self.len = self.len.saturating_add(read as u64);
         Ok(read)
     }
 }
@@ -384,13 +399,13 @@ pub(crate) fn start_ahead(dir: PathBuf, instance: u16) {
         .name("horizon-antidupe-read".into())
         .spawn(move || read_ahead(&read, instance))
     {
-        *AHEAD.lock().unwrap() = Some((dir, reading));
+        *crate::lock_unpoison(&AHEAD) = Some((dir, reading));
     }
 }
 
 /// What [`start_ahead`] read of `dir`, waited for.
 pub(crate) fn take_ahead(dir: &Path) -> Option<Ahead> {
-    let (_, reading) = AHEAD.lock().unwrap().take_if(|(of, _)| of == dir)?;
+    let (_, reading) = crate::lock_unpoison(&AHEAD).take_if(|(of, _)| of == dir)?;
     reading.join().ok().flatten()
 }
 
@@ -550,7 +565,7 @@ fn scan_prefix(
                 header[0]
             )));
         }
-        let size = u32::from_le_bytes(header[1..].try_into().unwrap()) as usize;
+        let size = u32::from_le_bytes([header[1], header[2], header[3], header[4]]) as usize;
         if size as u64 + 9 > remaining {
             // No frame is longer than MAX_FRAME, so nothing past one is needed: a damaged length early in
             // a large log must not hold all of it in memory.
@@ -604,10 +619,13 @@ fn scan_prefix(
 /// holds among them, must not be cut off as its tail. `rest` is the file after `header`, up to
 /// the longest frame's end.
 fn length_damaged(header: [u8; 5], rest: &[u8]) -> bool {
-    let size = u32::from_le_bytes(header[1..].try_into().unwrap());
+    let size = u32::from_le_bytes([header[1], header[2], header[3], header[4]]);
     (0..u32::BITS).any(|bit| {
         let size = (size ^ (1 << bit)) as usize;
-        let Some(crc) = rest.get(size..size + 4) else {
+        let Some(end) = size.checked_add(4) else {
+            return false;
+        };
+        let Some(crc) = rest.get(size..end) else {
             return false;
         };
         let mut hasher = crc32fast::Hasher::new();
@@ -661,9 +679,9 @@ fn read_state_file(path: &Path) -> io::Result<Vec<u8>> {
 
 fn verify_crc(bytes: &[u8]) -> io::Result<&[u8]> {
     let (data, crc) = bytes
-        .split_at_checked(bytes.len().saturating_sub(4))
-        .unwrap();
-    if crc.len() != 4 || crc32fast::hash(data).to_le_bytes() != crc {
+        .split_last_chunk::<4>()
+        .ok_or_else(|| invalid("anti-dupe storage CRC mismatch"))?;
+    if crc32fast::hash(data).to_le_bytes() != *crc {
         return Err(invalid("anti-dupe storage CRC mismatch"));
     }
     Ok(data)
@@ -784,10 +802,11 @@ fn marker_only(dir: &Path) -> io::Result<bool> {
     let generation = match fs::read(dir.join(SNAPSHOT_FILE)) {
         Ok(bytes) => {
             let data = verify_crc(&bytes)?;
-            let field = data
+            let field: [u8; 8] = data
                 .get(1..9)
+                .and_then(|s| s.try_into().ok())
                 .ok_or_else(|| invalid("anti-dupe snapshot too short"))?;
-            u64::from_le_bytes(field.try_into().unwrap())
+            u64::from_le_bytes(field)
         }
         Err(err) if err.kind() == io::ErrorKind::NotFound => 0,
         Err(err) => return Err(err),
@@ -1159,45 +1178,42 @@ impl Writer {
             "anti-dupe WAL writer is behind: about {} MiB wait for it, {records} records held back",
             bytes >> 20
         ));
-        self.health
-            .lock()
-            .unwrap()
-            .fail(&self.dir, "WAL enqueue", &err);
+        crate::lock_unpoison(&self.health).fail(&self.dir, "WAL enqueue", &err);
     }
 
     /// The longest a save held the server thread since the start, and the last checkpoint's cost.
     pub(crate) fn save_costs(&self) -> (Duration, Option<CheckpointCost>) {
-        let health = self.health.lock().unwrap();
+        let health = crate::lock_unpoison(&self.health);
         (health.save_peak, health.last_checkpoint)
     }
 
     /// The most appends queued at once since the start.
     pub(crate) fn queue_peak(&self) -> usize {
-        self.health.lock().unwrap().queue_peak
+        crate::lock_unpoison(&self.health).queue_peak
     }
 
     /// [`Queued::bytes`] of the appends queued for the writer.
     pub(crate) fn queued_bytes(&self) -> usize {
-        self.health.lock().unwrap().queued_bytes
+        crate::lock_unpoison(&self.health).queued_bytes
     }
 
     /// Counts an append in before it is sent: the writer can take it and count it out first.
     /// The count with it, for [`Self::mark_peak`] once it is sent.
     fn count_in(&self, bytes: usize) -> usize {
-        let mut health = self.health.lock().unwrap();
-        health.queued += 1;
-        health.queued_bytes += bytes;
+        let mut health = crate::lock_unpoison(&self.health);
+        health.queued = health.queued.saturating_add(1);
+        health.queued_bytes = health.queued_bytes.saturating_add(bytes);
         health.queued
     }
 
     fn count_out(&self, bytes: usize) {
-        let mut health = self.health.lock().unwrap();
+        let mut health = crate::lock_unpoison(&self.health);
         health.queued = health.queued.saturating_sub(1);
         health.queued_bytes = health.queued_bytes.saturating_sub(bytes);
     }
 
     fn mark_peak(&self, queued: usize) {
-        let mut health = self.health.lock().unwrap();
+        let mut health = crate::lock_unpoison(&self.health);
         health.queue_peak = health.queue_peak.max(queued);
     }
 
@@ -1281,7 +1297,7 @@ impl Writer {
     }
 
     pub(crate) fn wal_bytes(&self) -> u64 {
-        self.health.lock().unwrap().wal_bytes
+        crate::lock_unpoison(&self.health).wal_bytes
     }
 
     /// Applies the last checkpoint's compaction to `state` once the writer has answered, and
@@ -1442,7 +1458,7 @@ impl Writer {
     /// How long a save held the server thread: the barrier's wait and the snapshot's copy, or
     /// the ledger's whole save.
     pub(crate) fn note_save(&self, took: Duration) {
-        let mut health = self.health.lock().unwrap();
+        let mut health = crate::lock_unpoison(&self.health);
         health.save_peak = health.save_peak.max(took);
     }
 
@@ -1457,7 +1473,7 @@ impl Writer {
     ) -> io::Result<(u64, CheckpointReply, bool)> {
         let (ack, reply) = mpsc::channel();
         let (seq, needed) = {
-            let mut health = self.health.lock().unwrap();
+            let mut health = crate::lock_unpoison(&self.health);
             // After the save barrier, tests must see only this round's publication.
             #[cfg(test)]
             {
@@ -1485,7 +1501,7 @@ impl Writer {
         // they queue behind it. Cleared only once the worker had written it, the records made
         // meanwhile were refused and in no snapshot. A failed or put-off checkpoint degrades it
         // anew, also when the worker got to it before this line.
-        let mut health = self.health.lock().unwrap();
+        let mut health = crate::lock_unpoison(&self.health);
         if health.kept_degraded != seq {
             health.degraded = false;
         }
@@ -1493,11 +1509,11 @@ impl Writer {
     }
 
     pub(crate) fn is_degraded(&self) -> bool {
-        self.health.lock().unwrap().degraded
+        crate::lock_unpoison(&self.health).degraded
     }
 
     pub(crate) fn take_failures(&self) -> Vec<String> {
-        std::mem::take(&mut self.health.lock().unwrap().failures)
+        std::mem::take(&mut crate::lock_unpoison(&self.health).failures)
     }
 
     fn send(&self, work: Work) -> io::Result<()> {
@@ -1560,7 +1576,7 @@ fn run_writer(
     let mut wal_generation = generation;
     let mut snapshot_size =
         fs::metadata(dir.join(SNAPSHOT_FILE)).map_or(0, |meta| meta.len() as usize);
-    let report = |action, err: &io::Error| health.lock().unwrap().fail(&dir, action, err);
+    let report = |action, err: &io::Error| crate::lock_unpoison(&health).fail(&dir, action, err);
     let mut maintained_at = Instant::now();
     loop {
         if synced_at.elapsed() >= period {
@@ -1591,7 +1607,9 @@ fn run_writer(
                         shadow_apply(&mut shadow, &mut compaction, queued);
                     }
                 }
-                let result = if degraded || durable.is_some() && health.lock().unwrap().degraded {
+                let result = if degraded
+                    || durable.is_some() && crate::lock_unpoison(&health).degraded
+                {
                     Err(io::Error::other("anti-dupe WAL is degraded"))
                 } else {
                     batches.iter().filter(|queued| queued.compact.is_none()).try_for_each(|queued| {
@@ -1620,7 +1638,8 @@ fn run_writer(
                                 write_versioned_frame(&mut wal, BATCH_VERSION, &payload)?;
                                 dirty = true;
                             }
-                            health.lock().unwrap().wal_bytes += payload.len() as u64 + 9;
+                            let mut health = crate::lock_unpoison(&health);
+                            health.wal_bytes = health.wal_bytes.saturating_add(payload.len() as u64 + 9);
                             Ok(())
                         })
                     })
@@ -1635,7 +1654,7 @@ fn run_writer(
                 }
                 {
                     // Counted out once written: until then the batches are still in memory.
-                    let mut health = health.lock().unwrap();
+                    let mut health = crate::lock_unpoison(&health);
                     health.queued = health.queued.saturating_sub(1);
                     health.queued_bytes = health.queued_bytes.saturating_sub(bytes);
                 }
@@ -1660,7 +1679,7 @@ fn run_writer(
                     dirty = false;
                 }
                 synced_at = Instant::now();
-                let health = health.lock().unwrap();
+                let health = crate::lock_unpoison(&health);
                 let _ = ack.send(Ok(degraded
                     || health.degraded
                     || health.wal_bytes > limits.checkpoint));
@@ -1706,7 +1725,7 @@ fn run_writer(
                 // The snapshot didn't land: the writer stays degraded, the queue's clear after
                 // sending it notwithstanding.
                 let keep_degraded = |err: &io::Error| {
-                    let mut health = health.lock().unwrap();
+                    let mut health = crate::lock_unpoison(&health);
                     health.kept_degraded = seq;
                     health.fail(&dir, "checkpoint", err);
                 };
@@ -1758,7 +1777,7 @@ fn run_writer(
                                 cost.bytes >> 10
                             );
                         }
-                        health.lock().unwrap().last_checkpoint = Some(cost);
+                        crate::lock_unpoison(&health).last_checkpoint = Some(cost);
                         let bytes = file.metadata().map_or(18, |meta| meta.len());
                         let _ = std::mem::replace(&mut wal, BufWriter::new(file)).into_parts();
                         wal_generation = generation;
@@ -1766,7 +1785,7 @@ fn run_writer(
                             log::info!("anti-dupe storage at {} recovered", dir.display());
                         }
                         degraded = false;
-                        health.lock().unwrap().wal_bytes = bytes;
+                        crate::lock_unpoison(&health).wal_bytes = bytes;
                         dirty = false;
                         synced_at = Instant::now();
                         let compacted: Vec<u64> = state
@@ -2370,5 +2389,31 @@ mod provenance_format_tests {
         assert!(!history.join("1.wal").exists() && !history.join("1.idx").exists());
         assert!(history.join("2.wal").is_file() && history.join("2.idx").is_file());
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn poisoned_health_lock_recovers() {
+        let health = Arc::new(Mutex::new(WriterHealth::default()));
+        let h2 = health.clone();
+        let _ = std::thread::spawn(move || {
+            let mut g = h2.lock().unwrap();
+            g.wal_bytes = 42;
+            panic!("poison");
+        })
+        .join();
+        assert_eq!(crate::lock_unpoison(&health).wal_bytes, 42);
+    }
+
+    #[test]
+    fn verify_crc_rejects_short_inputs_without_panicking() {
+        for bad in [&[][..], &[1], &[1, 2], &[1, 2, 3]] {
+            assert!(verify_crc(bad).is_err());
+        }
+    }
+
+    #[test]
+    fn length_damaged_handles_u32_max_bit_flip_without_overflow() {
+        let header = [VERSION, 0xff, 0xff, 0xff, 0x7f];
+        assert!(!length_damaged(header, &[0; 16]));
     }
 }

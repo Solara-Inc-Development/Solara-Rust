@@ -87,6 +87,13 @@ impl ClickTracker {
     }
 
     fn judge(&self, cfg: &AutoclickerConfig) -> Option<AutoclickerFoul> {
+        if !cfg.min_clicks_per_second.is_finite()
+            || cfg.min_clicks_per_second <= 0.0
+            || !cfg.max_drift_clicks.is_finite()
+            || cfg.max_drift_clicks < 0.0
+        {
+            return None;
+        }
         let total: u32 = self.ticks.iter().map(|&n| u32::from(n)).sum();
         let per_tick = f64::from(total) / WINDOW as f64;
         let clicks_per_second = per_tick * 20.0;
@@ -106,26 +113,27 @@ impl ClickTracker {
 
     /// The spread of (clicks so far - rate * ticks so far), for the rate that makes it smallest.
     fn drift(&self, mean: f64) -> f64 {
-        // Whole numbers of 1/ONE click, which the compiler works through several at a time: the
-        // most a window holds, 200 ticks of 255 clicks, fits.
+        // Whole numbers of 1/ONE click, kept in i64 so extreme rates or windows cannot overflow.
         const ONE: f64 = 32768.0;
+        const ONE_I64: i64 = 32768;
         let (newest, oldest) = self.ticks.split_at(self.head);
-        let mut so_far = [0_i32; WINDOW];
-        let mut sum = 0;
+        let mut so_far = [0_i64; WINDOW];
+        let mut sum = 0_i64;
         for (at, &clicks) in so_far.iter_mut().zip(oldest.iter().chain(newest)) {
-            sum += i32::from(clicks) * ONE as i32;
+            sum += i64::from(clicks) * ONE_I64;
             *at = sum;
         }
         let spread = |rate: f64| {
-            let rate = (rate * ONE) as i32;
+            let rate = (rate * ONE) as i64;
             // Before the first tick both are 0.
-            let (mut low, mut high, mut even) = (0, 0, 0);
+            let (mut low, mut high, mut even) = (0_i64, 0_i64, 0_i64);
             for &sum in &so_far {
                 even += rate;
-                low = low.min(sum - even);
-                high = high.max(sum - even);
+                let diff = sum - even;
+                low = low.min(diff);
+                high = high.max(diff);
             }
-            f64::from(high - low) / ONE
+            (high - low) as f64 / ONE
         };
         // Convex in the rate, and the best one is next to the mean: narrow it down.
         let near = 3.0 / WINDOW as f64;
@@ -213,5 +221,23 @@ mod tests {
         let burst = |from: f64| (0..80).map(move |n| from + f64::from(n) * 70.0);
         // Two bursts of 5.6 s, either side of 1.2 s without a click.
         assert_eq!(flags(burst(0.0).chain(burst(6_800.0))), 0);
+    }
+
+    #[test]
+    fn non_finite_config_values_never_flag() {
+        let mut tracker = ClickTracker::default();
+        for bad in [f64::NAN, f64::INFINITY, -1.0, 0.0] {
+            let cfg = AutoclickerConfig {
+                min_clicks_per_second: bad,
+                max_drift_clicks: 10.0,
+                ..AutoclickerConfig::default()
+            };
+            for tick in 0..220 {
+                if tick % 2 == 0 {
+                    tracker.click();
+                }
+                assert_eq!(tracker.tick_end(&cfg), None);
+            }
+        }
     }
 }

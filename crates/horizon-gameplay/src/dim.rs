@@ -5,6 +5,18 @@
 static EXTRA_DIMS: std::sync::RwLock<Vec<mod_api::DimensionKey>> =
     std::sync::RwLock::new(Vec::new());
 
+fn read_extra_dims() -> std::sync::RwLockReadGuard<'static, Vec<mod_api::DimensionKey>> {
+    EXTRA_DIMS
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn write_extra_dims() -> std::sync::RwLockWriteGuard<'static, Vec<mod_api::DimensionKey>> {
+    EXTRA_DIMS
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// The extra dimensions as they were at [`Dim::snapshot_extras`], for a test to put back.
 /// Opaque, so a crate can't put a key there that a [`Dim`] variant already names.
 #[doc(hidden)]
@@ -43,7 +55,7 @@ impl Dim {
             Self::Nether => "minecraft:the_nether",
             Self::End => "minecraft:the_end",
             Self::Extra(key) => {
-                mod_api::__private::dimension_id(key).expect("the game's table made the key")
+                mod_api::__private::dimension_id(key).unwrap_or("minecraft:overworld")
             }
         }
     }
@@ -76,7 +88,7 @@ impl Dim {
     }
     /// The open world's dimension `id` past vanilla's three.
     pub fn extra(id: &str) -> Option<Self> {
-        let extra = EXTRA_DIMS.read().unwrap();
+        let extra = read_extra_dims();
         let key = extra
             .iter()
             .find(|key| mod_api::__private::dimension_id(**key) == Some(id))?;
@@ -94,7 +106,7 @@ impl Dim {
     }
     /// The open world's dimensions, in the order its server ticks them.
     pub fn all() -> Vec<Self> {
-        let extra = EXTRA_DIMS.read().unwrap();
+        let extra = read_extra_dims();
         [Self::Overworld, Self::Nether, Self::End]
             .into_iter()
             .chain(extra.iter().copied().map(Self::Extra))
@@ -103,7 +115,7 @@ impl Dim {
     /// The dimensions past vanilla's three of the world being opened. A vanilla id is skipped:
     /// it already has its own variant, and listing it here would make [`Self::all`] name its level twice.
     pub fn set_extra<'a>(ids: impl Iterator<Item = &'a str>) {
-        *EXTRA_DIMS.write().unwrap() = ids
+        *write_extra_dims() = ids
             .filter(|id| !Self::is_vanilla(id))
             .map(mod_api::__private::dimension_key)
             .collect();
@@ -112,10 +124,7 @@ impl Dim {
     /// [`Self::from_id`] finds it.
     pub fn add_extra(id: &str) {
         if !Self::exists(id) {
-            EXTRA_DIMS
-                .write()
-                .unwrap()
-                .push(mod_api::__private::dimension_key(id));
+            write_extra_dims().push(mod_api::__private::dimension_key(id));
         }
     }
     /// The dimension as mods' level handles name it.
@@ -153,24 +162,21 @@ impl Dim {
     /// For tests: the extra dimensions now, to put back with [`Self::restore_extras`].
     #[doc(hidden)]
     pub fn snapshot_extras() -> ExtraDimsSnapshot {
-        ExtraDimsSnapshot(EXTRA_DIMS.read().unwrap().clone())
+        ExtraDimsSnapshot(read_extra_dims().clone())
     }
     /// For tests: puts back the extra dimensions [`Self::snapshot_extras`] saw.
     #[doc(hidden)]
     pub fn restore_extras(snapshot: ExtraDimsSnapshot) {
-        *EXTRA_DIMS.write().unwrap() = snapshot.0;
+        *write_extra_dims() = snapshot.0;
     }
     /// For tests: holds the table of extra dimensions for writing until the result drops.
     #[doc(hidden)]
     pub fn hold_extras() -> ExtraDimsHeld {
-        ExtraDimsHeld(EXTRA_DIMS.write().unwrap())
+        ExtraDimsHeld(write_extra_dims())
     }
     /// server's level that its client left.
     pub fn remove_extra(id: &str) {
-        EXTRA_DIMS
-            .write()
-            .unwrap()
-            .retain(|key| mod_api::__private::dimension_id(*key) != Some(id));
+        write_extra_dims().retain(|key| mod_api::__private::dimension_id(*key) != Some(id));
     }
 }
 
@@ -190,5 +196,21 @@ mod tests {
             let name = horizon_core::LevelName::new(id);
             assert_eq!(Dim::from_name(name), Dim::from_id(id), "{id:?}");
         }
+    }
+
+    #[test]
+    fn poisoned_extra_dims_lock_recovers_for_readers_and_writers() {
+        let saved = Dim::snapshot_extras();
+        let _ = std::thread::spawn(|| {
+            let _guard = Dim::hold_extras();
+            panic!("poison EXTRA_DIMS");
+        })
+        .join();
+        assert!(Dim::all().len() >= 3);
+        Dim::add_extra("solara:poison_test");
+        assert!(Dim::exists("solara:poison_test"));
+        Dim::remove_extra("solara:poison_test");
+        Dim::restore_extras(saved);
+        super::EXTRA_DIMS.clear_poison();
     }
 }

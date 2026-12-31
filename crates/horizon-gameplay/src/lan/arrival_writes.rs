@@ -54,14 +54,16 @@ impl Batch {
             if batch.iter().any(|c| c.uuid == uuid) {
                 break;
             }
-            batch.push(Confirmation {
-                request: next.take().unwrap(),
-                uuid,
-                id,
-            });
+            let Some(request) = next.take() else {
+                break;
+            };
+            batch.push(Confirmation { request, uuid, id });
         }
         if batch.len() == 1 {
-            Err(batch.pop().unwrap().request)
+            match batch.pop() {
+                Some(single) => Err(single.request),
+                None => Ok(Self(batch)),
+            }
         } else {
             Ok(Self(batch))
         }
@@ -133,7 +135,11 @@ impl Prepared {
         let queue = Mutex::new(self.jobs.into_iter());
         let work = || {
             loop {
-                let Some((snapshot, done)) = queue.lock().unwrap().next() else {
+                let Some((snapshot, done)) = queue
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .next()
+                else {
                     break;
                 };
                 let _ = done.send(snapshot.write(world));
@@ -154,7 +160,9 @@ impl Prepared {
                 }
             }
             for (confirmation, name, receive) in self.replies {
-                let result = receive.recv().expect("arrival writer stopped");
+                let result = receive
+                    .recv()
+                    .unwrap_or_else(|_| Err("arrival writer stopped".to_owned()));
                 finish(Written {
                     confirmation,
                     name,
@@ -229,18 +237,19 @@ impl Written {
         log: impl FnOnce(&str, &str),
     ) {
         let placed = self.result.and_then(|()| {
-            place(
-                self.confirmation.uuid,
-                self.confirmation.id,
-                self.name.as_deref().expect("saved guest"),
-            )
+            let name = self
+                .name
+                .as_deref()
+                .ok_or_else(|| "missing guest name".to_owned())?;
+            place(self.confirmation.uuid, self.confirmation.id, name)
         });
         let reply = match placed {
             Ok(announced) => json!({ "ok": true, "placed": true, "announced": announced }),
             Err(e) => json!({ "error": e }),
         };
         let request = self.confirmation.request;
-        let args = request.line.trim().strip_prefix("player-confirm ").unwrap();
+        let trimmed = request.line.trim();
+        let args = trimmed.strip_prefix("player-confirm ").unwrap_or(trimmed);
         let (level, line) =
             arrivals::request_log("player-confirm", self.name.as_deref(), args, &reply);
         log(level, &line);

@@ -5,12 +5,18 @@ use std::collections::{HashMap, HashSet};
 
 /// Nested recipe ingredients can reference a generated class tag.
 pub fn refers_to_class(value: &Value, prefix: &str) -> bool {
-    match value {
-        Value::String(text) => text.trim_start_matches('#').starts_with(prefix),
-        Value::Array(values) => values.iter().any(|v| refers_to_class(v, prefix)),
-        Value::Object(entries) => entries.values().any(|v| refers_to_class(v, prefix)),
-        _ => false,
+    let mut stack = vec![value];
+    while let Some(current) = stack.pop() {
+        match current {
+            Value::String(text) if text.trim_start_matches('#').starts_with(prefix) => {
+                return true;
+            }
+            Value::Array(values) => stack.extend(values.iter()),
+            Value::Object(entries) => stack.extend(entries.values()),
+            _ => {}
+        }
     }
+    false
 }
 
 /// Start each class empty, including those with no blocks. State properties
@@ -28,9 +34,26 @@ pub fn add_memberships<'a>(
             continue;
         }
         for name in chain {
-            if let Some(class) = Class::from_java(name) {
-                tags.get_mut(class.tag()).unwrap().insert(block.to_owned());
+            if let Some(class) = Class::from_java(name)
+                && let Some(set) = tags.get_mut(class.tag())
+            {
+                set.insert(block.to_owned());
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refers_to_class_handles_deep_nesting_iteratively() {
+        let mut val = Value::String("#solara:leaves".into());
+        for _ in 0..512 {
+            val = Value::Array(vec![val]);
+        }
+        assert!(refers_to_class(&val, "solara:"));
+        assert!(!refers_to_class(&val, "other:"));
     }
 }

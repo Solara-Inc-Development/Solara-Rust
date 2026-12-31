@@ -31,7 +31,11 @@ pub fn resolve_levels(
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|_| format!("{block}'s property {property} isn't an integer property"))?;
             integers.sort_unstable();
-            let levels = *integers.last().unwrap();
+            let Some(&levels) = integers.last() else {
+                return Err(format!(
+                    "{block}'s property {property} must contain every integer level from 1"
+                ));
+            };
             let first = integers[0];
             if levels == 0
                 || first > 1

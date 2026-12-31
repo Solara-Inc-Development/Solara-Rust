@@ -269,7 +269,7 @@ fn last_link(path: &Path) -> io::Result<Option<(ChainLink, u64)>> {
     let len = file.metadata()?.len();
     file.seek(SeekFrom::Start(len.saturating_sub(MAX_RECORD)))?;
     let mut tail = Vec::new();
-    file.read_to_end(&mut tail)?;
+    file.take(MAX_RECORD).read_to_end(&mut tail)?;
     let Some(lines) = tail.strip_suffix(b"\n") else {
         return Ok(None);
     };
@@ -461,7 +461,10 @@ pub fn verify_chain(jsonl: &str) -> bool {
         if (link.seq, link.prev_hash) != expected {
             return false;
         }
-        expected = (link.seq + 1, link.integrity_hash);
+        let Some(next_seq) = link.seq.checked_add(1) else {
+            return false;
+        };
+        expected = (next_seq, link.integrity_hash);
     }
     true
 }

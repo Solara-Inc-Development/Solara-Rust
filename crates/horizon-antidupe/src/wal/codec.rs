@@ -30,9 +30,11 @@ macro_rules! integer {
 
         impl Decode<'_> {
             fn $ty(&mut self) -> io::Result<$ty> {
-                Ok(<$ty>::from_le_bytes(
-                    self.take(size_of::<$ty>())?.try_into().unwrap(),
-                ))
+                let bytes = self
+                    .take(size_of::<$ty>())?
+                    .try_into()
+                    .map_err(|_| invalid("truncated anti-dupe payload"))?;
+                Ok(<$ty>::from_le_bytes(bytes))
             }
         }
     };

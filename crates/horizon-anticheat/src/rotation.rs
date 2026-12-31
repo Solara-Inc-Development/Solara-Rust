@@ -94,7 +94,9 @@ impl RotationTracker {
                 max_snap = ay;
             }
             if k > 0 {
-                if y.abs() >= cfg.snap_deg as f32
+                if cfg.snap_deg.is_finite()
+                    && cfg.snap_deg > 0.0
+                    && y.abs() >= cfg.snap_deg as f32
                     && prev_yaw.abs() >= cfg.snap_deg as f32
                     && y.signum() != prev_yaw.signum()
                 {
@@ -186,5 +188,26 @@ mod tests {
             }
         }
         assert!(caught);
+    }
+
+    #[test]
+    fn non_finite_or_negative_snap_deg_never_triggers() {
+        let samples = [
+            110.0, -95.0, 125.0, -80.0, 140.0, -105.0, 90.0, -135.0, 115.0, -88.0,
+        ];
+        for bad in [f64::NAN, -1.0, 0.0, f64::INFINITY] {
+            let mut tracker = RotationTracker::default();
+            let cfg = RotationConfig {
+                snap_deg: bad,
+                ..RotationConfig::default()
+            };
+            for (i, dy) in samples.into_iter().enumerate() {
+                assert_eq!(
+                    tracker.record(dy, 0.0, i as f64 * 50.0, true, &cfg),
+                    None,
+                    "snap_deg={bad}"
+                );
+            }
+        }
     }
 }
