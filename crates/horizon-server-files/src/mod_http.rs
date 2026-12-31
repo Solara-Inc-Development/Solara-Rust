@@ -650,4 +650,36 @@ mod tests {
             UrlRefusal::HostNotAllowed
         );
     }
+
+    #[test]
+    fn host_entry_rejects_malformed_edge_cases() {
+        for bad in [
+            "",
+            ":8080",
+            "example.com:",
+            "example.com:+80",
+            "example.com:0",
+            "example.com:65536",
+            "[::1",
+            "[::1]:",
+            "[::1]extra",
+            "[not-ipv6]",
+            ".example.com",
+            "example.com.",
+            "-example.com",
+            "example.com-",
+            "a..b.com",
+            "example.com ",
+        ] {
+            assert!(
+                canonical_host_entry(bad).is_err(),
+                "expected err for {bad:?}"
+            );
+        }
+        assert_eq!(canonical_host_entry("Example.COM").unwrap(), "example.com");
+        assert_eq!(
+            canonical_host_entry("[0:0:0:0:0:0:0:1]:443").unwrap(),
+            "[::1]:443"
+        );
+    }
 }

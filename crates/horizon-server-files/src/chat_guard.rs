@@ -133,3 +133,37 @@ pub fn load(server_toml: &str, dir: &Path) -> Loaded {
         .get()
         .map_or_else(Loaded::default, |load| load(server_toml, dir))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn place_action_and_mute_activity() {
+        assert!(Place::Chat.is_chat());
+        assert!(Place::Command.is_chat());
+        assert!(!Place::Sign.is_chat());
+        assert!(!Place::Anvil.is_chat());
+        assert!(!Place::Book.is_chat());
+        assert_eq!(Place::Command.name(), "command");
+        assert_eq!(Action::Refused.name(), "refused");
+        assert_eq!(Action::Muted { until: 10 }.name(), "muted");
+        assert_eq!(Action::Banned { until: 10 }.name(), "banned");
+
+        let perm = Mute {
+            uuid: "0".into(),
+            name: "Alex".into(),
+            until: None,
+            by: None,
+            reason: None,
+        };
+        assert!(perm.active(i64::MAX));
+        let temp = Mute {
+            until: Some(100),
+            ..perm
+        };
+        assert!(temp.active(99));
+        assert!(!temp.active(100));
+        assert!(!temp.active(101));
+    }
+}

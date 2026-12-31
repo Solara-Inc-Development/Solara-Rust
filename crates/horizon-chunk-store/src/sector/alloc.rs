@@ -76,22 +76,26 @@ impl Alloc {
     }
 
     pub fn free(&mut self, mut start: u32, mut len: u32) {
-        if len == 0 {
+        if len == 0 || start >= self.end {
             return;
         }
-        // Merge with the run before and the run after.
+        // Merge with the run before and the run after without wrapping on extreme inputs.
         if let Some((&prev, &plen)) = self.by_start.range(..start).next_back()
-            && prev + plen == start
+            && prev.checked_add(plen) == Some(start)
+            && let Some(merged) = len.checked_add(plen)
         {
             self.remove(prev, plen);
             start = prev;
-            len += plen;
+            len = merged;
         }
-        if let Some(&next_len) = self.by_start.get(&(start + len)) {
-            self.remove(start + len, next_len);
-            len += next_len;
+        if let Some(end) = start.checked_add(len)
+            && let Some(&next_len) = self.by_start.get(&end)
+            && let Some(merged) = len.checked_add(next_len)
+        {
+            self.remove(end, next_len);
+            len = merged;
         }
-        if start + len >= self.end {
+        if start.checked_add(len).is_none_or(|end| end >= self.end) {
             self.end = start;
         } else {
             self.insert(start, len);
@@ -161,5 +165,17 @@ mod tests {
         a.free(8, 3);
         assert_eq!(a.end, 4);
         assert_eq!(a.holes(), 0);
+    }
+
+    #[test]
+    fn free_does_not_overflow_at_u32_max() {
+        let mut a = Alloc {
+            end: u32::MAX,
+            ..Alloc::default()
+        };
+        a.free(u32::MAX - 2, 2);
+        assert_eq!(a.end, u32::MAX - 2);
+        a.free(u32::MAX - 1, 10);
+        assert_eq!(a.end, u32::MAX - 2);
     }
 }

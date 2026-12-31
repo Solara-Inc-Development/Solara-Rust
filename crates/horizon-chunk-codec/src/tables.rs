@@ -7,7 +7,7 @@ use horizon_world::{
 use std::{
     collections::HashMap,
     io,
-    sync::{RwLock, Weak},
+    sync::{PoisonError, RwLock, Weak},
 };
 use xxhash_rust::xxh3::xxh3_64;
 
@@ -126,7 +126,9 @@ impl BlockMap {
                     .map_err(|_| invalid("block registry map property table overflow"))?,
             );
             let prop_count = reader.varint()? as usize;
-            if prop_count > (reader.0.len() / 2).min(MAX_BLOCK_PROPERTIES - properties.len()) {
+            if prop_count
+                > (reader.0.len() / 2).min(MAX_BLOCK_PROPERTIES.saturating_sub(properties.len()))
+            {
                 return Err(invalid("block registry map property count out of bounds"));
             }
             for _ in 0..prop_count {
@@ -450,19 +452,24 @@ fn wrap_map(magic: &[u8; 8], hash: u64, body: &[u8]) -> Vec<u8> {
 }
 
 fn unwrap_map<'a>(bytes: &'a [u8], magic: &[u8; 8], what: &str) -> io::Result<(u64, &'a [u8])> {
-    if bytes.len() < MAP_HEADER || bytes.len() > MAX_MAP_BYTES {
+    let (header, body) = bytes
+        .split_first_chunk::<MAP_HEADER>()
+        .ok_or_else(|| invalid(format!("invalid {what} size")))?;
+    if bytes.len() > MAX_MAP_BYTES {
         return Err(invalid(format!("invalid {what} size")));
     }
-    if &bytes[..8] != magic {
+    if &header[..8] != magic {
         return Err(invalid(format!("invalid {what} magic")));
     }
-    let version = u32::from_le_bytes(bytes[8..12].try_into().unwrap());
+    let version = u32::from_le_bytes([header[8], header[9], header[10], header[11]]);
     if version != MAP_VERSION {
         return Err(invalid(format!("unsupported {what} version {version}")));
     }
-    let hash = u64::from_le_bytes(bytes[12..20].try_into().unwrap());
-    let len = u32::from_le_bytes(bytes[20..24].try_into().unwrap()) as usize;
-    let body = &bytes[MAP_HEADER..];
+    let hash = u64::from_le_bytes([
+        header[12], header[13], header[14], header[15], header[16], header[17], header[18],
+        header[19],
+    ]);
+    let len = u32::from_le_bytes([header[20], header[21], header[22], header[23]]) as usize;
     if body.len() != len {
         return Err(invalid(format!("{what} body length mismatch")));
     }
@@ -532,14 +539,14 @@ impl TableCache {
     ) -> io::Result<TableHashes> {
         let identity = registry.state_table_identity();
         {
-            let cache = cache.read().unwrap();
+            let cache = cache.read().unwrap_or_else(PoisonError::into_inner);
             if let Some(hashes) =
                 with_mod_fluid_types(|fluids| cache.cached(&identity, biomes, fluids))
             {
                 return Ok(hashes);
             }
         }
-        let mut cache = cache.write().unwrap();
+        let mut cache = cache.write().unwrap_or_else(PoisonError::into_inner);
         with_mod_fluid_types(|fluids| cache.refresh(registry, identity, biomes, fluids))
     }
 

@@ -299,13 +299,17 @@ impl DeltaCodec {
 
     fn track(&mut self, position: (i32, i32), next: Baseline) {
         if self.entries.len() == MAX_TRACKED_POSITIONS && !self.entries.contains_key(&position) {
-            let (&evicted, _) = self
+            let evicted = self
                 .entries
                 .iter()
                 .find(|(_, entry)| entry.pending.is_none())
                 .or_else(|| self.entries.iter().next())
-                .expect("tracker is at capacity");
-            self.evicted_pending |= self.entries.remove(&evicted).unwrap().pending.is_some();
+                .map(|(&key, _)| key);
+            if let Some(evicted) = evicted
+                && let Some(entry) = self.entries.remove(&evicted)
+            {
+                self.evicted_pending |= entry.pending.is_some();
+            }
         }
         self.entries.insert(position, next);
     }

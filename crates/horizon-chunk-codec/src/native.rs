@@ -25,7 +25,7 @@ use horizon_world::{
 use std::{
     collections::HashMap,
     io,
-    sync::{Arc, RwLock},
+    sync::{Arc, PoisonError, RwLock},
 };
 
 // The high bit of a biome palette's width distinguishes 4096 block samples
@@ -141,7 +141,13 @@ impl ChunkCodec {
         registry: &BlockRegistry,
     ) -> io::Result<Arc<BlockRemap>> {
         let key = (record_hash, active_hash);
-        if let Some(hit) = self.remaps.read().unwrap().blocks.get(key) {
+        if let Some(hit) = self
+            .remaps
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .blocks
+            .get(key)
+        {
             return Ok(hit);
         }
         let Some(resolver) = &self.resolver else {
@@ -155,7 +161,7 @@ impl ChunkCodec {
         }
         let remap = map.remap_to(registry);
         let bytes = remap.bytes();
-        let mut cache = self.remaps.write().unwrap();
+        let mut cache = self.remaps.write().unwrap_or_else(PoisonError::into_inner);
         Ok(cache.blocks.keep(key, remap, bytes))
     }
 
@@ -166,7 +172,13 @@ impl ChunkCodec {
         biomes: &Biomes,
     ) -> io::Result<Arc<NameRemap>> {
         let key = (record_hash, active_hash);
-        if let Some(hit) = self.remaps.read().unwrap().biomes.get(key) {
+        if let Some(hit) = self
+            .remaps
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .biomes
+            .get(key)
+        {
             return Ok(hit);
         }
         let Some(resolver) = &self.resolver else {
@@ -180,13 +192,19 @@ impl ChunkCodec {
         }
         let remap = map.remap_biomes(biomes)?;
         let bytes = remap.bytes();
-        let mut cache = self.remaps.write().unwrap();
+        let mut cache = self.remaps.write().unwrap_or_else(PoisonError::into_inner);
         Ok(cache.biomes.keep(key, remap, bytes))
     }
 
     fn resolve_fluids(&self, record_hash: u64, active_hash: u64) -> io::Result<Arc<NameRemap>> {
         let key = (record_hash, active_hash);
-        if let Some(hit) = self.remaps.read().unwrap().fluids.get(key) {
+        if let Some(hit) = self
+            .remaps
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .fluids
+            .get(key)
+        {
             return Ok(hit);
         }
         let Some(resolver) = &self.resolver else {
@@ -200,7 +218,7 @@ impl ChunkCodec {
         }
         let remap = map.remap_fluids();
         let bytes = remap.bytes();
-        let mut cache = self.remaps.write().unwrap();
+        let mut cache = self.remaps.write().unwrap_or_else(PoisonError::into_inner);
         Ok(cache.fluids.keep(key, remap, bytes))
     }
 
@@ -787,8 +805,11 @@ impl<'a> Reader<'a> {
         if words > strategy.entries() {
             return Err(invalid("invalid native palette word count"));
         }
+        let words_bytes = words
+            .checked_mul(8)
+            .ok_or_else(|| invalid("invalid native palette word count"))?;
         let words = self
-            .take(words * 8)?
+            .take(words_bytes)?
             .as_chunks::<8>()
             .0
             .iter()

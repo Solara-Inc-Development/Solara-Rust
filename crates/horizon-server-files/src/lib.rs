@@ -1,3 +1,4 @@
+#![cfg_attr(not(windows), forbid(unsafe_code))]
 //! The dedicated server's files and settings, ported from
 //! net.minecraft.server.dedicated and net.minecraft.server.players:
 //! server.properties, eula.txt, the four user lists, usercache.json and

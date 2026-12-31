@@ -41,3 +41,26 @@ pub fn agreed(path: &Path) -> Result<bool, String> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn eula_reads_and_creates_default_file() {
+        let dir = crate::durable::scratch_dir("eula");
+        let path = dir.join("eula.txt");
+        assert!(agreed(&path).is_err());
+        assert!(path.exists());
+        assert_eq!(agreed(&path), Ok(false));
+        std::fs::write(&path, file(0, true)).unwrap();
+        assert_eq!(agreed(&path), Ok(true));
+        std::fs::write(&path, "eula=TrUe\n").unwrap();
+        assert_eq!(agreed(&path), Ok(true));
+        std::fs::write(&path, "eula=false\n").unwrap();
+        assert_eq!(agreed(&path), Ok(false));
+        std::fs::write(&path, "other=value\n").unwrap();
+        assert_eq!(agreed(&path), Ok(false));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

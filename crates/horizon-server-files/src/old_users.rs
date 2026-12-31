@@ -359,11 +359,10 @@ fn convert_players_with(
             Err(e) => return failed(format!("Could not list {}: {e}", old_dir.display())),
         };
         let file_name = entry.file_name().to_string_lossy().into_owned();
-        if file_name.to_lowercase().ends_with(".dat") {
-            let name = &file_name[..file_name.len() - ".dat".len()];
-            if !name.is_empty() {
-                names.push(name.to_owned());
-            }
+        if let Some(name) = dat_stem(&file_name)
+            && !name.is_empty()
+        {
+            names.push(name.to_owned());
         }
     }
     // The callback's `getFileNameForProfile`: the first listed name equal to
@@ -398,6 +397,19 @@ fn convert_players_with(
         )),
         Err(Stopped::Callback(e)) => failed(e),
     }
+}
+
+/// Returns the filename stem before an ASCII case-insensitive `.dat` suffix without risking
+/// UTF-8 byte-boundary slicing when lowercasing expands non-ASCII characters.
+fn dat_stem(file_name: &str) -> Option<&str> {
+    let suffix_len = ".dat".len();
+    let end = file_name.len().checked_sub(suffix_len)?;
+    file_name
+        .as_bytes()
+        .get(end..)?
+        .eq_ignore_ascii_case(b".dat")
+        .then(|| file_name.get(..end))
+        .flatten()
 }
 
 /// `OldUsersConverter.5.movePlayerFile`, the player files' callback's move,
@@ -693,5 +705,16 @@ mod tests {
             [OLD_USER_BAN_LIST, OLD_WHITE_LIST]
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dat_stem_handles_unicode_and_case_without_panicking() {
+        assert_eq!(dat_stem("Steve.dat"), Some("Steve"));
+        assert_eq!(dat_stem("Alex.DAT"), Some("Alex"));
+        assert_eq!(dat_stem(".dat"), Some(""));
+        assert_eq!(dat_stem("caf\u{00e9}.dat"), Some("caf\u{00e9}"));
+        assert_eq!(dat_stem("\u{0130}.dat"), Some("\u{0130}"));
+        assert_eq!(dat_stem("notes.txt"), None);
+        assert_eq!(dat_stem("a"), None);
     }
 }

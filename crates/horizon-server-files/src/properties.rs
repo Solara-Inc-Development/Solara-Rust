@@ -151,6 +151,9 @@ impl Entropy for SystemEntropy {
         self.next() as i64
     }
     fn next_int(&mut self, bound: u32) -> u32 {
+        if bound == 0 {
+            return 0;
+        }
         (self.next() % u64::from(bound)) as u32
     }
 }

@@ -343,14 +343,15 @@ impl Parser<'_> {
                     };
                     self.i += 1;
                     if e == 'u' {
+                        let end = self.i.checked_add(4).ok_or("bad escape")?;
                         let hex: String = self
                             .c
-                            .get(self.i..self.i + 4)
+                            .get(self.i..end)
                             .ok_or("bad escape")?
                             .iter()
                             .collect();
                         let v = u16::from_str_radix(&hex, 16).map_err(|e| e.to_string())?;
-                        self.i += 4;
+                        self.i = end;
                         units.push(v);
                         continue;
                     }
@@ -458,5 +459,37 @@ mod tests {
         assert!(parse(&ok, true).is_ok());
         assert!(parse(&deep, true).is_err());
         assert!(parse(&deep, false).is_err());
+    }
+
+    #[test]
+    fn escapes_and_malformed_inputs_never_panic() {
+        assert_eq!(
+            parse(r#""\uD83D\uDE00""#, true).unwrap(),
+            Json::String("\u{1F600}".into())
+        );
+        assert_eq!(
+            parse(r#""\uD83D""#, true).unwrap(),
+            Json::String("\u{FFFD}".into())
+        );
+        for bad in [
+            r#""\u""#,
+            r#""\u12""#,
+            r#""\u123""#,
+            r#""\uZZZZ""#,
+            r#""\x""#,
+            "\"\n\"",
+            "\"unterminated",
+            "{",
+            "[",
+            "",
+            "01",
+            "1.",
+            "1e",
+            "1e+",
+            r#"{"a":1,}"#,
+            r#"[1,]"#,
+        ] {
+            assert!(parse(bad, true).is_err(), "{bad:?}");
+        }
     }
 }

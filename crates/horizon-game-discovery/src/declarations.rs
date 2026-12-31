@@ -1,10 +1,6 @@
 //! Directory-derived game module and flat test-folder declarations.
 
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    fs,
-    path::Path,
-};
+use std::{collections::BTreeMap, fs, path::Path};
 
 use crate::module_files;
 
@@ -18,7 +14,7 @@ const NAME_HEADER: &str = "// game-module-name: ";
 /// name; `_tests` modules default to `cfg(test)`, unless their cfg header says `always`.
 pub fn declarations(game: &Path, explicit: &[&str]) -> Result<String, String> {
     let mut modules = BTreeMap::new();
-    let mut seen_names = BTreeSet::new();
+    let mut seen_names: BTreeMap<String, Vec<Option<syn::Meta>>> = BTreeMap::new();
     for entry in fs::read_dir(game).map_err(|e| e.to_string())? {
         let path = entry.map_err(|e| e.to_string())?.path();
         if path.extension().is_some_and(|ext| ext == "rs") {
@@ -45,17 +41,37 @@ pub fn declarations(game: &Path, explicit: &[&str]) -> Result<String, String> {
         }
         let roots = collect_area_roots(&path)?;
         for (name, file) in roots {
-            let (declaration_name, declaration) = render_declaration(&name, &file)?;
+            let (declaration_name, cfg_meta, declaration) = render_declaration(&name, &file)?;
             if modules.contains_key(&name) {
                 return Err(format!("duplicate game module {name}"));
             }
-            if !seen_names.insert(declaration_name.clone()) {
+            let existing = seen_names.entry(declaration_name.clone()).or_default();
+            if !existing.is_empty()
+                && !(existing.len() == 1
+                    && cfgs_are_complementary(existing[0].as_ref(), cfg_meta.as_ref()))
+            {
                 return Err(format!("duplicate game module {declaration_name}"));
             }
+            existing.push(cfg_meta);
             modules.insert(name, declaration);
         }
     }
     Ok(modules.into_values().collect())
+}
+
+/// Returns `true` when one `#[cfg(...)]` meta is the exact logical negation `not(<other>)`
+/// of the other (allowing mutually exclusive fallback pairs such as `friends.rs` / `friends_off.rs`).
+fn cfgs_are_complementary(a: Option<&syn::Meta>, b: Option<&syn::Meta>) -> bool {
+    let (Some(a), Some(b)) = (a, b) else {
+        return false;
+    };
+    let negates = |wrapper: &syn::Meta, inner: &syn::Meta| match wrapper {
+        syn::Meta::List(list) if list.path.is_ident("not") => list
+            .parse_args::<syn::Meta>()
+            .is_ok_and(|arg| quote::quote!(#arg).to_string() == quote::quote!(#inner).to_string()),
+        _ => false,
+    };
+    negates(a, b) || negates(b, a)
 }
 
 fn collect_area_roots(area: &Path) -> Result<Vec<(String, std::path::PathBuf)>, String> {
@@ -75,7 +91,10 @@ fn collect_area_roots(area: &Path) -> Result<Vec<(String, std::path::PathBuf)>, 
     Ok(roots)
 }
 
-fn render_declaration(name: &str, file: &Path) -> Result<(String, String), String> {
+fn render_declaration(
+    name: &str,
+    file: &Path,
+) -> Result<(String, Option<syn::Meta>, String), String> {
     let source = fs::read_to_string(file).map_err(|e| e.to_string())?;
     let visibility = source
         .lines()
@@ -90,15 +109,18 @@ fn render_declaration(name: &str, file: &Path) -> Result<(String, String), Strin
     let condition = source
         .lines()
         .find_map(|line| line.strip_prefix(CFG_HEADER));
-    let cfg = match condition {
-        Some("always") => String::new(),
+    let (cfg_meta, cfg) = match condition {
+        Some("always") => (None, String::new()),
         Some(condition) => {
-            syn::parse_str::<syn::Meta>(condition)
+            let meta = syn::parse_str::<syn::Meta>(condition)
                 .map_err(|e| format!("{}: invalid game module cfg: {e}", file.display()))?;
-            format!("#[cfg({condition})]\n")
+            (Some(meta), format!("#[cfg({condition})]\n"))
         }
-        None if name.ends_with("_tests") => "#[cfg(test)]\n".to_owned(),
-        None => String::new(),
+        None if name.ends_with("_tests") => (
+            syn::parse_str::<syn::Meta>("test").ok(),
+            "#[cfg(test)]\n".to_owned(),
+        ),
+        None => (None, String::new()),
     };
     let absolute = file.canonicalize().map_err(|e| e.to_string())?;
     let declaration_name = source
@@ -108,6 +130,7 @@ fn render_declaration(name: &str, file: &Path) -> Result<(String, String), Strin
     syn::parse_str::<syn::Ident>(declaration_name).map_err(|e| e.to_string())?;
     Ok((
         declaration_name.to_owned(),
+        cfg_meta,
         format!(
             "{cfg}#[path = {:?}]\n{visibility} mod {declaration_name};\n",
             absolute.to_string_lossy()

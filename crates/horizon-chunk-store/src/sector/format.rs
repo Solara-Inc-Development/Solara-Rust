@@ -56,27 +56,39 @@ impl Root {
 
     /// `None` for a copy that is empty, torn, damaged, or belongs to another region.
     pub fn decode(b: &[u8], rx: i32, rz: i32) -> Option<Self> {
-        let u32_at = |at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap());
-        let u64_at = |at: usize| u64::from_le_bytes(b[at..at + 8].try_into().unwrap());
-        if b.len() < ROOT_BYTES
-            || u32_at(0) != ROOT_MAGIC
-            || b[4] != VERSION
-            || xxh3_64(&b[..56]) != u64_at(56)
+        let raw = b.first_chunk::<ROOT_BYTES>()?;
+        let u32_at =
+            |at: usize| u32::from_le_bytes([raw[at], raw[at + 1], raw[at + 2], raw[at + 3]]);
+        let u64_at = |at: usize| {
+            u64::from_le_bytes([
+                raw[at],
+                raw[at + 1],
+                raw[at + 2],
+                raw[at + 3],
+                raw[at + 4],
+                raw[at + 5],
+                raw[at + 6],
+                raw[at + 7],
+            ])
+        };
+        if u32_at(0) != ROOT_MAGIC
+            || raw[4] != VERSION
+            || xxh3_64(&raw[..56]) != u64_at(56)
             || u32_at(8) as i32 != rx
             || u32_at(12) as i32 != rz
-            || !(8..=16).contains(&b[5])
+            || !(8..=16).contains(&raw[5])
         {
             return None;
         }
         Some(Self {
             seq: u64_at(16),
             flush: u64_at(24),
-            unit_shift: b[5],
+            unit_shift: raw[5],
             index_unit: u32_at(32),
             index_len: u32_at(36),
             index_hash: u64_at(40),
             committed: u64_at(48),
-            refused: b[6] == 1,
+            refused: raw[6] == 1,
         })
     }
 
@@ -134,8 +146,18 @@ pub fn encode_index(tables: &[(u8, Vec<(u64, u64)>)]) -> Vec<u8> {
 pub type Tables = Vec<(u8, Vec<(u64, u64)>)>;
 
 pub fn decode_index(b: &[u8]) -> Option<Tables> {
-    let u32_at = |at: usize| Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().unwrap()));
-    let u64_at = |at: usize| Some(u64::from_le_bytes(b.get(at..at + 8)?.try_into().unwrap()));
+    let u32_at = |at: usize| {
+        let end = at.checked_add(4)?;
+        let s = b.get(at..end)?;
+        Some(u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
+    };
+    let u64_at = |at: usize| {
+        let end = at.checked_add(8)?;
+        let s = b.get(at..end)?;
+        Some(u64::from_le_bytes([
+            s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7],
+        ]))
+    };
     if u32_at(0)? != INDEX_MAGIC {
         return None;
     }
@@ -193,6 +215,8 @@ fn sparse_indexes_reject_duplicate_slots_and_duplicate_kinds() {
     index[4] = 2;
     index.extend_from_slice(table);
     assert!(decode_index(&index).is_none());
+    assert!(Root::decode(&[], 0, 0).is_none());
+    assert!(Commit::decode(&[]).is_none());
 }
 
 pub fn index_hash(bytes: &[u8], rx: i32, rz: i32) -> u64 {
@@ -230,18 +254,22 @@ impl Commit {
         b
     }
     pub fn decode(b: &[u8]) -> Option<Self> {
-        if b.len() < COMMIT_BYTES
-            || u32::from_le_bytes(b[0..4].try_into().unwrap()) != COMMIT_MAGIC
-            || b[4] != VERSION
-            || b[5] > 1
-            || xxh3_64(&b[..32]) != u64::from_le_bytes(b[32..40].try_into().unwrap())
-        {
+        let raw = b.first_chunk::<COMMIT_BYTES>()?;
+        let magic = u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]);
+        let sum = u64::from_le_bytes([
+            raw[32], raw[33], raw[34], raw[35], raw[36], raw[37], raw[38], raw[39],
+        ]);
+        if magic != COMMIT_MAGIC || raw[4] != VERSION || raw[5] > 1 || xxh3_64(&raw[..32]) != sum {
             return None;
         }
         Some(Self {
-            w: u64::from_le_bytes(b[8..16].try_into().unwrap()),
-            committed: u64::from_le_bytes(b[16..24].try_into().unwrap()),
-            clean: b[5] == 1,
+            w: u64::from_le_bytes([
+                raw[8], raw[9], raw[10], raw[11], raw[12], raw[13], raw[14], raw[15],
+            ]),
+            committed: u64::from_le_bytes([
+                raw[16], raw[17], raw[18], raw[19], raw[20], raw[21], raw[22], raw[23],
+            ]),
+            clean: raw[5] == 1,
         })
     }
     pub fn offset(&self) -> u64 {

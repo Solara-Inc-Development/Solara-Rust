@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 #![doc = include_str!("../format.md")]
 
 use horizon_core::nbt::{self, Limits, NamedTag};
@@ -301,5 +302,16 @@ mod solara_codec_tests {
         }
         assert!(read_tag(&[]).is_err());
         assert!(read_tag(&[0x23, 0x00]).is_err());
+
+        // Unknown format byte with valid XXH3-64 checksum must fail cleanly.
+        let mut unknown = vec![0x99u8, 0x00];
+        unknown.extend_from_slice(&xxh3_64(&unknown).to_le_bytes());
+        assert!(read_tag(&unknown).is_err());
+
+        // LZ4 record with declared uncompressed size > MAX_BYTES must fail cleanly.
+        let mut bad_lz4 = vec![NBT_LZ4];
+        bad_lz4.extend_from_slice(&((MAX_BYTES as u32) + 1).to_le_bytes());
+        bad_lz4.extend_from_slice(&xxh3_64(&bad_lz4).to_le_bytes());
+        assert!(read_tag(&bad_lz4).is_err());
     }
 }

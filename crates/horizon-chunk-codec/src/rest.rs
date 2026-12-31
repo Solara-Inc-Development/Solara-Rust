@@ -233,4 +233,37 @@ mod tests {
             assert_eq!(decoded, tag);
         }
     }
+
+    #[test]
+    fn malformed_headers_and_varints_are_rejected() {
+        use super::*;
+        assert!(Header::split(&[]).is_err());
+        assert!(Header::split(&[VERSION + 1; 64]).is_err());
+        let mut bad_flags = vec![VERSION, 0x04];
+        bad_flags.resize(64, 0);
+        assert!(Header::split(&bad_flags).is_err());
+
+        // Non-canonical varint (trailing 0x00 in multi-byte form) & overflow (> 5 bytes / > 0x0f).
+        assert!(Reader(&[0x80, 0x00]).varint().is_err());
+        assert!(Reader(&[0x80, 0x80, 0x80, 0x80, 0x10]).varint().is_err());
+        assert!(Reader(&[0x80]).varint().is_err());
+        assert_eq!(Reader(&[0x00]).varint().unwrap(), 0);
+        assert_eq!(
+            Reader(&[0xFF, 0xFF, 0xFF, 0xFF, 0x0F]).varint().unwrap(),
+            u32::MAX
+        );
+
+        // Delta with unused high mask bit set must be rejected.
+        let mut delta = vec![VERSION, FLAG_DELTA];
+        delta.extend_from_slice(&0i32.to_le_bytes()); // x
+        delta.extend_from_slice(&0i32.to_le_bytes()); // z
+        delta.extend_from_slice(&1u32.to_le_bytes()); // states
+        delta.extend_from_slice(&1u64.to_le_bytes()); // stamp != 0
+        delta.extend_from_slice(&54u32.to_le_bytes()); // tail_at
+        delta.extend_from_slice(&0i16.to_le_bytes()); // first
+        delta.push(1); // count = 1 -> only bit 0 allowed
+        delta.extend_from_slice(&[0u8; 24]); // 3 hashes
+        delta.push(0x02); // unused bit 1 set
+        assert!(Header::split(&delta).is_err());
+    }
 }

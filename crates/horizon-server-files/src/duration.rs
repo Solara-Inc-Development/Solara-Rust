@@ -25,3 +25,22 @@ pub fn now_millis() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as i64)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn duration_text_handles_boundaries_without_overflow() {
+        assert_eq!(duration_text(0), "0 minutes");
+        assert_eq!(duration_text(1), "1 minute");
+        assert_eq!(duration_text(MINUTE), "1 minute");
+        assert_eq!(duration_text(MINUTE + 1), "2 minutes");
+        assert_eq!(duration_text(60 * MINUTE), "60 minutes");
+        assert_eq!(duration_text(60 * MINUTE + 1), "2 hours");
+        assert_eq!(duration_text(48 * 60 * MINUTE), "48 hours");
+        assert_eq!(duration_text(48 * 60 * MINUTE + 1), "3 days");
+        assert!(duration_text(MAX_DURATION).ends_with(" days"));
+        assert!(duration_text(i64::MAX).ends_with(" days"));
+    }
+}

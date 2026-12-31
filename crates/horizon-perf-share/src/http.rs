@@ -46,6 +46,15 @@ pub(crate) fn read_bounded(reader: impl Read) -> Result<Vec<u8>, String> {
     read_bounded_with_limit(reader, MAX_BYTES)
 }
 
+fn limit_exceeded_message(limit: u64) -> String {
+    const MIB: u64 = 1024 * 1024;
+    if limit > 0 && limit.is_multiple_of(MIB) {
+        format!("the capture exceeds {} MiB", limit / MIB)
+    } else {
+        format!("the capture exceeds {limit} bytes")
+    }
+}
+
 /// Reads at most `limit` bytes from `reader`, returning an error if the stream exceeds `limit`.
 pub(crate) fn read_bounded_with_limit(reader: impl Read, limit: u64) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
@@ -54,7 +63,7 @@ pub(crate) fn read_bounded_with_limit(reader: impl Read, limit: u64) -> Result<V
         .read_to_end(&mut bytes)
         .map_err(|e| e.to_string())?;
     if bytes.len() as u64 > limit {
-        return Err("the capture exceeds 64 MiB".into());
+        return Err(limit_exceeded_message(limit));
     }
     Ok(bytes)
 }
@@ -66,7 +75,7 @@ pub(crate) fn read_bounded_file(path: &std::path::Path) -> Result<Vec<u8>, Strin
         && meta.is_file()
         && meta.len() > MAX_BYTES
     {
-        return Err("the capture exceeds 64 MiB".into());
+        return Err(limit_exceeded_message(MAX_BYTES));
     }
     read_bounded(file)
 }
@@ -122,6 +131,12 @@ mod tests {
         let exact = b"12345".as_slice();
         assert_eq!(read_bounded_with_limit(exact, 5).unwrap(), exact);
         let over = b"123456".as_slice();
-        assert!(read_bounded_with_limit(over, 5).is_err());
+        let err = read_bounded_with_limit(over, 5).unwrap_err();
+        assert_eq!(err, "the capture exceeds 5 bytes");
+        assert_eq!(
+            limit_exceeded_message(MAX_BYTES),
+            "the capture exceeds 64 MiB"
+        );
+        assert_eq!(limit_exceeded_message(0), "the capture exceeds 0 bytes");
     }
 }

@@ -249,6 +249,37 @@ mod tests {
     }
 
     #[test]
+    fn declarations_allow_complementary_cfg_pair_and_reject_third() {
+        let dir = TempDir::new("engine-discovery-cfg-pair");
+        let root = &dir.0;
+        let area = root.join("network");
+        fs::create_dir_all(&area).unwrap();
+        fs::write(area.join(".game-area"), "").unwrap();
+        fs::write(
+            area.join("friends.rs"),
+            "// game-module-cfg: feature = \"friends\"\n",
+        )
+        .unwrap();
+        fs::write(
+            area.join("friends_off.rs"),
+            "// game-module-cfg: not(feature = \"friends\")\n// game-module-name: friends\n",
+        )
+        .unwrap();
+        let code = declarations(root, &[]).unwrap();
+        assert!(code.contains("#[cfg(feature = \"friends\")]"));
+        assert!(code.contains("#[cfg(not(feature = \"friends\"))]"));
+        assert_eq!(code.matches("mod friends;").count(), 2);
+
+        fs::write(
+            area.join("friends_third.rs"),
+            "// game-module-cfg: feature = \"friends\"\n// game-module-name: friends\n",
+        )
+        .unwrap();
+        let error = declarations(root, &[]).unwrap_err();
+        assert!(error.contains("duplicate game module friends"), "{error}");
+    }
+
+    #[test]
     fn folder_modules_declare_each_file_in_name_order_and_refuse_what_they_cannot_declare() {
         let dir = TempDir::new("folder-modules");
         let root = &dir.0;

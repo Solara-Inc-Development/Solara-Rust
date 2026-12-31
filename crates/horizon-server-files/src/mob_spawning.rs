@@ -111,3 +111,38 @@ pub fn check_despawn_ranges(soft: Option<u32>, hard: Option<u32>) -> Result<(), 
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spawn_limits_and_despawn_ranges_validate_bounds() {
+        let def = SpawnLimitsConfig::default();
+        assert!(def.is_default());
+        assert!(def.check().is_ok());
+
+        let zero = SpawnLimitsConfig {
+            monster: Some(0),
+            water_ambient: Some(MAX_SPAWN_LIMIT),
+            ..Default::default()
+        };
+        assert!(!zero.is_default());
+        assert!(zero.check().is_ok());
+
+        let over = SpawnLimitsConfig {
+            creature: Some(MAX_SPAWN_LIMIT + 1),
+            ..Default::default()
+        };
+        assert!(over.check().is_err());
+
+        assert!(check_despawn_ranges(None, None).is_ok());
+        assert!(check_despawn_ranges(Some(1), Some(VANILLA_DESPAWN_HARD)).is_ok());
+        assert!(check_despawn_ranges(Some(0), None).is_err());
+        assert!(check_despawn_ranges(None, Some(0)).is_err());
+        assert!(check_despawn_ranges(None, Some(VANILLA_DESPAWN_HARD + 1)).is_err());
+        assert!(check_despawn_ranges(Some(64), Some(64)).is_err());
+        assert!(check_despawn_ranges(Some(128), None).is_err());
+        assert!(check_despawn_ranges(None, Some(32)).is_err());
+    }
+}
