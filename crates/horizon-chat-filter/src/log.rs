@@ -48,9 +48,13 @@ pub fn log_line(
     )
 }
 
+pub(crate) fn parent_dir_to_create(path: &Path) -> Option<&Path> {
+    path.parent().filter(|p| !p.as_os_str().is_empty())
+}
+
 /// Appends `line` to `path`, creating parent directories if needed.
 pub fn append_log(path: &Path, line: &str) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
+    if let Some(parent) = parent_dir_to_create(path) {
         std::fs::create_dir_all(parent)?;
     }
     let mut file = std::fs::OpenOptions::new()

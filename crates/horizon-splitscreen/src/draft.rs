@@ -23,7 +23,7 @@ pub struct Monitor {
 impl Monitor {
     /// Monitor rectangle in desktop placement coordinates (`[x, y, width, height]`).
     pub fn desktop(&self) -> [f64; 4] {
-        let divisor = if cfg!(target_os = "macos") {
+        let divisor = if cfg!(target_os = "macos") && self.scale.is_finite() && self.scale > 0.0 {
             self.scale
         } else {
             1.0
@@ -249,7 +249,11 @@ impl Draft {
         let assigned: Vec<usize> = self
             .players
             .iter()
-            .map(|&n| find_idx(n).filter(|&i| rects[i].is_some()).unwrap_or(win1))
+            .map(|&n| {
+                find_idx(n)
+                    .filter(|&i| rects.get(i).is_some_and(Option::is_some))
+                    .unwrap_or(win1)
+            })
             .collect();
         let sizes: Vec<PhysicalSize<u32>> = rects
             .iter()

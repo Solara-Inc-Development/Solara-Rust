@@ -159,7 +159,7 @@ impl Guard {
         if now > state.expires_at {
             state.count = 0;
         }
-        state.count += 1;
+        state.count = state.count.saturating_add(1);
         state.expires_at = now + window_ms;
         let hit = state.count;
 
@@ -325,5 +325,9 @@ pub(crate) fn format_uuid(value: u128) -> String {
 }
 
 fn parse_uuid(text: &str) -> Option<u128> {
-    u128::from_str_radix(&text.replace('-', ""), 16).ok()
+    let hex = text.replace('-', "");
+    if hex.len() != 32 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    u128::from_str_radix(&hex, 16).ok()
 }

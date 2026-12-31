@@ -316,4 +316,29 @@ mod tests {
         assert_eq!(area, 3840 * 2160);
         assert!(views[1..].iter().all(|v| v.0 == 1));
     }
+
+    #[test]
+    fn huge_window_dimensions_do_not_overflow_and_empty_windows_do_not_panic() {
+        let views = place(&[0, 0, 0], &[size(u32::MAX, u32::MAX)], 0, 2);
+        assert_eq!(views.len(), 3);
+        assert!(views.iter().all(|v| v.2.width > 0 && v.2.height > 0));
+
+        let empty = Draft {
+            windows: Vec::new(),
+            players: vec![1],
+            two: 0,
+            three: 0,
+            order: Vec::new(),
+        };
+        assert_eq!(empty.preview(&[], "Built-in").len(), 1);
+
+        let zero_scale = Monitor {
+            name: "Bad".into(),
+            at: [10, 20],
+            size: [1920, 1080],
+            scale: 0.0,
+        };
+        let d = zero_scale.desktop();
+        assert!(d.iter().all(|v| v.is_finite()));
+    }
 }

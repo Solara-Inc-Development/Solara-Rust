@@ -449,6 +449,37 @@ fn the_longest_allowed_prefix_decides_what_is_left_to_scan() {
 }
 
 #[test]
+fn parse_uuid_rejects_malformed_strings_and_append_log_skips_empty_parent() {
+    assert_eq!(
+        crate::log::parent_dir_to_create(Path::new("chat-filter.log")),
+        None
+    );
+    assert_eq!(
+        crate::log::parent_dir_to_create(Path::new("logs/chat-filter.log")),
+        Some(Path::new("logs"))
+    );
+
+    let dir = std::env::temp_dir().join(format!("solara-chat-filter-uuid-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mutes_path = dir.join(MUTES_FILE);
+    std::fs::write(
+        &mutes_path,
+        r#"{"mutes":[
+            {"uuid":"+1","name":"Plus","until":null},
+            {"uuid":"abc","name":"Short","until":null},
+            {"uuid":"---123---","name":"Dashes","until":null},
+            {"uuid":"00000000-0000-0000-0000-000000000009","name":"Valid","until":null}
+        ]}"#,
+    )
+    .unwrap();
+    let g = Guard::new(Config::default(), Filter::new(""), Some(mutes_path));
+    assert_eq!(g.mutes(NOW).len(), 1);
+    assert_eq!(g.muted(9, NOW).unwrap().name, "Valid");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn overlapping_allowed_prefixes_cost_one_scan() {
     // Many overlapping prefixes at the start of a long word each leave a scan of the rest.
     let f = Filter::new("!a*\n!ab*\n!aba*\n!abab*\nzz");

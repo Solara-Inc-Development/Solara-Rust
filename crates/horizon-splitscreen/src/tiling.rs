@@ -87,12 +87,8 @@ pub fn place(windows: &[usize], sizes: &[PhysicalSize<u32>], two: u8, three: u8)
 }
 
 fn frac(w: u32, h: u32, x0: u32, x1: u32, y0: u32, y1: u32, denom: u32) -> [u32; 4] {
-    [
-        w * x0 / denom,
-        w * x1 / denom,
-        h * y0 / denom,
-        h * y1 / denom,
-    ]
+    let scale = |dim: u32, num: u32| (u64::from(dim) * u64::from(num) / u64::from(denom)) as u32;
+    [scale(w, x0), scale(w, x1), scale(h, y0), scale(h, y1)]
 }
 
 fn split_cell(group_size: usize, slot: u32, w: u32, h: u32, two: u8, three: u8) -> [u32; 4] {
