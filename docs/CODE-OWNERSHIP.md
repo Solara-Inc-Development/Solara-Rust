@@ -41,11 +41,18 @@ These 5 small leaf crates were decomposed and rewritten in-tree with `#![forbid(
 | `horizon-modrinth` | `src/lib.rs`, `src/url.rs`, `src/parse.rs` | `serde_json` | 8 unit |
 | `horizon-splitscreen` | `src/lib.rs`, `src/tiling.rs`, `src/draft.rs`, `src/split_layout.rs`, `src/split_map.rs` | `winit` | 26 unit (`18` layout + `8` map) |
 
-## Remaining Queue (80 Crates — Still Horizon-Derived Underneath)
+## Wave 3 — Modular In-Tree Rewrites (2 Leaf Crates)
 
-1. **Wave 3 — Remaining Small Leaf & Platform Crates:** `horizon-game-discovery`, `horizon-pvp-hud`, `horizon-chat-filter`, `horizon-narrator`, `horizon-hdr`, `horizon-perf-share`, `horizon-gamecontroller`, `horizon-official`, `horizon-game`.
-2. **Wave 4 — Server Files, Protocol & Core Primitives (candidate reuse from `solara-rust-legacy` `v0.1.5`):** `horizon-server-files`, `horizon-command`, `horizon-chunk-codec`, `horizon-chunk-store`, `horizon-protocol`.
-3. **Wave 5 — Worldgen, Gameplay, Simulation & Dedicated Server:** `horizon-world`, `horizon-gameplay`, `horizon-server`, `horizon-anticheat`, `horizon-antidupe`.
-4. **Wave 6 — Renderer, Shaders, Modding Runtime & Client Monolith:** `horizon-client-render`, `horizon-shaders`, `horizon-mod-*`, `horizon-client` (`~1.90M` LOC — requires true multi-crate decomposition into `solara-entity`, `solara-client-net`, `solara-client-lan`, `solara-client-ui`, `solara-client-app`).
+| Crate | Modules | Deps | Tests Passed |
+| --- | --- | --- | --- |
+| `horizon-chat-filter` | `src/lib.rs`, `src/config.rs`, `src/filter.rs`, `src/guard.rs`, `src/log.rs`, `src/normalise.rs` | `horizon-server-files`, `serde`, `serde_json`, `toml` | 25 unit + `normalise_invariants.rs` |
+| `horizon-pvp-hud` | `src/lib.rs`, `src/widgets.rs`, `src/metrics.rs`, `src/layout.rs`, `src/pvp_hud.rs` | `horizon-client-core` | 13 unit |
+
+## Remaining Queue (78 Crates — Still Horizon-Derived Underneath)
+
+1. **Wave 4 — Remaining Small Leaf & Platform Crates:** `horizon-game-discovery`, `horizon-narrator`, `horizon-hdr`, `horizon-perf-share`, `horizon-gamecontroller`, `horizon-official`, `horizon-game`.
+2. **Wave 5 — Server Files, Protocol & Core Primitives (candidate reuse from `solara-rust-legacy` `v0.1.5`):** `horizon-server-files`, `horizon-command`, `horizon-chunk-codec`, `horizon-chunk-store`, `horizon-protocol`.
+3. **Wave 6 — Worldgen, Gameplay, Simulation & Dedicated Server:** `horizon-world`, `horizon-gameplay`, `horizon-server`, `horizon-anticheat`, `horizon-antidupe`.
+4. **Wave 7 — Renderer, Shaders, Modding Runtime & Client Monolith:** `horizon-client-render`, `horizon-shaders`, `horizon-mod-*`, `horizon-client` (`~1.90M` LOC — requires true multi-crate decomposition into `solara-entity`, `solara-client-net`, `solara-client-lan`, `solara-client-ui`, `solara-client-app`).
 5. **Vanilla-First Default (`horizon-extras`):** Horizon's optional addons/extras (cosmetics, emotes, Play with Friends, Horizon Settings & Mods pages) are gated by the `horizon-extras` Cargo feature (see [`forking.md`](forking.md)). Removing `"horizon-extras"` from default builds yields a pure vanilla-look client (`--no-default-features --features audio,controllers`).
 6. **Legal Clean-Room Option:** If the goal is dropping `LGPL-3.0-or-later` completely rather than maintaining a Solara fork, build from a fresh specification-only repository reusing `solara-rust-legacy` (`v0.1.5`) and verified spec docs without reading Horizon implementation files.
