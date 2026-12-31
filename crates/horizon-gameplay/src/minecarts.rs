@@ -933,8 +933,14 @@ impl Minecart {
             Some(Tag::Short(v)) => f64::from(*v),
             Some(Tag::Int(v)) => f64::from(*v),
             Some(Tag::Long(v)) => *v as f64,
-            Some(Tag::Float(v)) => f64::from(f32::from_bits(*v)),
-            Some(Tag::Double(v)) => f64::from_bits(*v),
+            Some(Tag::Float(v)) => {
+                let value = f64::from(f32::from_bits(*v));
+                if value.is_finite() { value } else { 0.0 }
+            }
+            Some(Tag::Double(v)) => {
+                let value = f64::from_bits(*v);
+                if value.is_finite() { value } else { 0.0 }
+            }
             _ => 0.0,
         };
         // Entity.load: OnGround and fall_distance, as saved.
@@ -961,8 +967,14 @@ impl Minecart {
         if kind == CartKind::Tnt {
             // MinecartTNT.readAdditionalSaveData: getFloatOr, kept to 0..128.
             let float = |k: &str, default: f32| match tag.get(k) {
-                Some(Tag::Float(v)) => f32::from_bits(*v),
-                Some(Tag::Double(v)) => f64::from_bits(*v) as f32,
+                Some(Tag::Float(v)) => {
+                    let value = f32::from_bits(*v);
+                    if value.is_finite() { value } else { default }
+                }
+                Some(Tag::Double(v)) => {
+                    let value = f64::from_bits(*v) as f32;
+                    if value.is_finite() { value } else { default }
+                }
                 Some(Tag::Long(v)) => *v as f32,
                 Some(other) => {
                     horizon_client::nbt_path::int_value(other).map_or(default, |v| v as f32)
@@ -1064,5 +1076,36 @@ mod horizontal_speed_tests {
             (x * x + z * z).sqrt().to_bits()
         );
         assert_eq!(cart.horizontal(), 1.5538481772378294);
+    }
+
+    #[test]
+    fn non_finite_nbt_push_and_tnt_floats_fall_back_safely() {
+        use horizon_core::nbt::Tag;
+        let tag = Tag::compound([
+            (
+                "Pos",
+                Tag::List(vec![
+                    Tag::Double(0.0_f64.to_bits()),
+                    Tag::Double(64.0_f64.to_bits()),
+                    Tag::Double(0.0_f64.to_bits()),
+                ]),
+            ),
+            ("PushX", Tag::Double(f64::NAN.to_bits())),
+            ("PushZ", Tag::Double(f64::INFINITY.to_bits())),
+            ("explosion_power", Tag::Float(f32::NAN.to_bits())),
+            (
+                "explosion_speed_factor",
+                Tag::Float(f32::NEG_INFINITY.to_bits()),
+            ),
+        ]);
+        let mut cart = Minecart::new(1, CartKind::Tnt, Vec3::ZERO);
+        assert!(cart.load(&tag).is_some());
+        assert_eq!(cart.push.x, 0.0);
+        assert_eq!(cart.push.z, 0.0);
+        assert_eq!(cart.explosion_power, super::DEFAULT_EXPLOSION_POWER);
+        assert_eq!(
+            cart.explosion_speed_factor,
+            super::DEFAULT_EXPLOSION_SPEED_FACTOR
+        );
     }
 }

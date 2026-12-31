@@ -10,6 +10,9 @@
 use crate::BlatantConfig;
 use std::collections::VecDeque;
 
+/// Hard cap on `BlatantConfig::shadow_ticks` so untrusted configs cannot allocate unboundedly.
+pub(crate) const MAX_SHADOW_TICKS: u32 = 100_000;
+
 /// A player's shadow score.
 #[derive(Clone, Debug, Default)]
 pub struct Shadow {
@@ -76,14 +79,16 @@ impl Shadow {
         while self.recent.front().is_some_and(|&t| now - t >= window) {
             self.recent.pop_front();
         }
-        let kept = config.shadow_ticks as usize;
+        let kept = config.shadow_ticks.min(MAX_SHADOW_TICKS) as usize;
         for _ in 0..(ticks as usize).min(kept) {
             self.recent.push_back(now);
         }
         while self.recent.len() > kept {
             self.recent.pop_front();
         }
-        let by_level = config.shadow_kick > 0.0 && self.level >= config.shadow_kick;
+        let by_level = config.shadow_kick.is_finite()
+            && config.shadow_kick > 0.0
+            && self.level >= config.shadow_kick;
         let by_count = kept > 0 && self.recent.len() >= kept;
         if !(by_level || by_count) {
             return None;
@@ -191,5 +196,22 @@ mod tests {
         assert!(s.at.is_finite());
         assert!(s.recent.is_empty());
         assert_eq!(s.add_at(&c, 1, 5.0, 100.0), None);
+    }
+
+    #[test]
+    fn excessive_shadow_ticks_is_capped() {
+        let c = BlatantConfig {
+            shadow_ticks: u32::MAX,
+            shadow_kick: 0.0,
+            shadow_decay: 0.0,
+            shadow_window_s: 600,
+            ..BlatantConfig::default()
+        };
+        let mut s = Shadow::default();
+        let kick = s
+            .add_at(&c, u32::MAX, 0.0, 100.0)
+            .expect("count threshold hit");
+        assert!(kick.by_count);
+        assert_eq!(kick.recent, MAX_SHADOW_TICKS);
     }
 }

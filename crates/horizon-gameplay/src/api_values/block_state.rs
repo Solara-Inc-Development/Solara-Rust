@@ -56,11 +56,11 @@ pub fn prepare(registry: &BlockRegistry) -> Result<Arc<Index>, String> {
         .map(|id| {
             registry
                 .state(BlockStateId(id as u32))
-                .expect("registry index")
+                .ok_or_else(|| format!("block state index {id} missing"))?
                 .try_into_api()
+                .map_err(|error| format!("block state index: {error:?}"))
         })
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| format!("block state index: {error:?}"))?;
+        .collect::<Result<Vec<_>, String>>()?;
     let mut reverse = std::collections::HashMap::<_, Vec<Option<BlockStateId>>>::new();
     for (id, state) in forward.iter().enumerate() {
         let states = reverse.entry(state.block()).or_default();

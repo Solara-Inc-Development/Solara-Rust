@@ -85,19 +85,19 @@ impl Spawner {
     }
     /// One tick of the countdowns: the chance to roll against once the spawn delay runs out.
     pub fn due(&mut self) -> Option<i32> {
-        self.tick_delay -= 1;
+        self.tick_delay = self.tick_delay.saturating_sub(1);
         if self.tick_delay > 0 {
             return None;
         }
         self.tick_delay = TICK_DELAY;
-        self.spawn_delay -= TICK_DELAY;
+        self.spawn_delay = self.spawn_delay.saturating_sub(TICK_DELAY);
         self.dirty = true;
         if self.spawn_delay > 0 {
             return None;
         }
         self.spawn_delay = SPAWN_DELAY;
         let chance = self.chance;
-        self.chance = (chance + 25).clamp(MIN_CHANCE, MAX_CHANCE);
+        self.chance = chance.saturating_add(25).clamp(MIN_CHANCE, MAX_CHANCE);
         Some(chance)
     }
     /// A trader appeared: the chance starts over.
@@ -539,5 +539,19 @@ mod tests {
                 [15, 65, 1],
             ]
         );
+    }
+
+    #[test]
+    fn extreme_delay_and_chance_values_saturate_without_overflow() {
+        let mut s = Spawner {
+            tick_delay: i32::MIN,
+            spawn_delay: i32::MIN,
+            chance: i32::MAX,
+            ..Spawner::default()
+        };
+        assert_eq!(s.due(), Some(i32::MAX));
+        assert_eq!(s.chance, MAX_CHANCE);
+        assert_eq!(s.tick_delay, TICK_DELAY);
+        assert_eq!(s.spawn_delay, SPAWN_DELAY);
     }
 }

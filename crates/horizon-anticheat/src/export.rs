@@ -311,10 +311,14 @@ impl Exporter {
                 exporter.first_at_ms = first_record_ms(&base);
                 match last_link(&base) {
                     Ok(Some((link, last_case_id))) => {
-                        exporter.last_case_id = last_case_id;
-                        exporter.seq = link.seq.saturating_add(1);
-                        exporter.prev_hash = link.integrity_hash;
-                        exporter.written_bytes = len;
+                        if let Some(next_seq) = link.seq.checked_add(1) {
+                            exporter.last_case_id = last_case_id;
+                            exporter.seq = next_seq;
+                            exporter.prev_hash = link.integrity_hash;
+                            exporter.written_bytes = len;
+                        } else {
+                            exporter.must_rotate = true;
+                        }
                     }
                     Ok(None) | Err(_) => exporter.must_rotate = true,
                 }
@@ -408,8 +412,12 @@ impl Exporter {
             self.failure = None;
             self.first_at_ms.get_or_insert(written_at_ms);
         }
-        self.seq = self.seq.saturating_add(1);
-        self.prev_hash = integrity_hash;
+        if let Some(next_seq) = self.seq.checked_add(1) {
+            self.seq = next_seq;
+            self.prev_hash = integrity_hash;
+        } else {
+            self.must_rotate = true;
+        }
         for hook in &self.hooks {
             hook.on_event(&env);
         }
@@ -830,6 +838,28 @@ mod tests {
         std::fs::remove_dir(folder.path()).unwrap();
         assert_eq!(exporter.emit(label(2.0)).unwrap().seq, 0);
         assert_eq!(exporter.failure(), None);
+        assert!(verify_chain(&folder.text()));
+    }
+
+    #[test]
+    fn u64_max_seq_rotates_instead_of_duplicating_sequence() {
+        let folder = Folder::new("seq_max");
+        let payload = label(1.0);
+        let payload_json = serde_json::to_string(&payload).unwrap();
+        let prev_hash = "0".repeat(64);
+        let chained = format!("{}:{prev_hash}:1:{payload_json}", u64::MAX);
+        let env = ExportEnvelope {
+            schema_version: EXPORT_SCHEMA_VERSION,
+            seq: u64::MAX,
+            prev_hash,
+            integrity_hash: sha256_hex(chained.as_bytes()),
+            written_at_ms: 1,
+            payload,
+        };
+        std::fs::write(folder.path(), serde_json::to_string(&env).unwrap() + "\n").unwrap();
+        let mut exporter = folder.start();
+        let next = exporter.emit(label(2.0)).unwrap();
+        assert_eq!(next.seq, 0);
         assert!(verify_chain(&folder.text()));
     }
 }

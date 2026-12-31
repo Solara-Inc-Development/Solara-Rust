@@ -581,6 +581,12 @@ impl Config {
                 "anticheat.blatant: shadow_kick and shadow_decay are numbers from 0 up".into(),
             );
         }
+        if self.blatant.shadow_ticks > shadow::MAX_SHADOW_TICKS {
+            return Err(format!(
+                "anticheat.blatant: shadow_ticks must be at most {}",
+                shadow::MAX_SHADOW_TICKS
+            ));
+        }
         if [
             self.reach.survival_reach,
             self.reach.creative_reach,
@@ -769,7 +775,13 @@ impl Player {
             return self.vl[i];
         }
         let seconds = ((now - self.flagged[i]) / SECOND_MS).max(0.0) as f32;
-        (self.vl[i] - config.actions(check).decay * seconds).max(0.0)
+        let decay = config.actions(check).decay;
+        let decay = if decay.is_finite() && decay >= 0.0 {
+            decay
+        } else {
+            0.0
+        };
+        (self.vl[i] - decay * seconds).max(0.0)
     }
 
     /// Whether a temporary restriction for `check` is currently active at `now` (ms).
@@ -837,13 +849,15 @@ impl Player {
             };
         }
         let i = check as usize;
-        let cap = MAX_VL.max(a.restrict).max(a.alert).max(
-            if config.punishment.allow_auto_kick && a.auto_kick {
-                a.kick_vl
+        let finite_or_zero = |v: f32| if v.is_finite() { v } else { 0.0 };
+        let cap = MAX_VL
+            .max(finite_or_zero(a.restrict))
+            .max(finite_or_zero(a.alert))
+            .max(if config.punishment.allow_auto_kick && a.auto_kick {
+                finite_or_zero(a.kick_vl)
             } else {
                 0.0
-            },
-        );
+            });
         let weight = if weight.is_finite() && weight > 0.0 {
             weight
         } else {

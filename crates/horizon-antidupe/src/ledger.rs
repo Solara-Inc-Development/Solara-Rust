@@ -959,7 +959,10 @@ impl Ledger {
             config,
         };
         if post_crash {
-            let inner = ledger.inner.get_mut().unwrap();
+            let inner = ledger
+                .inner
+                .get_mut()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let state = &inner.state;
             for place in (state.sealed_places.keys())
                 .chain(state.homes.keys())
@@ -976,7 +979,10 @@ impl Ledger {
             }
         } else if let Some(doubt) = carried {
             // An earlier crash's places, as its own process left them at its shutdown.
-            let inner = ledger.inner.get_mut().unwrap();
+            let inner = ledger
+                .inner
+                .get_mut()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             for place in doubt.places {
                 inner.to_restore.insert(place, ());
             }
@@ -984,7 +990,10 @@ impl Ledger {
         // The crash state on the disk is the writer's to write: bound to the store as this open
         // left it (a dirty open may have repaired the log), or removed with no doubt left.
         wal::kill_point(&dir, "open");
-        let inner = ledger.inner.get_mut().unwrap();
+        let inner = ledger
+            .inner
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Err(err) = inner.writer.bind(inner.crash_doubt()) {
             log::error!("keep the anti-dupe crash state: {err}");
         }
@@ -1747,7 +1756,9 @@ impl Inner {
                     );
                 }
                 if !sights.is_empty() {
-                    let home = self.state.active[&id].home;
+                    let Some(home) = self.state.active.get(&id).map(|entry| entry.home) else {
+                        continue;
+                    };
                     let unsure = self.recovery_ambiguous(id);
                     for sight in sights {
                         let both_live = live && sight.live;
@@ -2033,14 +2044,14 @@ impl Sink for Ledger {
     }
 
     fn reserve(&self, count: u32) -> Range<u64> {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = crate::lock_unpoison(&self.inner);
         if inner.stopped || count == 0 {
             return 0..0;
         }
         match inner.allocator.reserve(count) {
             Ok(range) => {
                 let start = StackId::from_raw(range.start).seq();
-                let end = start + u64::from(count);
+                let end = start.saturating_add(u64::from(count));
                 if let Some((&previous, &previous_end)) = inner.reserved.last_key_value()
                     && previous_end == start
                 {
@@ -2058,7 +2069,7 @@ impl Sink for Ledger {
     }
 
     fn transaction(&self, t: &Transaction<'_>) -> Verdict {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = crate::lock_unpoison(&self.inner);
         if inner.stopped {
             return Verdict::Allow;
         }
@@ -2193,7 +2204,7 @@ impl Sink for Ledger {
                 .into_iter()
                 .flat_map(|home| home.iter().filter(|id| !view.contains_key(id)))
                 .filter_map(|&id| {
-                    let mut entry = inner.state.active[&id].clone();
+                    let mut entry = inner.state.active.get(&id)?.clone();
                     if entry.missed() || entry.mod_held() {
                         return None;
                     }
@@ -2259,7 +2270,7 @@ impl Sink for Ledger {
     }
 
     fn alerts(&self, out: &mut Vec<Alert>) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = crate::lock_unpoison(&self.inner);
         inner.collect_checkpoint();
         inner.ship();
         inner.storage_alerts();
@@ -2270,7 +2281,7 @@ impl Sink for Ledger {
         if minted.count == 0 || LocationKey::from_location(minted.at).is_none() {
             return;
         }
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = crate::lock_unpoison(&self.inner);
         if inner.stopped {
             return;
         }
@@ -2302,7 +2313,7 @@ impl Sink for Ledger {
     }
 
     fn query(&self, ticket: u64, query: &Query) -> Report {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = crate::lock_unpoison(&self.inner);
         inner.ship();
         match *query {
             Query::Status => {
@@ -2325,7 +2336,13 @@ impl Sink for Ledger {
                 let (segments, history_bytes) = self.history.stats();
                 let mut lines = vec![format!(
                     "active={} missing={} terminal={} unsighted minted={} WAL={} bytes history={} bytes ({} segments) degraded={}",
-                    inner.state.active.len() - missing_count - unconfirmed - mod_held,
+                    inner
+                        .state
+                        .active
+                        .len()
+                        .saturating_sub(missing_count)
+                        .saturating_sub(unconfirmed)
+                        .saturating_sub(mod_held),
                     missing_count,
                     inner.state.terminal.len(),
                     inner.state.minted.len(),
@@ -2506,7 +2523,7 @@ impl Sink for Ledger {
             Query::Release(id) => (id.raw(), false),
             _ => return self.query(ticket, query),
         };
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = crate::lock_unpoison(&self.inner);
         let exists = inner.state.held.contains(&id);
         let line = if !inner.quarantine {
             "Quarantine mode is disabled.".into()
@@ -2565,7 +2582,7 @@ impl Sink for Ledger {
     }
 
     fn live_at(&self, id: StackId, at: Location) -> bool {
-        let inner = self.inner.lock().unwrap();
+        let inner = crate::lock_unpoison(&self.inner);
         !inner.stopped
             && LocationKey::from_location(at).is_some_and(|home| {
                 (inner.state.active.get(&id.raw())).is_some_and(|entry| entry.home == home)
@@ -2573,7 +2590,7 @@ impl Sink for Ledger {
     }
 
     fn standing(&self, out: &mut Vec<(StackId, bool)>) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = crate::lock_unpoison(&self.inner);
         if !inner.quarantine || !inner.standing_dirty {
             return;
         }
@@ -2603,7 +2620,7 @@ impl Sink for Ledger {
     }
 
     fn flush(&self, why: Flush) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = crate::lock_unpoison(&self.inner);
         match why {
             Flush::Periodic => {}
             Flush::Save => inner.save(false),
@@ -2613,7 +2630,7 @@ impl Sink for Ledger {
     }
 
     fn last_checkpoint_write(&self) -> Option<std::time::Duration> {
-        let inner = self.inner.lock().unwrap();
+        let inner = crate::lock_unpoison(&self.inner);
         inner.writer.save_costs().1.map(|cost| cost.write)
     }
 }
@@ -2665,7 +2682,7 @@ impl Ledger {
         let Some(place) = PlaceKey::from_place(c.place) else {
             return;
         };
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = crate::lock_unpoison(&self.inner);
         if inner.stopped {
             return;
         }
@@ -2809,7 +2826,7 @@ impl Ledger {
             // still unsaved showed.
             for id in shown {
                 if let Some(count) = inner.restored_ids.get_mut(&id) {
-                    *count -= 1;
+                    *count = count.saturating_sub(1);
                     if *count == 0 {
                         inner.restored_ids.remove(&id);
                     }
@@ -2819,8 +2836,11 @@ impl Ledger {
         let current = inner.state.sealed_places.get(&place);
         let missing = inner.state.homes.get(&place).is_some_and(|home| {
             home.difference(&ids).any(|id| {
-                let entry = &inner.state.active[id];
-                !entry.missed() && !entry.mod_held()
+                inner
+                    .state
+                    .active
+                    .get(id)
+                    .is_some_and(|entry| !entry.missed() && !entry.mod_held())
             })
         });
         match c.pass {
@@ -2881,3 +2901,41 @@ impl Drop for Ledger {
 #[cfg(test)]
 #[path = "store_probe.rs"]
 mod store_probe;
+
+#[cfg(test)]
+mod hardening_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
+
+    #[test]
+    fn poisoned_ledger_inner_lock_recovers_for_sink_queries() {
+        let dir = std::env::temp_dir().join(format!(
+            "solara-antidupe-ledger-poison-{}-{}",
+            std::process::id(),
+            NEXT_DIR.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let cfg = crate::parse_section("[antidupe]\nenabled = true\n").unwrap();
+        let ledger = std::sync::Arc::new(Ledger::open(cfg, &dir).unwrap());
+        let l2 = ledger.clone();
+        let _ = std::thread::spawn(move || {
+            let _guard = l2.inner.lock().unwrap();
+            panic!("poison ledger inner");
+        })
+        .join();
+        assert!(ledger.inner.is_poisoned());
+        let report = ledger.query(1, &Query::Status);
+        assert!(report.done && !report.lines.is_empty());
+        assert!(!ledger.live_at(
+            StackId::from_raw(1),
+            Location::PlayerSlot { player: 1, slot: 0 }
+        ));
+        let mut alerts = Vec::new();
+        ledger.alerts(&mut alerts);
+        drop(ledger);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

@@ -1162,10 +1162,7 @@ impl Writer {
             Ok(()) => self.mark_peak(counted),
             Err(err) => {
                 self.count_out(bytes);
-                self.health
-                    .lock()
-                    .unwrap()
-                    .fail(&self.dir, "WAL enqueue", &err);
+                crate::lock_unpoison(&self.health).fail(&self.dir, "WAL enqueue", &err);
             }
         }
         None

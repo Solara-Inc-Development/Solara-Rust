@@ -265,6 +265,7 @@ struct AlertAgg {
 
 const MAX_CASES: usize = 256;
 const MAX_PROFILES: usize = 512;
+const MAX_ALERT_AGG: usize = MAX_PROFILES * 4;
 const DEFAULT_CASE_WINDOW_MS: f64 = 60_000.0;
 const ALERT_AGG_WINDOW_MS: f64 = 20_000.0;
 
@@ -429,11 +430,8 @@ impl CaseStore {
     }
 
     pub fn record_flag(&mut self, report: FlagReport<'_>) -> (u64, AlertDecision) {
-        let now_ms = if report.now_ms.is_finite() {
-            report.now_ms
-        } else {
-            0.0
-        };
+        let now_is_finite = report.now_ms.is_finite();
+        let now_ms = if now_is_finite { report.now_ms } else { 0.0 };
         let vl = if report.vl.is_finite() && report.vl > 0.0 {
             report.vl
         } else {
@@ -457,12 +455,17 @@ impl CaseStore {
             RecommendedAction::Monitor
         };
 
-        let existing_idx = self.cases.iter().rposition(|c| {
-            c.player_id == report.player_id
-                && c.family == family
-                && c.label.is_none()
-                && now_ms - c.updated_ms <= self.case_window_ms
-        });
+        // Do not merge a non-finite timestamp flag backward into an existing live case.
+        let existing_idx = if now_is_finite {
+            self.cases.iter().rposition(|c| {
+                c.player_id == report.player_id
+                    && c.family == family
+                    && c.label.is_none()
+                    && now_ms - c.updated_ms <= self.case_window_ms
+            })
+        } else {
+            None
+        };
 
         let mut created_new_case = false;
         let case_id = if let Some(idx) = existing_idx {
@@ -472,7 +475,7 @@ impl CaseStore {
             c.last_why = report.why.to_owned();
             c.checks_mask |= check_bit;
             c.flag_count = c.flag_count.saturating_add(1);
-            c.total_vl += vl;
+            c.total_vl = (c.total_vl + vl).min(f32::MAX);
             c.peak_vl = c.peak_vl.max(vl);
             let stronger = report
                 .severity
@@ -547,7 +550,7 @@ impl CaseStore {
             self.profiles.remove(&evict);
             self.alert_agg.retain(|&(pid, _), _| pid != evict);
         }
-        if self.alert_agg.len() > MAX_PROFILES * 4 {
+        if now_is_finite && self.alert_agg.len() > MAX_ALERT_AGG {
             self.alert_agg
                 .retain(|_, a| now_ms - a.window_start_ms <= ALERT_AGG_WINDOW_MS);
         }
@@ -561,7 +564,9 @@ impl CaseStore {
             });
         prof.player_name = report.player_name.to_owned();
         prof.total_flags = prof.total_flags.saturating_add(1);
-        prof.last_flag_ms = now_ms;
+        if now_is_finite {
+            prof.last_flag_ms = now_ms;
+        }
         let ci = report.check as usize;
         prof.peak_vl_by_check[ci] = prof.peak_vl_by_check[ci].max(vl);
         if created_new_case {
@@ -575,10 +580,27 @@ impl CaseStore {
         // Alert aggregation: suppress low-confidence chat noise; batch repeated alerts over 20s.
         // A flag that sends nothing leaves the window and its cooldown alone, or it would hide
         // the first alert behind it.
-        let decision = if !report.alert || confidence < self.alert_min_confidence {
+        let decision = if !report.alert || !now_is_finite || confidence < self.alert_min_confidence
+        {
             AlertDecision::Suppressed
         } else {
-            let agg = self.alert_agg.entry((report.player_id, ci)).or_default();
+            let agg_key = (report.player_id, ci);
+            if !self.alert_agg.contains_key(&agg_key) && self.alert_agg.len() >= MAX_ALERT_AGG {
+                self.alert_agg.retain(|&(pid, _), a| {
+                    self.profiles.contains_key(&pid)
+                        && now_ms - a.window_start_ms <= ALERT_AGG_WINDOW_MS
+                });
+                if self.alert_agg.len() >= MAX_ALERT_AGG
+                    && let Some(oldest) = self
+                        .alert_agg
+                        .iter()
+                        .min_by(|a, b| a.1.window_start_ms.total_cmp(&b.1.window_start_ms))
+                        .map(|(&k, _)| k)
+                {
+                    self.alert_agg.remove(&oldest);
+                }
+            }
+            let agg = self.alert_agg.entry(agg_key).or_default();
             if now_ms - agg.window_start_ms > ALERT_AGG_WINDOW_MS || agg.count == 0 {
                 agg.window_start_ms = now_ms;
                 agg.count = 1;
@@ -1071,5 +1093,47 @@ mod tests {
             .label_case(id, LabelDecision::Unsure, "Mod", "", f64::NAN)
             .unwrap();
         assert!(labeled.label.as_ref().unwrap().at_ms.is_finite());
+    }
+
+    #[test]
+    fn nan_timestamp_does_not_overwrite_existing_case_or_break_alert_cap() {
+        let mut store = CaseStore::default();
+        let make = |player_id, now_ms| FlagReport {
+            player_id,
+            player_name: "Steve",
+            check: Check::Reach,
+            now_ms,
+            vl: 5.0,
+            confidence: 0.9,
+            severity: Severity::Medium,
+            alert: true,
+            ping_ms: 0,
+            jitter_ms: 0,
+            server_tick_ms: 50.0,
+            why: "test",
+            ruled_out: RuledOutFactors::default(),
+            data_reliability: "ok",
+            flag_pos: [0.0; 3],
+            dimension: "minecraft:overworld",
+            evidence: CheckEvidence::Generic {
+                observed: 0.0,
+                expected: 0.0,
+            },
+            samples: Vec::new(),
+        };
+        let (good_id, _) = store.record_flag(make(1, 100_000.0));
+        let (nan_id, nan_decision) = store.record_flag(make(1, f64::NAN));
+        assert_ne!(good_id, nan_id);
+        assert_eq!(nan_decision, AlertDecision::Suppressed);
+        assert_eq!(store.get_case(good_id).unwrap().updated_ms, 100_000.0);
+        assert_eq!(
+            store.profile_by_name("Steve").unwrap().last_flag_ms,
+            100_000.0
+        );
+
+        for p in 10..=(MAX_ALERT_AGG as u128 + 50) {
+            store.record_flag(make(p, 100_000.0));
+        }
+        assert!(store.alert_agg.len() <= MAX_ALERT_AGG);
     }
 }
