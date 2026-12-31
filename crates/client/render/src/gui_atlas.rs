@@ -1181,18 +1181,23 @@ impl GuiTexRenderer {
                 push_tex_rect(
                     &mut nearest,
                     (sw, sh),
-                    [bar_x + 2.0, bar_y - 4.4, 436.8, 52.8],
+                    [(bar_x + 2.0).floor(), (bar_y - 4.4).floor(), 437.0, 53.0],
                     hb,
                     white,
                 );
             }
             if let Some(sel_sp) = self.atlas.hud_hotbar_sel {
                 let sel = hud.selected_slot.min(8) as f32;
-                let sh_px = 2.4 * (sel_sp.px_h.max(22) as f32);
+                let sh_px = (2.4 * (sel_sp.px_h.max(22) as f32)).round();
                 push_tex_rect(
                     &mut nearest,
                     (sw, sh),
-                    [bar_x - 0.8 + sel * 48.0, bar_y - 6.8, 57.6, sh_px],
+                    [
+                        (bar_x - 0.8 + sel * 48.0).floor(),
+                        (bar_y - 6.8).floor(),
+                        58.0,
+                        sh_px,
+                    ],
                     sel_sp,
                     white,
                 );
@@ -1544,7 +1549,8 @@ fn push_ascii_text(
     let shadow = [color[0] / 4, color[1] / 4, color[2] / 4, color[3]];
     let cell_u = (font_uv.u1 - font_uv.u0) / 16.0;
     let cell_v = (font_uv.v1 - font_uv.v0) / 16.0;
-    let (mut cx, cy) = origin;
+    let mut cx = origin.0.floor();
+    let cy = origin.1.floor();
     for b in text.bytes() {
         if !(0x20..=0x7E).contains(&b) {
             continue;

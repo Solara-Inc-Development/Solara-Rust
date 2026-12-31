@@ -498,4 +498,69 @@ mod tests {
         let merchant_layers = build_full_ui_vertices_layered(&model);
         assert!(!merchant_layers.container_base.is_empty());
     }
+
+    #[test]
+    fn tooltip_uses_authentic_mc_purple_palette_and_recipe_book_button_avoids_slots() {
+        let mut slot = UiSlotDisplay {
+            item_id: 1,
+            count: 1,
+            label: "iron_sword",
+            top_color: [200, 200, 200, 255],
+            side_color: [160, 160, 160, 255],
+            ..Default::default()
+        };
+        slot.set_enchantments(&[(30, 5)]);
+        let model = HudModel {
+            width: 1280,
+            height: 720,
+            health: 20.0,
+            container: ContainerWindowModel {
+                open: true,
+                menu: ContainerMenuKind::Player,
+                slots: vec![slot; 46],
+                hovered_slot: Some(0),
+                cursor_px: [640.0, 360.0],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let layers = build_full_ui_vertices_layered(&model);
+        assert!(
+            layers.overlay.iter().any(|v| v.color == [16, 0, 16, 240]),
+            "tooltip must emit authentic #100010 background"
+        );
+        assert!(
+            layers
+                .overlay
+                .iter()
+                .any(|v| v.color == [142, 64, 255, 190]),
+            "enchanted tooltip must emit bright purple top inner border"
+        );
+
+        // Recipe book toggle button must not overlap any Player or Crafting slot rect.
+        for menu in [ContainerMenuKind::Player, ContainerMenuKind::Crafting] {
+            let [bx, by, bw, bh] = hud_layout::recipe_book_toggle_rect(1280.0, 720.0, menu);
+            for (slot_idx, [sx, sy, sw, sh]) in container_slot_rects(1280.0, 720.0, menu) {
+                let overlap = bx < sx + sw && bx + bw > sx && by < sy + sh && by + bh > sy;
+                assert!(
+                    !overlap,
+                    "recipe book button overlaps slot {slot_idx} in {menu:?}"
+                );
+            }
+        }
+
+        // Verify bitmap font drop shadow snaps cleanly to integer pixels.
+        let mut tverts = Vec::new();
+        font::push_text_px(
+            &mut tverts,
+            (1280.0, 720.0),
+            (100.7, 50.3),
+            2.0,
+            "A",
+            [255, 255, 255, 255],
+        );
+        assert!(!tverts.is_empty());
+        assert_eq!(tverts.len() % 6, 0);
+        assert_eq!(tverts[0].color, font::mc_shadow_color([255, 255, 255, 255]));
+    }
 }

@@ -867,8 +867,13 @@ pub fn hit_test_container_extra(
 }
 
 pub fn recipe_book_toggle_rect(sw: f32, sh: f32, menu: ContainerMenuKind) -> [f32; 4] {
-    let [px, py, pw, _ph] = container_panel_bounds(sw, sh, menu);
-    [px + pw - 62.0, py + 8.0, 44.0, 22.0]
+    let [px, py, _pw, _ph] = container_panel_bounds(sw, sh, menu);
+    let s = container_gui_scale(sw, sh, menu);
+    match menu {
+        ContainerMenuKind::Player => [px + 104.0 * s, py + 61.0 * s, 20.0 * s, 18.0 * s],
+        ContainerMenuKind::Crafting => [px + 5.0 * s, py + 34.0 * s, 20.0 * s, 18.0 * s],
+        _ => [px + 20.0 * s, py + 34.0 * s, 20.0 * s, 18.0 * s],
+    }
 }
 
 fn recipe_book_panel_bounds(sw: f32, sh: f32, menu: ContainerMenuKind) -> [f32; 4] {
@@ -1962,7 +1967,8 @@ pub fn build_full_ui_vertices_layered(m: &HudModel) -> HudUiLayers {
     let bar_y = (sh - slot_px - 22.0).max(64.0);
 
     let hp_half_units = m.health.clamp(0.0, 20.0).ceil() as i32;
-    let hearts_y = bar_y - 28.0;
+    let xp_bar_y = bar_y - 16.0;
+    let hearts_y = xp_bar_y - 22.0;
 
     // 10 Authentic Pixel-Art Armor Chestplate Icons (when wearing armor!)
     if m.armor_points > 0 && !m.has_real_hud_sprites {
@@ -1983,7 +1989,6 @@ pub fn build_full_ui_vertices_layered(m: &HudModel) -> HudUiLayers {
     }
 
     // Mount Jump Charge Bar (replaces XP bar while riding Horse/Donkey/Mule) or Classic Framed XP Bar
-    let xp_bar_y = bar_y - 16.0;
     if let Some(jump_charge) = m.mount_jump_charge {
         push_rect_px(
             &mut out,
@@ -3249,30 +3254,78 @@ pub fn build_full_ui_vertices_layered(m: &HudModel) -> HudUiLayers {
             let max_chars = title_line
                 .len()
                 .max(ench_lines.iter().map(|l| l.len()).max().unwrap_or(0));
-            let tw = ((max_chars as f32) * 9.0 + 18.0).max(76.0);
-            let th = 22.0 + (ench_lines.len() as f32) * 16.0;
-            let tx = (m.container.cursor_px[0] + 14.0)
+            let tw = ((max_chars as f32) * 9.0 + 18.0).max(76.0).floor();
+            let th = (22.0 + (ench_lines.len() as f32) * 16.0).floor();
+            let tx = (m.container.cursor_px[0] + 12.0)
                 .min(sw - tw - 8.0)
-                .max(8.0);
-            let ty = (m.container.cursor_px[1] - th - 4.0).max(8.0);
+                .max(8.0)
+                .floor();
+            let ty = (m.container.cursor_px[1] - th - 4.0).max(8.0).floor();
+            // Authentic Minecraft Java Edition purple tooltip (#100010 notched background +
+            // #5000FF -> #28007F inner border gradient; brighter violet accent when enchanted).
+            let bg_col = [16, 0, 16, 240];
+            let border_top = if s.enchanted {
+                [142, 64, 255, 190]
+            } else {
+                [80, 0, 255, 130]
+            };
+            let border_bot = if s.enchanted {
+                [72, 16, 168, 190]
+            } else {
+                [40, 0, 127, 130]
+            };
+            // Notched outer dark frame (top/bottom 1px inset corners matching MC tooltip silhouette).
             push_rect_px(
                 &mut tooltip_layer,
                 sw,
                 sh,
-                [tx - 2.0, ty - 2.0, tw + 4.0, th + 4.0],
-                if s.enchanted {
-                    [138, 72, 224, 245]
+                [tx - 2.0, ty - 4.0, tw + 4.0, th + 8.0],
+                bg_col,
+            );
+            push_rect_px(
+                &mut tooltip_layer,
+                sw,
+                sh,
+                [tx - 4.0, ty - 2.0, tw + 8.0, th + 4.0],
+                bg_col,
+            );
+            // Inner 2px purple gradient border (top/bottom + vertically graded left/right bands).
+            push_rect_px(
+                &mut tooltip_layer,
+                sw,
+                sh,
+                [tx - 2.0, ty - 2.0, tw + 4.0, 2.0],
+                border_top,
+            );
+            push_rect_px(
+                &mut tooltip_layer,
+                sw,
+                sh,
+                [tx - 2.0, ty + th, tw + 4.0, 2.0],
+                border_bot,
+            );
+            let segs = 4usize;
+            let seg_h = (th / segs as f32).max(1.0);
+            for i in 0..segs {
+                let t = (i as f32) / (segs.saturating_sub(1) as f32);
+                let lerp = |a: u8, b: u8| -> u8 {
+                    (f32::from(a) + (f32::from(b) - f32::from(a)) * t).round() as u8
+                };
+                let sc = [
+                    lerp(border_top[0], border_bot[0]),
+                    lerp(border_top[1], border_bot[1]),
+                    lerp(border_top[2], border_bot[2]),
+                    lerp(border_top[3], border_bot[3]),
+                ];
+                let sy = ty + (i as f32) * seg_h;
+                let sh_seg = if i + 1 == segs {
+                    (ty + th - sy).max(1.0)
                 } else {
-                    [62, 70, 92, 240]
-                },
-            );
-            push_rect_px(
-                &mut tooltip_layer,
-                sw,
-                sh,
-                [tx, ty, tw, th],
-                [14, 16, 26, 246],
-            );
+                    seg_h
+                };
+                push_rect_px(&mut tooltip_layer, sw, sh, [tx - 2.0, sy, 2.0, sh_seg], sc);
+                push_rect_px(&mut tooltip_layer, sw, sh, [tx + tw, sy, 2.0, sh_seg], sc);
+            }
             push_text_px(
                 &mut tooltip_layer,
                 (sw, sh),
@@ -3282,7 +3335,7 @@ pub fn build_full_ui_vertices_layered(m: &HudModel) -> HudUiLayers {
                 if s.enchanted {
                     [165, 228, 255, 255]
                 } else {
-                    [245, 248, 255, 255]
+                    [255, 255, 255, 255]
                 },
             );
             for (li, line) in ench_lines.iter().enumerate() {
@@ -3292,7 +3345,7 @@ pub fn build_full_ui_vertices_layered(m: &HudModel) -> HudUiLayers {
                     (tx + 8.0, ty + 22.0 + (li as f32) * 16.0),
                     1.3,
                     line,
-                    [194, 146, 255, 255],
+                    [170, 170, 170, 255],
                 );
             }
         }

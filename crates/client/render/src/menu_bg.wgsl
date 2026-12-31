@@ -388,7 +388,10 @@ fn fs_bg(in: BgOut) -> @location(0) vec4<f32> {
     }
 
     let dist_c = length((in.uv - vec2<f32>(0.5, 0.5)) * vec2<f32>(1.15, 1.0));
-    let vig = 1.0 - smoothstep(0.45, 1.15, dist_c) * 0.24;
-    col = col * vig;
+    let vig = 1.0 - smoothstep(0.38, 1.12, dist_c) * 0.28;
+    // Subtle Minecraft Java Edition title screen top-to-bottom overlay readability gradient.
+    let top_veil = (1.0 - smoothstep(0.0, 0.36, in.uv.y)) * 0.10;
+    let bot_veil = smoothstep(0.72, 1.0, in.uv.y) * 0.14;
+    col = col * vig * (1.0 - top_veil - bot_veil);
     return vec4<f32>(col, 1.0);
 }

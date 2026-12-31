@@ -625,7 +625,8 @@ pub fn push_text_shadow_px(
     shadow: [u8; 4],
 ) {
     let (sw, sh) = screen;
-    let (mut cx, cy) = origin_px;
+    let mut cx = origin_px.0.floor();
+    let cy = origin_px.1.floor();
     let draw_shadow = shadow[3] > 0;
 
     for ch in text.chars() {
@@ -751,11 +752,16 @@ pub fn push_mc_button_px(
     u: f32,
     enabled: bool,
     hovered: bool,
-    _focused_accent: bool,
+    focused_accent: bool,
 ) {
     let (sw, sh) = screen;
-    let [x, y, w, h] = rect;
-    let border = if hovered && enabled {
+    let [x, y, w, h] = [
+        rect[0].floor(),
+        rect[1].floor(),
+        rect[2].floor(),
+        rect[3].floor(),
+    ];
+    let border = if enabled && (hovered || focused_accent) {
         [255, 255, 255, 255]
     } else {
         [0, 0, 0, 255]
