@@ -605,7 +605,7 @@
   "horizon.pages.split_settings": "Сплитскрин настройкалара",
   "horizon.pages.split_setup": "Сплитскрин настройката",
   "horizon.pages.split_setup.tooltip": "Түннүктэр уонна монитордар, уонна ким ханна оонньуур.",
-  "horizon.plain.official": "Официал Solara-Rust: лаунчер, модтар уонна саҥардыылар: rust.solara-inc.in",
+  "horizon.plain.official": "Solara-Rust (based on Horizon) · github.com/Solara-Inc-Development/Solara-Rust",
   "horizon.pvp.chat_compact": "Кылгас чат",
   "horizon.pvp.chat_compact.tooltip": "Тиһилигинэн хатыламмыт биллэрии биирдэ көстөр, хаста кэлбитин кытта: (x3).",
   "horizon.pvp.chat_copy": "Баттаатахха көһөрүү",

@@ -605,7 +605,7 @@
   "horizon.pages.split_settings": "Ρυθμίσεις Splitscreen",
   "horizon.pages.split_setup": "Ρύθμιση Splitscreen",
   "horizon.pages.split_setup.tooltip": "Τα παράθυρα και οι οθόνες και ποιος παίζει πού.",
-  "horizon.plain.official": "Επίσημο Solara-Rust με πρόγραμμα εκκίνησης, mods και ενημερώσεις: rust.solara-inc.in",
+  "horizon.plain.official": "Solara-Rust (based on Horizon) · github.com/Solara-Inc-Development/Solara-Rust",
   "horizon.pvp.chat_compact": "Συμπαγής συνομιλία",
   "horizon.pvp.chat_compact.tooltip": "Ένα μήνυμα που επαναλαμβάνεται στη σειρά εμφανίζεται μία φορά, με πόσες φορές ήρθε: (x3).",
   "horizon.pvp.chat_copy": "Αντιγραφή με κλικ",

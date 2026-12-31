@@ -605,7 +605,7 @@
   "horizon.pages.split_settings": "Impostazions dal schermi dividût",
   "horizon.pages.split_setup": "Configurazion dal schermi dividût",
   "horizon.pages.split_setup.tooltip": "I barcons e i monitors, e cui che al zuie dulà.",
-  "horizon.plain.official": "Solara-Rust uficiâl cun lançadôr, mods e inzornaments: rust.solara-inc.in",
+  "horizon.plain.official": "Solara-Rust (based on Horizon) · github.com/Solara-Inc-Development/Solara-Rust",
   "horizon.pvp.chat_compact": "Chat compat",
   "horizon.pvp.chat_compact.tooltip": "Un messaç ripetût di fila al comparìs une volte, cun cuant voltis che al è rivât: (x3).",
   "horizon.pvp.chat_copy": "Copie cul clic",

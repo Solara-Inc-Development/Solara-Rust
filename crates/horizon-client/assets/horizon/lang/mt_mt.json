@@ -605,7 +605,7 @@
   "horizon.pages.split_settings": "Settings tas-Splitscreen",
   "horizon.pages.split_setup": "Konfigurazzjoni tas-Splitscreen",
   "horizon.pages.split_setup.tooltip": "It-twieqi u l-moniters, u min jilgħab fejn.",
-  "horizon.plain.official": "Solara-Rust uffiċjali bil-lanċjar, mods u aġġornamenti: rust.solara-inc.in",
+  "horizon.plain.official": "Solara-Rust (based on Horizon) · github.com/Solara-Inc-Development/Solara-Rust",
   "horizon.pvp.chat_compact": "Chat kompatt",
   "horizon.pvp.chat_compact.tooltip": "Messaġġ ripetut wara xulxin jidher darba, b'kemm iddaħħal: (x3).",
   "horizon.pvp.chat_copy": "Ikkopja bil-klikk",

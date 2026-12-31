@@ -42,10 +42,12 @@ fn tr(key: &str) -> Text {
     Text::translate(key, &[])
 }
 
-/// False only in a game built without the `horizon-extras` feature (docs/forking.md), which says
-/// so once at startup: the Options screen then has vanilla's Telemetry Data slot instead of
-/// Horizon Settings and Mods, and Credits & Attribution names the official build.
-pub static HORIZON_EXTRAS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+/// True only in a game built with the `horizon-extras` feature (docs/forking.md), set at startup
+/// in `horizon-client`'s `entry.rs`. Defaults to `false` so callers and tests bypassing `entry.rs`
+/// get vanilla's Telemetry Data slot instead of Horizon Settings and Mods, and Credits &
+/// Attribution names the Solara-Rust repository.
+pub static HORIZON_EXTRAS: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 fn horizon_extras() -> bool {
     HORIZON_EXTRAS.load(std::sync::atomic::Ordering::Relaxed)
 }

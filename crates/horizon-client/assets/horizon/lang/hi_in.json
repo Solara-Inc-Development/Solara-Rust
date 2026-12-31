@@ -605,7 +605,7 @@
   "horizon.pages.split_settings": "स्प्लिटस्क्रीन सेटिंग्स",
   "horizon.pages.split_setup": "स्प्लिटस्क्रीन सेटअप",
   "horizon.pages.split_setup.tooltip": "विंडोज़ और मॉनिटर, और कौन कहाँ खेलता है।",
-  "horizon.plain.official": "लॉन्चर, मॉड्स और अपडेट के साथ आधिकारिक Solara-Rust: rust.solara-inc.in",
+  "horizon.plain.official": "Solara-Rust (based on Horizon) · github.com/Solara-Inc-Development/Solara-Rust",
   "horizon.pvp.chat_compact": "संक्षिप्त चैट",
   "horizon.pvp.chat_compact.tooltip": "लगातार दोहराया गया संदेश एक बार दिखता है, कितनी बार आया उसके साथ: (x3)।",
   "horizon.pvp.chat_copy": "क्लिक पर कॉपी करें",

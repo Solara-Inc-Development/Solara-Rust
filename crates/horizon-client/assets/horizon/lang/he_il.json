@@ -605,7 +605,7 @@
   "horizon.pages.split_settings": "הגדרות מסך מפוצל",
   "horizon.pages.split_setup": "הגדרת מסך מפוצל",
   "horizon.pages.split_setup.tooltip": "החלונות והמוניטורים, ומי משחק איפה.",
-  "horizon.plain.official": "Solara-Rust הרשמי עם מפעיל, מודים ועדכונים: rust.solara-inc.in",
+  "horizon.plain.official": "Solara-Rust (based on Horizon) · github.com/Solara-Inc-Development/Solara-Rust",
   "horizon.pvp.chat_compact": "צ׳אט קומפקטי",
   "horizon.pvp.chat_compact.tooltip": "הודעה שחוזרת ברצף מוצגת פעם אחת, עם מספר הפעמים שהגיעה: (x3).",
   "horizon.pvp.chat_copy": "העתקה בלחיצה",

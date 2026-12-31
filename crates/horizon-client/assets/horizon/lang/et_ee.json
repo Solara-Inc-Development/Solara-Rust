@@ -605,7 +605,7 @@
   "horizon.pages.split_settings": "Jagatud ekraani seaded",
   "horizon.pages.split_setup": "Jagatud ekraani seadistamine",
   "horizon.pages.split_setup.tooltip": "Aknad ja monitorid ning kes kus mängib.",
-  "horizon.plain.official": "Ametlik Solara-Rust koos käivitaja, modide ja uuendustega: rust.solara-inc.in",
+  "horizon.plain.official": "Solara-Rust (based on Horizon) · github.com/Solara-Inc-Development/Solara-Rust",
   "horizon.pvp.chat_compact": "Kompaktne vestlus",
   "horizon.pvp.chat_compact.tooltip": "Järjest korduv sõnum kuvatakse üks kord, koos korduste arvuga: (x3).",
   "horizon.pvp.chat_copy": "Kopeeri klõpsates",

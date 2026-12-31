@@ -605,7 +605,7 @@
   "horizon.pages.split_settings": "تنظیمات Splitscreen",
   "horizon.pages.split_setup": "تنظیم تقسیم صفحه",
   "horizon.pages.split_setup.tooltip": "پنجره ها و مانیتورها و اینکه چه کسی کجا بازی می کند.",
-  "horizon.plain.official": "Solara-Rust رسمی با لانچر، مدها و به‌روزرسانی‌ها: rust.solara-inc.in",
+  "horizon.plain.official": "Solara-Rust (based on Horizon) · github.com/Solara-Inc-Development/Solara-Rust",
   "horizon.pvp.chat_compact": "چت فشرده",
   "horizon.pvp.chat_compact.tooltip": "پیامی که پشت سر هم تکرار شود یک بار نشان داده می‌شود، با تعداد دفعات: (x3).",
   "horizon.pvp.chat_copy": "کپی با کلیک",

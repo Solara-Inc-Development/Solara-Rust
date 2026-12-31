@@ -605,7 +605,7 @@
   "horizon.pages.split_settings": "Setări pentru ecran împărțit",
   "horizon.pages.split_setup": "Configurare splitscreen",
   "horizon.pages.split_setup.tooltip": "Ferestrele și monitoarele și cine joacă unde.",
-  "horizon.plain.official": "Solara-Rust oficial cu lansator, moduri și actualizări: rust.solara-inc.in",
+  "horizon.plain.official": "Solara-Rust (based on Horizon) · github.com/Solara-Inc-Development/Solara-Rust",
   "horizon.pvp.chat_compact": "Chat compact",
   "horizon.pvp.chat_compact.tooltip": "Un mesaj repetat la rând apare o singură dată, cu de câte ori a venit: (x3).",
   "horizon.pvp.chat_copy": "Copiază la clic",

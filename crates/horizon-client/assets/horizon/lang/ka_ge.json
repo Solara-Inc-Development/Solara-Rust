@@ -605,7 +605,7 @@
   "horizon.pages.split_settings": "გაყოფილი ეკრანის პარამეტრები",
   "horizon.pages.split_setup": "გაყოფილი ეკრანის დაყენება",
   "horizon.pages.split_setup.tooltip": "ფანჯრები და მონიტორები და ვინ სად თამაშობს.",
-  "horizon.plain.official": "ოფიციალური Solara-Rust გამშვებით, მოდიფიკაციებითა და განახლებებით: rust.solara-inc.in",
+  "horizon.plain.official": "Solara-Rust (based on Horizon) · github.com/Solara-Inc-Development/Solara-Rust",
   "horizon.pvp.chat_compact": "კომპაქტური ჩატი",
   "horizon.pvp.chat_compact.tooltip": "ზედიზედ გამეორებული შეტყობინება ერთხელ ჩანს, თან რამდენჯერ მოვიდა: (x3).",
   "horizon.pvp.chat_copy": "დაწკაპუნებით კოპირება",

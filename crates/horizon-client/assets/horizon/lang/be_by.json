@@ -605,7 +605,7 @@
   "horizon.pages.split_settings": "Налады падзеленага экрана",
   "horizon.pages.split_setup": "Налада падзеленага экрана",
   "horizon.pages.split_setup.tooltip": "Вокны і маніторы, і хто дзе гуляе.",
-  "horizon.plain.official": "Афіцыйны Solara-Rust з лаўнчарам, модамі і абнаўленнямі: rust.solara-inc.in",
+  "horizon.plain.official": "Solara-Rust (based on Horizon) · github.com/Solara-Inc-Development/Solara-Rust",
   "horizon.pvp.chat_compact": "Кампактны чат",
   "horizon.pvp.chat_compact.tooltip": "Паведамленне, паўторанае запар, паказваецца адзін раз, з колькасцю паўтораў: (x3).",
   "horizon.pvp.chat_copy": "Капіяваць па кліку",

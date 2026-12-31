@@ -605,7 +605,7 @@
   "horizon.pages.split_settings": "Indstillinger for splitskærm",
   "horizon.pages.split_setup": "Opsætning af splitskærm",
   "horizon.pages.split_setup.tooltip": "Vinduerne og skærmene, og hvem spiller hvor.",
-  "horizon.plain.official": "Officiel Solara-Rust med launcher, mods og opdateringer: rust.solara-inc.in",
+  "horizon.plain.official": "Solara-Rust (based on Horizon) · github.com/Solara-Inc-Development/Solara-Rust",
   "horizon.pvp.chat_compact": "Kompakt chat",
   "horizon.pvp.chat_compact.tooltip": "En besked, der gentages i træk, vises én gang med hvor mange gange, den kom: (x3).",
   "horizon.pvp.chat_copy": "Kopier ved klik",

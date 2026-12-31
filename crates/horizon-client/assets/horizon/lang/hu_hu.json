@@ -605,7 +605,7 @@
   "horizon.pages.split_settings": "Osztott képernyő beállításai",
   "horizon.pages.split_setup": "Osztott képernyő elrendezése",
   "horizon.pages.split_setup.tooltip": "Az ablakok és monitorok, és hogy ki hol játszik.",
-  "horizon.plain.official": "Hivatalos Solara-Rust – indítóval, modokkal és frissítésekkel: rust.solara-inc.in",
+  "horizon.plain.official": "Solara-Rust (based on Horizon) · github.com/Solara-Inc-Development/Solara-Rust",
   "horizon.pvp.chat_compact": "Tömör csevegés",
   "horizon.pvp.chat_compact.tooltip": "Az egymás után ismétlődő üzenet egyszer jelenik meg, az érkezések számával: (x3).",
   "horizon.pvp.chat_copy": "Másolás kattintásra",

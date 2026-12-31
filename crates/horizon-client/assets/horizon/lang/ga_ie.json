@@ -605,7 +605,7 @@
   "horizon.pages.split_settings": "Socruithe Splitscreen",
   "horizon.pages.split_setup": "Socrú Scáileáin Scoilte",
   "horizon.pages.split_setup.tooltip": "Na fuinneoga agus na monatóirí, agus cé a imríonn cén áit.",
-  "horizon.plain.official": "Solara-Rust oifigiúil le tosaitheoir, mods agus nuashonruithe: rust.solara-inc.in",
+  "horizon.plain.official": "Solara-Rust (based on Horizon) · github.com/Solara-Inc-Development/Solara-Rust",
   "horizon.pvp.chat_compact": "Comhrá dlúth",
   "horizon.pvp.chat_compact.tooltip": "Taispeántar teachtaireacht a athraítear as a chéile uair amháin, le líon na n-uaireanta a tháinig sí: (x3).",
   "horizon.pvp.chat_copy": "Cóipeáil le cliceáil",

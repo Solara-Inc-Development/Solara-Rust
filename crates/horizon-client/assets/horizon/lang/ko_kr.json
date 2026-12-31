@@ -605,7 +605,7 @@
   "horizon.pages.split_settings": "화면 분할 설정",
   "horizon.pages.split_setup": "화면 분할 구성",
   "horizon.pages.split_setup.tooltip": "창과 모니터, 그리고 플레이어가 플레이할 위치입니다.",
-  "horizon.plain.official": "런처, 모드, 업데이트가 포함된 공식 Solara-Rust: rust.solara-inc.in",
+  "horizon.plain.official": "Solara-Rust (based on Horizon) · github.com/Solara-Inc-Development/Solara-Rust",
   "horizon.pvp.chat_compact": "간단한 채팅",
   "horizon.pvp.chat_compact.tooltip": "연속으로 반복된 메시지는 한 번만 표시하며 몇 번 왔는지 (x3)처럼 보여줍니다.",
   "horizon.pvp.chat_copy": "클릭하여 복사",

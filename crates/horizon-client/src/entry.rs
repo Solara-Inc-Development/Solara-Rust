@@ -176,10 +176,11 @@ pub fn start<G>(
     // Splitscreen's app, until its crate registers it (spec #14206).
     game::split::register();
     // horizon-extras (docs/forking.md): without the feature, no Horizon Settings or Mods page.
-    if !cfg!(feature = "horizon-extras") {
-        horizon_client::options_ui::HORIZON_EXTRAS
-            .store(false, std::sync::atomic::Ordering::Relaxed);
-    }
+    // Explicitly store both states so re-entry or tests reflect the compiled feature flag.
+    horizon_client::options_ui::HORIZON_EXTRAS.store(
+        cfg!(feature = "horizon-extras"),
+        std::sync::atomic::Ordering::Relaxed,
+    );
     horizon_client::telemetry::mark_start();
     // Opt-in telemetry keeps each crash report (docs/telemetry.md), whatever the mode.
     crash::on_report(horizon_client::telemetry::keep_crash);

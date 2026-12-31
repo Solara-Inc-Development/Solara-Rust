@@ -605,7 +605,7 @@
   "horizon.pages.split_settings": "Gosodiadau Sgrin Hollt",
   "horizon.pages.split_setup": "Gosod Sgrîn Hollt",
   "horizon.pages.split_setup.tooltip": "Y ffenestri a'r monitorau, a phwy sy'n chwarae ble.",
-  "horizon.plain.official": "Solara-Rust swyddogol gyda lansiwr, mods a diweddariadau: rust.solara-inc.in",
+  "horizon.plain.official": "Solara-Rust (based on Horizon) · github.com/Solara-Inc-Development/Solara-Rust",
   "horizon.pvp.chat_compact": "Sgwrs gryno",
   "horizon.pvp.chat_compact.tooltip": "Mae neges a ailadroddwyd yn olynol yn ymddangos unwaith, gyda faint o weithiau y daeth: (x3).",
   "horizon.pvp.chat_copy": "Copïo ar glic",

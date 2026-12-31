@@ -605,7 +605,7 @@
   "horizon.pages.split_settings": "Pantaila zatituko ezarpenak",
   "horizon.pages.split_setup": "Pantaila zatituaren konfigurazioa",
   "horizon.pages.split_setup.tooltip": "Leihoak eta monitoreak, eta nork jokatzen duen non.",
-  "horizon.plain.official": "Solara-Rust ofiziala abiarazlearekin, mod-ekin eta eguneraketekin: rust.solara-inc.in",
+  "horizon.plain.official": "Solara-Rust (based on Horizon) · github.com/Solara-Inc-Development/Solara-Rust",
   "horizon.pvp.chat_compact": "Txat trinkoa",
   "horizon.pvp.chat_compact.tooltip": "Segidan errepikatutako mezu bat behin erakusten da, zenbat aldiz iritsi zen adierazita: (x3).",
   "horizon.pvp.chat_copy": "Kopiatu klik eginez",

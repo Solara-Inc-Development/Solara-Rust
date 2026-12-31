@@ -546,7 +546,7 @@
   "Brighter-than-white output on an HDR display.": "在 HDR 顯示器上輸出比純白更亮的畫面。",
   "Results for \"%s\"": "「%s」的搜尋結果",
   "No settings match.": "沒有符合的設定。",
-  "horizon.plain.official": "含啟動器、模組與更新的官方 Solara-Rust：rust.solara-inc.in",
+  "horizon.plain.official": "Solara-Rust (based on Horizon) · github.com/Solara-Inc-Development/Solara-Rust",
   "horizon.title.not_affiliated": "與 Mojang 或 Microsoft 無關",
   "horizon.extras.header.third_person": "第三人稱",
   "horizon.extras.header.inventory": "物品欄",

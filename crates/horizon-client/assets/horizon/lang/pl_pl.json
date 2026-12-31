@@ -608,7 +608,7 @@
   "horizon.pages.split_settings": "Ustawienia Podzielonego Ekranu",
   "horizon.pages.split_setup": "Konfiguracja Podzielonego Ekranu",
   "horizon.pages.split_setup.tooltip": "Gracze na tym komputerze: kontrolery mogą dołączyć do twojego świata.",
-  "horizon.plain.official": "Oficjalny Solara-Rust z launcherem, modami i aktualizacjami: rust.solara-inc.in",
+  "horizon.plain.official": "Solara-Rust (based on Horizon) · github.com/Solara-Inc-Development/Solara-Rust",
   "horizon.pvp.chat_compact": "Kompaktowy czat",
   "horizon.pvp.chat_compact.tooltip": "Wiadomość powtórzona z rzędu pokazuje się raz, z liczbą powtórzeń: (x3).",
   "horizon.pvp.chat_copy": "Kopiuj kliknięciem",

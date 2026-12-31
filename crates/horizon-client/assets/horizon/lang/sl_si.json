@@ -605,7 +605,7 @@
   "horizon.pages.split_settings": "Nastavitve razdeljenega zaslona",
   "horizon.pages.split_setup": "Nastavitev razdeljenega zaslona",
   "horizon.pages.split_setup.tooltip": "Okna in monitorji ter kdo kje igra.",
-  "horizon.plain.official": "Uradni Solara-Rust z zaganjalnikom, modifikacijami in posodobitvami: rust.solara-inc.in",
+  "horizon.plain.official": "Solara-Rust (based on Horizon) · github.com/Solara-Inc-Development/Solara-Rust",
   "horizon.pvp.chat_compact": "Strnjen klepet",
   "horizon.pvp.chat_compact.tooltip": "Sporočilo, ki se ponovi zaporedoma, se prikaže enkrat, s številom ponovitev: (x3).",
   "horizon.pvp.chat_copy": "Kopiraj ob kliku",

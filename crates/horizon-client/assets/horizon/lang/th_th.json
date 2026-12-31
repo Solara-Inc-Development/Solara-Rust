@@ -624,7 +624,7 @@
   "horizon.pages.split_settings": "การตั้งค่าการแบ่งหน้าจอ",
   "horizon.pages.split_setup": "ตั้งค่าการแบ่งหน้าจอ",
   "horizon.pages.split_setup.tooltip": "หน้าต่างและจอภาพ พร้อมกำหนดตำแหน่งของผู้เล่นแต่ละคน",
-  "horizon.plain.official": "Solara-Rust อย่างเป็นทางการ พร้อมตัวเปิดเกม ม็อด และอัปเดต: rust.solara-inc.in",
+  "horizon.plain.official": "Solara-Rust (based on Horizon) · github.com/Solara-Inc-Development/Solara-Rust",
   "horizon.pvp.chat_compact": "แชตแบบกระชับ",
   "horizon.pvp.chat_compact.tooltip": "ข้อความที่ซ้ำกันติดกันจะแสดงเพียงครั้งเดียว พร้อมจำนวนครั้งที่ได้รับ เช่น (x3)",
   "horizon.pvp.chat_copy": "คลิกเพื่อคัดลอก",

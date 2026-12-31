@@ -605,7 +605,7 @@
   "horizon.pages.split_settings": "ການຕັ້ງຄ່າ Splitscreen",
   "horizon.pages.split_setup": "ການຕັ້ງຄ່າ Splitscreen",
   "horizon.pages.split_setup.tooltip": "ປ່ອງຢ້ຽມແລະຈໍພາບ, ແລະໃຜຫຼີ້ນຢູ່ໃສ.",
-  "horizon.plain.official": "Solara-Rust ຢ່າງເປັນທາງການ ພ້ອມຕົວເປີດໃຊ້, mods ແລະ ການອັບເດດ: rust.solara-inc.in",
+  "horizon.plain.official": "Solara-Rust (based on Horizon) · github.com/Solara-Inc-Development/Solara-Rust",
   "horizon.pvp.chat_compact": "ແຊັດແບບກະທັດລັດ",
   "horizon.pvp.chat_compact.tooltip": "ຂໍ້ຄວາມທີ່ເວົ້າຊ້ຳຕິດຕໍ່ກັນຈະສະແດງຄັ້ງດຽວ, ພ້ອມຈຳນວນຄັ້ງທີ່ມັນມາ: (x3).",
   "horizon.pvp.chat_copy": "ສຳເນົາເມື່ອຄລິກ",

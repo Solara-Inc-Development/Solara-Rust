@@ -605,7 +605,7 @@
   "horizon.pages.split_settings": "Jaetun näytön asetukset",
   "horizon.pages.split_setup": "Jaetun näytön asetukset",
   "horizon.pages.split_setup.tooltip": "Ikkunat ja näytöt ja kuka pelaa missä.",
-  "horizon.plain.official": "Virallinen Solara-Rust käynnistysohjelmalla, modeilla ja päivityksillä: rust.solara-inc.in",
+  "horizon.plain.official": "Solara-Rust (based on Horizon) · github.com/Solara-Inc-Development/Solara-Rust",
   "horizon.pvp.chat_compact": "Tiivis chat",
   "horizon.pvp.chat_compact.tooltip": "Peräkkäin toistuva viesti näkyy kerran ja kertoo, kuinka monta kertaa se tuli: (x3).",
   "horizon.pvp.chat_copy": "Kopioi napsauttamalla",

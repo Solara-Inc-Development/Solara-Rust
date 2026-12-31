@@ -605,7 +605,7 @@
   "horizon.pages.split_settings": "Splitscreen Parametrləri",
   "horizon.pages.split_setup": "Splitscreen Quraşdırma",
   "horizon.pages.split_setup.tooltip": "Pəncərələr və monitorlar və kim harada oynayır.",
-  "horizon.plain.official": "Rəsmi Solara-Rust, başlatıcı, modlar və yeniləmələrlə: rust.solara-inc.in",
+  "horizon.plain.official": "Solara-Rust (based on Horizon) · github.com/Solara-Inc-Development/Solara-Rust",
   "horizon.pvp.chat_compact": "Yığcam söhbət",
   "horizon.pvp.chat_compact.tooltip": "Ardıcıl təkrarlanan mesaj bir dəfə göstərilir, neçə dəfə gəldiyi ilə: (x3).",
   "horizon.pvp.chat_copy": "Klikləyəndə kopyala",

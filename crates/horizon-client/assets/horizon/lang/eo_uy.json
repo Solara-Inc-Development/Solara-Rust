@@ -605,7 +605,7 @@
   "horizon.pages.split_settings": "Splitekranaj Agordoj",
   "horizon.pages.split_setup": "Agordo de Splitekrano",
   "horizon.pages.split_setup.tooltip": "La fenestroj kaj monitoroj, kaj kiu ludas kie.",
-  "horizon.plain.official": "Oficiala Solara-Rust kun lanĉilo, modoj kaj ĝisdatigoj: rust.solara-inc.in",
+  "horizon.plain.official": "Solara-Rust (based on Horizon) · github.com/Solara-Inc-Development/Solara-Rust",
   "horizon.pvp.chat_compact": "Kompakta babilo",
   "horizon.pvp.chat_compact.tooltip": "Mesaĝo ripetita sinsekve montriĝas unufoje, kun kiom da fojoj ĝi alvenis: (x3).",
   "horizon.pvp.chat_copy": "Kopii per klako",

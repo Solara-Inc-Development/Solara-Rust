@@ -605,7 +605,7 @@
   "horizon.pages.split_settings": "Cài đặt chia màn hình",
   "horizon.pages.split_setup": "Thiết lập màn hình chia nhỏ",
   "horizon.pages.split_setup.tooltip": "Cửa sổ và màn hình, ai chơi ở đâu.",
-  "horizon.plain.official": "Solara-Rust chính thức với trình khởi chạy, mod và cập nhật: rust.solara-inc.in",
+  "horizon.plain.official": "Solara-Rust (based on Horizon) · github.com/Solara-Inc-Development/Solara-Rust",
   "horizon.pvp.chat_compact": "Trò chuyện gọn",
   "horizon.pvp.chat_compact.tooltip": "Tin nhắn lặp liên tiếp chỉ hiện một lần, kèm số lần xuất hiện: (x3).",
   "horizon.pvp.chat_copy": "Nhấp để sao chép",

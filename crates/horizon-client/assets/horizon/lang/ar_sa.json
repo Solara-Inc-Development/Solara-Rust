@@ -605,7 +605,7 @@
   "horizon.pages.split_settings": "إعدادات تقسيم الشاشة",
   "horizon.pages.split_setup": "إعداد تقسيم الشاشة",
   "horizon.pages.split_setup.tooltip": "النوافذ والشاشات ومن يلعب أين.",
-  "horizon.plain.official": "Solara-Rust الرسمي مع المشغّل والتعديلات والتحديثات: rust.solara-inc.in",
+  "horizon.plain.official": "Solara-Rust (based on Horizon) · github.com/Solara-Inc-Development/Solara-Rust",
   "horizon.pvp.chat_compact": "دردشة مدمجة",
   "horizon.pvp.chat_compact.tooltip": "الرسالة المتكررة على التوالي تظهر مرة واحدة، مع عدد مرات وصولها: (x3).",
   "horizon.pvp.chat_copy": "نسخ بالنقر",

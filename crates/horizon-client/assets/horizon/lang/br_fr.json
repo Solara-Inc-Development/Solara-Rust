@@ -605,7 +605,7 @@
   "horizon.pages.split_settings": "Arventennoù ar skramm rannet",
   "horizon.pages.split_setup": "Arventennoù ar skramm rannet",
   "horizon.pages.split_setup.tooltip": "Ar prenestroù hag ar skrammoù, ha piv a c'hoari pelec'h.",
-  "horizon.plain.official": "Solara-Rust ofisiel gant lañser, modoù hag hizivadennoù : rust.solara-inc.in",
+  "horizon.plain.official": "Solara-Rust (based on Horizon) · github.com/Solara-Inc-Development/Solara-Rust",
   "horizon.pvp.chat_compact": "Flapañ berr",
   "horizon.pvp.chat_compact.tooltip": "Ur gemennadenn adlavaret heuliet hepken a ziskouez ur wech, gant ped gwech e teuas : (x3).",
   "horizon.pvp.chat_copy": "Eilañ gant ur c'hlik",

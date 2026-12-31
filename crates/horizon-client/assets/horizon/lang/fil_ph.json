@@ -605,7 +605,7 @@
   "horizon.pages.split_settings": "Mga Setting ng Splitscreen",
   "horizon.pages.split_setup": "Pag-setup ng Splitscreen",
   "horizon.pages.split_setup.tooltip": "Ang mga bintana at monitor, at kung saan naglalaro.",
-  "horizon.plain.official": "Opisyal na Solara-Rust na may launcher, mga mod at update: rust.solara-inc.in",
+  "horizon.plain.official": "Solara-Rust (based on Horizon) · github.com/Solara-Inc-Development/Solara-Rust",
   "horizon.pvp.chat_compact": "Siksik na chat",
   "horizon.pvp.chat_compact.tooltip": "Ang mensaheng paulit-ulit na magkasunod ay isang beses lang lumalabas, kasama kung ilang beses dumating: (x3).",
   "horizon.pvp.chat_copy": "Kopyahin sa click",
