@@ -49,10 +49,22 @@ fn chunk_slot_index(pos: ChunkPos) -> usize {
 
 /// Encodes a `WorldChunk` into an uncompressed Anvil Level Root NBT compound.
 pub fn chunk_to_nbt(chunk: &WorldChunk) -> NbtTag {
+    chunk_to_nbt_with_block_entities(chunk, &[])
+}
+
+/// Encodes a `WorldChunk` plus optional `block_entities` NBT compounds into an Anvil Level Root NBT.
+pub fn chunk_to_nbt_with_block_entities(chunk: &WorldChunk, block_entities: &[NbtTag]) -> NbtTag {
     let mut section_tags = Vec::new();
 
     for (sec_idx, sec) in chunk.sections.iter().enumerate() {
-        if sec.is_empty() {
+        let base_biome = sec.get_biome_cell(0, 0, 0);
+        let has_varied_biomes = (0..64).any(|i| {
+            let bx = i & 3;
+            let bz = (i >> 2) & 3;
+            let by = i >> 4;
+            sec.get_biome_cell(bx, by, bz) != base_biome
+        });
+        if sec.is_empty() && !has_varied_biomes && base_biome == solara_data::biomes::id::PLAINS {
             continue;
         }
         let section_y = ((chunk.min_y / 16) + sec_idx as i32) as i8;
@@ -76,15 +88,23 @@ pub fn chunk_to_nbt(chunk: &WorldChunk) -> NbtTag {
         let palette_nbt: Vec<NbtTag> = palette_states
             .iter()
             .map(|&st| {
-                // Store exact state_id alongside canonical block Name so multi-property blocks
-                // preserve lossless state IDs while staying valid Anvil NBT!
+                // Store canonical block Name, Vanilla Properties compound, and exact SolaraStateId
+                // so both Vanilla tools and lossless Solara reloads agree completely.
                 let name = generated_blocks::block_by_state_id(st)
                     .map(|b| b.name)
                     .unwrap_or("minecraft:air");
-                NbtTag::Compound(vec![
-                    ("Name".into(), NbtTag::String(name.to_owned())),
-                    ("SolaraStateId".into(), NbtTag::Int(st as i32)),
-                ])
+                let mut entry = vec![("Name".into(), NbtTag::String(name.to_owned()))];
+                let mut props_buf = [("", ""); 16];
+                let prop_count = generated_blocks::state_properties_buf(st, &mut props_buf);
+                if prop_count > 0 {
+                    let props = props_buf[..prop_count]
+                        .iter()
+                        .map(|&(k, v)| (k.to_owned(), NbtTag::String(v.to_owned())))
+                        .collect();
+                    entry.push(("Properties".into(), NbtTag::Compound(props)));
+                }
+                entry.push(("SolaraStateId".into(), NbtTag::Int(st as i32)));
+                NbtTag::Compound(entry)
             })
             .collect();
 
@@ -104,20 +124,69 @@ pub fn chunk_to_nbt(chunk: &WorldChunk) -> NbtTag {
             block_states_fields.push(("data".into(), NbtTag::LongArray(longs)));
         }
 
+        // Encode 4x4x4 biomes palette + optional packed data array.
+        let mut biome_to_idx: HashMap<u32, u32> = HashMap::new();
+        let mut biome_palette: Vec<u32> = Vec::new();
+        for i in 0..64 {
+            let bx = i & 3;
+            let bz = (i >> 2) & 3;
+            let by = i >> 4;
+            let bid = sec.get_biome_cell(bx, by, bz);
+            biome_to_idx.entry(bid).or_insert_with(|| {
+                let idx = biome_palette.len() as u32;
+                biome_palette.push(bid);
+                idx
+            });
+        }
+        let biome_palette_nbt: Vec<NbtTag> = biome_palette
+            .iter()
+            .map(|&bid| NbtTag::String(solara_data::biomes::biome_name_by_id(bid).to_owned()))
+            .collect();
+        let mut biomes_fields = vec![("palette".into(), NbtTag::List(biome_palette_nbt))];
+        if biome_palette.len() > 1 {
+            let bits = (usize::BITS - (biome_palette.len() - 1).leading_zeros()).max(1) as u8;
+            let mut bstorage = BitStorage::new(bits, 64);
+            for i in 0..64 {
+                let bx = i & 3;
+                let bz = (i >> 2) & 3;
+                let by = i >> 4;
+                let bid = sec.get_biome_cell(bx, by, bz);
+                bstorage.set(i, biome_to_idx[&bid]);
+            }
+            let longs: Vec<i64> = bstorage.longs().iter().map(|&w| w as i64).collect();
+            biomes_fields.push(("data".into(), NbtTag::LongArray(longs)));
+        }
+
         section_tags.push(NbtTag::Compound(vec![
             ("Y".into(), NbtTag::Byte(section_y)),
             ("block_states".into(), NbtTag::Compound(block_states_fields)),
+            ("biomes".into(), NbtTag::Compound(biomes_fields)),
         ]));
     }
 
-    NbtTag::Compound(vec![
+    let mut root_fields = vec![
         ("DataVersion".into(), NbtTag::Int(ANVIL_DATA_VERSION)),
         ("xPos".into(), NbtTag::Int(chunk.pos.x)),
         ("yPos".into(), NbtTag::Int(chunk.min_y / 16)),
         ("zPos".into(), NbtTag::Int(chunk.pos.z)),
         ("Status".into(), NbtTag::String("minecraft:full".into())),
         ("sections".into(), NbtTag::List(section_tags)),
-    ])
+    ];
+    if !block_entities.is_empty() {
+        root_fields.push((
+            "block_entities".into(),
+            NbtTag::List(block_entities.to_vec()),
+        ));
+    }
+    NbtTag::Compound(root_fields)
+}
+
+/// Extracts persisted `block_entities` compounds from an Anvil chunk root NBT compound.
+pub fn read_block_entities_from_nbt(root: &NbtTag) -> Vec<NbtTag> {
+    match root.get("block_entities") {
+        Some(NbtTag::List(items)) => items.clone(),
+        _ => Vec::new(),
+    }
 }
 
 /// Reconstructs a `WorldChunk` from an Anvil Level Root NBT compound using Overworld bounds.
@@ -162,62 +231,100 @@ pub fn chunk_from_nbt_with_bounds(
         }
         let sec_idx = sec_idx_i32 as usize;
 
-        let Some(bs_tag) = sec_tag.get("block_states") else {
-            continue;
-        };
-        let Some(NbtTag::List(palette_list)) = bs_tag.get("palette") else {
-            continue;
-        };
-        if palette_list.is_empty() {
-            continue;
-        }
-
-        let mut palette_ids = Vec::with_capacity(palette_list.len());
-        for entry in palette_list {
-            if let Some(NbtTag::Int(exact_id)) = entry.get("SolaraStateId")
-                && let Ok(st) = u32::try_from(*exact_id)
-                && generated_blocks::block_by_state_id(st).is_some()
-            {
-                palette_ids.push(st);
-            } else if let Some(NbtTag::String(name)) = entry.get("Name") {
-                palette_ids.push(generated_blocks::default_state_by_name(name).unwrap_or(0));
-            } else {
-                palette_ids.push(0);
+        if let Some(bs_tag) = sec_tag.get("block_states")
+            && let Some(NbtTag::List(palette_list)) = bs_tag.get("palette")
+            && !palette_list.is_empty()
+        {
+            let mut palette_ids = Vec::with_capacity(palette_list.len());
+            for entry in palette_list {
+                if let Some(NbtTag::Int(exact_id)) = entry.get("SolaraStateId")
+                    && let Ok(st) = u32::try_from(*exact_id)
+                    && generated_blocks::block_by_state_id(st).is_some()
+                {
+                    palette_ids.push(st);
+                } else if let Some(NbtTag::String(name)) = entry.get("Name") {
+                    let mut st = generated_blocks::default_state_by_name(name).unwrap_or(0);
+                    if let Some(NbtTag::Compound(props)) = entry.get("Properties") {
+                        for (pk, pv) in props {
+                            if let NbtTag::String(val) = pv
+                                && let Some(updated) =
+                                    generated_blocks::with_state_property(st, pk, val)
+                            {
+                                st = updated;
+                            }
+                        }
+                    }
+                    palette_ids.push(st);
+                } else {
+                    palette_ids.push(0);
+                }
             }
-        }
 
-        if palette_ids.len() == 1 {
-            let st = palette_ids[0];
-            if st != generated_blocks::default_state::AIR {
-                for y in 0..16 {
-                    for z in 0..16 {
-                        for x in 0..16 {
-                            chunk.sections[sec_idx].set(x, y, z, st);
+            if palette_ids.len() == 1 {
+                let st = palette_ids[0];
+                if st != generated_blocks::default_state::AIR {
+                    for y in 0..16 {
+                        for z in 0..16 {
+                            for x in 0..16 {
+                                chunk.sections[sec_idx].set(x, y, z, st);
+                            }
                         }
                     }
                 }
+            } else if let Some(NbtTag::LongArray(longs)) = bs_tag.get("data") {
+                let bits = (usize::BITS - (palette_ids.len() - 1).leading_zeros()).max(4) as usize;
+                let entries_per_long = 64 / bits;
+                let mask = (1u64 << bits) - 1;
+                let mut section = ChunkSection::new_air();
+                for i in 0..SECTION_VOLUME {
+                    let long_idx = i / entries_per_long;
+                    let bit_off = (i % entries_per_long) * bits;
+                    if let Some(&word) = longs.get(long_idx) {
+                        let p_idx = (((word as u64) >> bit_off) & mask) as usize;
+                        let st = palette_ids.get(p_idx).copied().unwrap_or(0);
+                        if st != generated_blocks::default_state::AIR {
+                            section.set(i & 0xF, i >> 8, (i >> 4) & 0xF, st);
+                        }
+                    }
+                }
+                let _ = PalettedBlocks::filled(0); // keep import clean
+                chunk.sections[sec_idx] = section;
             }
-            continue;
         }
 
-        if let Some(NbtTag::LongArray(longs)) = bs_tag.get("data") {
-            let bits = (usize::BITS - (palette_ids.len() - 1).leading_zeros()).max(4) as usize;
-            let entries_per_long = 64 / bits;
-            let mask = (1u64 << bits) - 1;
-            let mut section = ChunkSection::new_air();
-            for i in 0..SECTION_VOLUME {
-                let long_idx = i / entries_per_long;
-                let bit_off = (i % entries_per_long) * bits;
-                if let Some(&word) = longs.get(long_idx) {
-                    let p_idx = (((word as u64) >> bit_off) & mask) as usize;
-                    let st = palette_ids.get(p_idx).copied().unwrap_or(0);
-                    if st != generated_blocks::default_state::AIR {
-                        section.set(i & 0xF, i >> 8, (i >> 4) & 0xF, st);
+        // Restore 4x4x4 biomes AFTER block_states so replacing the section never clears them.
+        if let Some(biomes_tag) = sec_tag.get("biomes")
+            && let Some(NbtTag::List(b_palette)) = biomes_tag.get("palette")
+            && !b_palette.is_empty()
+        {
+            let b_ids: Vec<u32> = b_palette
+                .iter()
+                .map(|entry| match entry {
+                    NbtTag::String(k) => solara_data::biomes::biome_by_key(k)
+                        .map(|d| d.id)
+                        .unwrap_or(solara_data::biomes::id::PLAINS),
+                    _ => solara_data::biomes::id::PLAINS,
+                })
+                .collect();
+            if b_ids.len() == 1 {
+                chunk.sections[sec_idx].set_biome_id(b_ids[0]);
+            } else if let Some(NbtTag::LongArray(longs)) = biomes_tag.get("data") {
+                let bits = (usize::BITS - (b_ids.len() - 1).leading_zeros()).max(1) as usize;
+                let entries_per_long = 64 / bits;
+                let mask = (1u64 << bits) - 1;
+                for i in 0..64 {
+                    let long_idx = i / entries_per_long;
+                    let bit_off = (i % entries_per_long) * bits;
+                    if let Some(&word) = longs.get(long_idx) {
+                        let p_idx = (((word as u64) >> bit_off) & mask) as usize;
+                        let bid = b_ids
+                            .get(p_idx)
+                            .copied()
+                            .unwrap_or(solara_data::biomes::id::PLAINS);
+                        chunk.sections[sec_idx].set_biome_cell(i & 3, i >> 4, (i >> 2) & 3, bid);
                     }
                 }
             }
-            let _ = PalettedBlocks::filled(0); // keep import clean
-            chunk.sections[sec_idx] = section;
         }
     }
 
@@ -326,7 +433,16 @@ impl AnvilRegion {
     }
 
     pub fn put_chunk(&mut self, chunk: &WorldChunk, timestamp_secs: u32) -> Result<(), AnvilError> {
-        let nbt = chunk_to_nbt(chunk);
+        self.put_chunk_with_block_entities(chunk, &[], timestamp_secs)
+    }
+
+    pub fn put_chunk_with_block_entities(
+        &mut self,
+        chunk: &WorldChunk,
+        block_entities: &[NbtTag],
+        timestamp_secs: u32,
+    ) -> Result<(), AnvilError> {
+        let nbt = chunk_to_nbt_with_block_entities(chunk, block_entities);
         let mut w = PacketWriter::with_capacity(4096);
         try_write_named_nbt(&mut w, "", &nbt)?;
 
@@ -354,6 +470,18 @@ impl AnvilRegion {
         section_count: usize,
         has_skylight: bool,
     ) -> Result<Option<WorldChunk>, AnvilError> {
+        Ok(self
+            .get_chunk_with_block_entities(pos, min_y, section_count, has_skylight)?
+            .map(|(chunk, _)| chunk))
+    }
+
+    pub fn get_chunk_with_block_entities(
+        &self,
+        pos: ChunkPos,
+        min_y: i32,
+        section_count: usize,
+        has_skylight: bool,
+    ) -> Result<Option<(WorldChunk, Vec<NbtTag>)>, AnvilError> {
         let slot = chunk_slot_index(pos);
         let Some((_, payload)) = &self.compressed_chunks[slot] else {
             return Ok(None);
@@ -403,15 +531,12 @@ impl AnvilRegion {
 
         let mut r = PacketReader::new(&raw_nbt);
         let (_name, tag) = read_named_nbt(&mut r)?;
-        Ok(Some(chunk_from_nbt_with_bounds(
-            &tag,
-            min_y,
-            section_count,
-            has_skylight,
-        )?))
+        let chunk = chunk_from_nbt_with_bounds(&tag, min_y, section_count, has_skylight)?;
+        let block_entities = read_block_entities_from_nbt(&tag);
+        Ok(Some((chunk, block_entities)))
     }
 
-    pub fn to_bytes(&self) -> Vec<u8> {
+    pub fn try_to_bytes(&self) -> Result<Vec<u8>, AnvilError> {
         let mut out = vec![0u8; HEADER_SECTORS * SECTOR_BYTES];
         let mut next_sector = HEADER_SECTORS;
 
@@ -419,10 +544,19 @@ impl AnvilRegion {
             let Some((timestamp, payload)) = maybe else {
                 continue;
             };
-            let total_chunk_bytes = 4 + payload.len();
+            let total_chunk_bytes = 4usize.checked_add(payload.len()).ok_or_else(|| {
+                AnvilError::CorruptRegion(format!("chunk slot {slot} byte length overflow"))
+            })?;
             let sectors_needed = total_chunk_bytes.div_ceil(SECTOR_BYTES);
             if sectors_needed > 255 {
-                continue;
+                return Err(AnvilError::CorruptRegion(format!(
+                    "chunk slot {slot} requires {sectors_needed} sectors (Anvil max is 255)"
+                )));
+            }
+            if next_sector > 0x00FF_FFFF {
+                return Err(AnvilError::CorruptRegion(format!(
+                    "region sector offset {next_sector} exceeds 24-bit Anvil header limit"
+                )));
             }
 
             let loc_entry = ((next_sector as u32) << 8) | (sectors_needed as u32);
@@ -439,7 +573,7 @@ impl AnvilRegion {
 
             next_sector += sectors_needed;
         }
-        out
+        Ok(out)
     }
 
     pub fn save_atomic(&self, path: &Path) -> Result<(), AnvilError> {
@@ -447,7 +581,7 @@ impl AnvilRegion {
             fs::create_dir_all(parent)?;
         }
         let tmp = path.with_extension("mca.tmp");
-        fs::write(&tmp, self.to_bytes())?;
+        fs::write(&tmp, self.try_to_bytes()?)?;
         fs::rename(&tmp, path)?;
         Ok(())
     }
@@ -469,7 +603,7 @@ mod tests {
         let mut region = AnvilRegion::new_empty();
         region.put_chunk(&chunk, 1_700_000_000).expect("put chunk");
 
-        let mca_bytes = region.to_bytes();
+        let mca_bytes = region.try_to_bytes().expect("serialize mca");
         assert_eq!(mca_bytes.len() % SECTOR_BYTES, 0);
 
         let parsed = AnvilRegion::from_bytes(&mca_bytes).expect("parse mca");
@@ -558,6 +692,95 @@ mod tests {
         region.compressed_chunks[0] = Some((1, payload));
         assert!(matches!(
             region.get_chunk(ChunkPos { x: 0, z: 0 }),
+            Err(AnvilError::CorruptRegion(_))
+        ));
+    }
+
+    #[test]
+    fn anvil_roundtrips_properties_biomes_block_entities_and_rejects_over_255_sectors() {
+        let pos = ChunkPos { x: 1, z: -1 };
+        let mut chunk = WorldChunk::new_empty(pos);
+        let base_stair =
+            generated_blocks::default_state_by_name("minecraft:oak_stairs").expect("oak_stairs");
+        let east_top_stair = generated_blocks::with_state_property(base_stair, "facing", "east")
+            .and_then(|s| generated_blocks::with_state_property(s, "half", "top"))
+            .and_then(|s| generated_blocks::with_state_property(s, "waterlogged", "true"))
+            .expect("stair props");
+        chunk.set_world_block(3, -60, 5, east_top_stair);
+        chunk.sections[0].set_biome_cell(0, 0, 0, solara_data::biomes::id::DESERT);
+        chunk.sections[0].set_biome_cell(2, 1, 3, solara_data::biomes::id::CHERRY_GROVE);
+        chunk.sections[0].set_biome_cell(3, 3, 3, solara_data::biomes::id::LUSH_CAVES);
+
+        let chest_be = NbtTag::Compound(vec![
+            ("id".into(), NbtTag::String("minecraft:chest".into())),
+            ("x".into(), NbtTag::Int(19)),
+            ("y".into(), NbtTag::Int(-60)),
+            ("z".into(), NbtTag::Int(-11)),
+            ("Items".into(), NbtTag::List(Vec::new())),
+        ]);
+
+        // Verify vanilla Properties decode works even when SolaraStateId is stripped.
+        let vanilla_nbt = NbtTag::Compound(vec![
+            ("xPos".into(), NbtTag::Int(1)),
+            ("zPos".into(), NbtTag::Int(-1)),
+            (
+                "sections".into(),
+                NbtTag::List(vec![NbtTag::Compound(vec![
+                    ("Y".into(), NbtTag::Byte(-4)),
+                    (
+                        "block_states".into(),
+                        NbtTag::Compound(vec![(
+                            "palette".into(),
+                            NbtTag::List(vec![NbtTag::Compound(vec![
+                                ("Name".into(), NbtTag::String("minecraft:oak_stairs".into())),
+                                (
+                                    "Properties".into(),
+                                    NbtTag::Compound(vec![
+                                        ("facing".into(), NbtTag::String("east".into())),
+                                        ("half".into(), NbtTag::String("top".into())),
+                                        ("waterlogged".into(), NbtTag::String("true".into())),
+                                    ]),
+                                ),
+                            ])]),
+                        )]),
+                    ),
+                ])]),
+            ),
+        ]);
+        let from_vanilla = chunk_from_nbt(&vanilla_nbt).expect("decode vanilla props");
+        assert_eq!(from_vanilla.sections[0].get(0, 0, 0), east_top_stair);
+
+        // Full AnvilRegion roundtrip preserves Properties, biomes, and block_entities.
+        let mut region = AnvilRegion::new_empty();
+        region
+            .put_chunk_with_block_entities(&chunk, std::slice::from_ref(&chest_be), 1_700_000_001)
+            .expect("put chunk");
+        let bytes = region.try_to_bytes().expect("serialize");
+        let parsed = AnvilRegion::from_bytes(&bytes).expect("parse");
+        let (loaded, bes) = parsed
+            .get_chunk_with_block_entities(pos, OVERWORLD_MIN_Y, OVERWORLD_SECTIONS, true)
+            .expect("get")
+            .expect("exists");
+        assert_eq!(loaded.sections[0].get(3, 4, 5), east_top_stair);
+        assert_eq!(
+            loaded.sections[0].get_biome_cell(0, 0, 0),
+            solara_data::biomes::id::DESERT
+        );
+        assert_eq!(
+            loaded.sections[0].get_biome_cell(2, 1, 3),
+            solara_data::biomes::id::CHERRY_GROVE
+        );
+        assert_eq!(
+            loaded.sections[0].get_biome_cell(3, 3, 3),
+            solara_data::biomes::id::LUSH_CAVES
+        );
+        assert_eq!(bes, vec![chest_be]);
+
+        // Oversized chunk requiring > 255 sectors must fail explicitly instead of being dropped.
+        let mut huge = AnvilRegion::new_empty();
+        huge.compressed_chunks[0] = Some((1, vec![COMPRESSION_NONE; 255 * SECTOR_BYTES + 1]));
+        assert!(matches!(
+            huge.try_to_bytes(),
             Err(AnvilError::CorruptRegion(_))
         ));
     }
