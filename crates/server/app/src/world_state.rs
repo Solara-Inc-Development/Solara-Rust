@@ -731,7 +731,7 @@ impl LiveWorld {
             "multi-core spawn world initialization complete"
         );
 
-        let (broadcast_tx, _) = broadcast::channel(2048);
+        let (broadcast_tx, _) = broadcast::channel(4096);
         Ok(Self {
             dimension_kind,
             region_dir,

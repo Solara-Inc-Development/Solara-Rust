@@ -2087,7 +2087,18 @@ async fn run_gameplay_smoke_session(
         )
         .unwrap_or(0.05);
         let wait_ms = ((1.0 / inc).ceil() as u64) * 50 + 50;
-        tokio::time::sleep(std::time::Duration::from_millis(wait_ms)).await;
+        let mine_until = tokio::time::Instant::now() + std::time::Duration::from_millis(wait_ms);
+        while tokio::time::Instant::now() < mine_until {
+            let remaining = mine_until.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            match tokio::time::timeout(remaining, read_next_play_event(conn)).await {
+                Ok(Ok(_)) => {}
+                Ok(Err(e)) => return Err(e.into()),
+                Err(_) => break,
+            }
+        }
     }
     conn.send_packet(
         c2s::PLAYER_ACTION,
@@ -2096,8 +2107,19 @@ async fn run_gameplay_smoke_session(
     .await?;
 
     let mut saw_break = false;
-    for _ in 0..1024 {
-        if let PlayServerEvent::BlockUpdate { pos, state_id } = read_next_play_event(conn).await?
+    let mut break_events_seen = 0usize;
+    let break_deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    while tokio::time::Instant::now() < break_deadline {
+        let remaining = break_deadline.saturating_duration_since(tokio::time::Instant::now());
+        let ev = tokio::time::timeout(remaining, read_next_play_event(conn))
+            .await
+            .map_err(|_| {
+                anyhow::anyhow!(
+                    "timed out waiting for live BLOCK_UPDATE for broken block {target_break:?} after {break_events_seen} events"
+                )
+            })??;
+        break_events_seen += 1;
+        if let PlayServerEvent::BlockUpdate { pos, state_id } = ev
             && pos == target_break
         {
             world.set_block(pos.0, pos.1, pos.2, state_id);
@@ -2107,7 +2129,9 @@ async fn run_gameplay_smoke_session(
         }
     }
     if !saw_break {
-        bail!("did not receive live BLOCK_UPDATE for broken block");
+        bail!(
+            "did not receive live BLOCK_UPDATE for broken block {target_break:?} after {break_events_seen} events"
+        );
     }
 
     conn.send_packet(c2s::SET_CARRIED_ITEM, &encode_set_carried_item(7))
@@ -2117,8 +2141,19 @@ async fn run_gameplay_smoke_session(
         .await?;
 
     let mut placed_state = None;
-    for _ in 0..1024 {
-        if let PlayServerEvent::BlockUpdate { pos, state_id } = read_next_play_event(conn).await?
+    let mut place_events_seen = 0usize;
+    let place_deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    while tokio::time::Instant::now() < place_deadline {
+        let remaining = place_deadline.saturating_duration_since(tokio::time::Instant::now());
+        let ev = tokio::time::timeout(remaining, read_next_play_event(conn))
+            .await
+            .map_err(|_| {
+                anyhow::anyhow!(
+                    "timed out waiting for placed GLASS BLOCK_UPDATE after {place_events_seen} events"
+                )
+            })??;
+        place_events_seen += 1;
+        if let PlayServerEvent::BlockUpdate { pos, state_id } = ev
             && pos == (7, -58, 7)
         {
             world.set_block(pos.0, pos.1, pos.2, state_id);
@@ -2133,8 +2168,13 @@ async fn run_gameplay_smoke_session(
     conn.send_packet(c2s::CHAT_COMMAND, &encode_chat_command("save"))
         .await?;
     let mut save_msg = String::new();
-    for _ in 0..1024 {
-        if let PlayServerEvent::SystemChat { text, .. } = read_next_play_event(conn).await?
+    let save_deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(15);
+    while tokio::time::Instant::now() < save_deadline {
+        let remaining = save_deadline.saturating_duration_since(tokio::time::Instant::now());
+        let ev = tokio::time::timeout(remaining, read_next_play_event(conn))
+            .await
+            .map_err(|_| anyhow::anyhow!("timed out waiting for /save Anvil confirmation"))??;
+        if let PlayServerEvent::SystemChat { text, .. } = ev
             && text.contains("Anvil .mca")
         {
             save_msg = text;

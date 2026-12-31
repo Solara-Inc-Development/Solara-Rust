@@ -2634,6 +2634,9 @@ async fn handle_play(
                             conn.send_packet(s2c::DISCONNECT, &encode_nbt_disconnect(&reason)).await?;
                             return Ok(());
                         }
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
+                            warn!(%username, skipped, "server broadcast receiver lagged");
+                        }
                         _ => {}
                     }
                 }
@@ -4016,9 +4019,14 @@ async fn handle_play(
                                             old_state,
                                             (bx, by, bz),
                                         );
-                                        state.world.broadcast_all(
+                                        let break_update =
+                                            encode_block_update(bx, by, bz, post_break_state);
+                                        conn.send_packet(s2c::BLOCK_UPDATE, &break_update)
+                                            .await?;
+                                        state.world.broadcast_others(
+                                            entity_id,
                                             s2c::BLOCK_UPDATE,
-                                            encode_block_update(bx, by, bz, post_break_state),
+                                            break_update,
                                         );
                                         state.world.schedule_fluid_and_neighbors((bx, by, bz));
                                         state.world.queue_gravity_around((bx, by, bz));
