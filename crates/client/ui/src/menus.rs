@@ -64,6 +64,7 @@ pub struct MenuState {
     pub has_real_font: bool,
     pub has_real_ping: bool,
     pub has_client_jar: bool,
+    pub active_slider: Option<MenuSliderKind>,
 }
 
 impl Default for MenuState {
@@ -96,6 +97,7 @@ impl Default for MenuState {
             has_real_font: false,
             has_real_ping: false,
             has_client_jar: false,
+            active_slider: None,
         }
     }
 }
@@ -1216,7 +1218,10 @@ pub fn build_menu_ui_vertices(sw: f32, sh: f32, m: &MenuState) -> Vec<UiVertex> 
                     b,
                     m.cursor_px,
                     u,
-                    (m.has_real_buttons, m.has_real_buttons && m.has_real_font),
+                    (
+                        m.has_real_buttons && m.has_real_font,
+                        m.has_real_buttons && m.has_real_font,
+                    ),
                 );
             }
             let footer_y = sh - 10.0 * u;
@@ -1266,7 +1271,10 @@ pub fn build_menu_ui_vertices(sw: f32, sh: f32, m: &MenuState) -> Vec<UiVertex> 
                     b,
                     m.cursor_px,
                     u,
-                    (m.has_real_buttons, m.has_real_buttons && m.has_real_font),
+                    (
+                        m.has_real_buttons && m.has_real_font,
+                        m.has_real_buttons && m.has_real_font,
+                    ),
                 );
             }
         }
@@ -1356,7 +1364,10 @@ pub fn build_menu_ui_vertices(sw: f32, sh: f32, m: &MenuState) -> Vec<UiVertex> 
                     b,
                     m.cursor_px,
                     u,
-                    (m.has_real_buttons, m.has_real_buttons && m.has_real_font),
+                    (
+                        m.has_real_buttons && m.has_real_font,
+                        m.has_real_buttons && m.has_real_font,
+                    ),
                 );
             }
         }
@@ -1398,7 +1409,10 @@ pub fn build_menu_ui_vertices(sw: f32, sh: f32, m: &MenuState) -> Vec<UiVertex> 
                     b,
                     m.cursor_px,
                     u,
-                    (m.has_real_buttons, m.has_real_buttons && m.has_real_font),
+                    (
+                        m.has_real_buttons && m.has_real_font,
+                        m.has_real_buttons && m.has_real_font,
+                    ),
                 );
             }
         }
@@ -1530,7 +1544,10 @@ pub fn build_menu_ui_vertices(sw: f32, sh: f32, m: &MenuState) -> Vec<UiVertex> 
                     b,
                     m.cursor_px,
                     u,
-                    (m.has_real_buttons, m.has_real_buttons && m.has_real_font),
+                    (
+                        m.has_real_buttons && m.has_real_font,
+                        m.has_real_buttons && m.has_real_font,
+                    ),
                 );
             }
         }
@@ -1577,7 +1594,10 @@ pub fn build_menu_ui_vertices(sw: f32, sh: f32, m: &MenuState) -> Vec<UiVertex> 
                     b,
                     m.cursor_px,
                     u,
-                    (m.has_real_buttons, m.has_real_buttons && m.has_real_font),
+                    (
+                        m.has_real_buttons && m.has_real_font,
+                        m.has_real_buttons && m.has_real_font,
+                    ),
                 );
             }
         }
@@ -1610,7 +1630,10 @@ pub fn build_menu_ui_vertices(sw: f32, sh: f32, m: &MenuState) -> Vec<UiVertex> 
                     b,
                     m.cursor_px,
                     u,
-                    (m.has_real_buttons, m.has_real_buttons && m.has_real_font),
+                    (
+                        m.has_real_buttons && m.has_real_font,
+                        m.has_real_buttons && m.has_real_font,
+                    ),
                 );
             }
         }
@@ -1630,10 +1653,11 @@ pub fn build_menu_ui_vertices(sw: f32, sh: f32, m: &MenuState) -> Vec<UiVertex> 
             );
 
             let y0 = header_h + 14.0 * u;
-            if !m.has_real_sliders {
+            if !(m.has_real_sliders && m.has_real_font) {
                 for slider in collect_menu_sliders(sw, sh, m) {
-                    let hovered = point_in_rect(m.cursor_px, slider.rect);
-                    draw_mc_slider(&mut out, (sw, sh), &slider, hovered, u, m.has_real_font);
+                    let hovered = point_in_rect(m.cursor_px, slider.rect)
+                        || m.active_slider == Some(slider.kind);
+                    draw_mc_slider(&mut out, (sw, sh), &slider, hovered, u, false);
                 }
             }
             match tab {
@@ -1682,7 +1706,10 @@ pub fn build_menu_ui_vertices(sw: f32, sh: f32, m: &MenuState) -> Vec<UiVertex> 
                     b,
                     m.cursor_px,
                     u,
-                    (m.has_real_buttons, m.has_real_buttons && m.has_real_font),
+                    (
+                        m.has_real_buttons && m.has_real_font,
+                        m.has_real_buttons && m.has_real_font,
+                    ),
                 );
             }
         }
@@ -1726,7 +1753,10 @@ pub fn build_menu_ui_vertices(sw: f32, sh: f32, m: &MenuState) -> Vec<UiVertex> 
                     b,
                     m.cursor_px,
                     u,
-                    (m.has_real_buttons, m.has_real_buttons && m.has_real_font),
+                    (
+                        m.has_real_buttons && m.has_real_font,
+                        m.has_real_buttons && m.has_real_font,
+                    ),
                 );
             }
         }
@@ -1842,5 +1872,34 @@ mod tests {
             0.25
         ));
         assert!((real_m.options.audio.get_slider(0) - 0.25).abs() < 0.02);
+
+        // Slider labels must never disappear on font/sprite mismatches, and active_slider keeps
+        // highlight styling even when the cursor drifts vertically outside the slider track.
+        let mk_opts = |has_real_sliders: bool, has_real_font: bool, active_slider| {
+            let m = MenuState {
+                screen: AppScreen::Options {
+                    return_to_game: false,
+                    tab: OptionsTab::Video,
+                },
+                has_real_sliders,
+                has_real_font,
+                active_slider,
+                cursor_px: [0.0, 0.0],
+                ..Default::default()
+            };
+            build_menu_ui_vertices(1280.0, 720.0, &m)
+        };
+        let s_fallback = mk_opts(false, false, None);
+        let s_sprites_only = mk_opts(true, false, None);
+        let s_font_only = mk_opts(false, true, None);
+        let s_both = mk_opts(true, true, None);
+        assert_eq!(s_sprites_only.len(), s_fallback.len());
+        assert_eq!(s_font_only.len(), s_fallback.len());
+        assert!(s_both.len() < s_fallback.len());
+        let s_dragging = mk_opts(false, false, Some(MenuSliderKind::Fov));
+        assert!(
+            s_dragging.iter().any(|v| v.color == [255, 255, 160, 255]),
+            "actively dragged slider must stay highlighted even with cursor off-track"
+        );
     }
 }

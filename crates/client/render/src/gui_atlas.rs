@@ -867,7 +867,8 @@ impl GuiTexRenderer {
         }
 
         // Real Vanilla 9-slice buttons + crisp ascii.png labels across ALL menu screens!
-        if self.atlas.has_real_buttons() {
+        // Require font_ascii alongside button sprites so labels never vanish or get covered.
+        if self.atlas.has_real_buttons() && self.atlas.has_font() {
             for b in collect_menu_buttons(sw, sh, menu) {
                 if b.label.is_empty() {
                     continue;
@@ -912,13 +913,15 @@ impl GuiTexRenderer {
             }
         }
 
-        // Real Vanilla 9-slice Options sliders (`slider_*` track & handle + crisp ascii.png labels)
-        if self.atlas.has_real_sliders() {
+        // Real Vanilla 9-slice Options sliders (`slider_*` track & handle + crisp ascii.png labels).
+        // Require font_ascii alongside slider sprites so labels never vanish on mismatch.
+        if self.atlas.has_real_sliders() && self.atlas.has_font() {
             for slider in collect_menu_sliders(sw, sh, menu) {
-                let hov = menu.cursor_px[0] >= slider.rect[0]
+                let hov = (menu.cursor_px[0] >= slider.rect[0]
                     && menu.cursor_px[0] <= slider.rect[0] + slider.rect[2]
                     && menu.cursor_px[1] >= slider.rect[1]
-                    && menu.cursor_px[1] <= slider.rect[1] + slider.rect[3];
+                    && menu.cursor_px[1] <= slider.rect[1] + slider.rect[3])
+                    || menu.active_slider == Some(slider.kind);
                 self.atlas
                     .emit_slider_quads(&mut nearest, sw, sh, u, &slider, hov);
             }
