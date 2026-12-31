@@ -129,22 +129,100 @@ pub const fn is_treasure_enchantment(id: u8) -> bool {
 
 pub const fn enchantment_weight(id: u8) -> u32 {
     match id {
-        ench_id::EFFICIENCY | ench_id::SHARPNESS | ench_id::PROTECTION | ench_id::POWER => 10,
-        ench_id::UNBREAKING | ench_id::FEATHER_FALLING => 5,
-        ench_id::FORTUNE | ench_id::MENDING => 2,
-        ench_id::SILK_TOUCH => 1,
-        _ => 2,
+        ench_id::EFFICIENCY
+        | ench_id::PIERCING
+        | ench_id::POWER
+        | ench_id::PROTECTION
+        | ench_id::SHARPNESS => 10,
+        ench_id::BANE_OF_ARTHROPODS
+        | ench_id::DENSITY
+        | ench_id::FEATHER_FALLING
+        | ench_id::FIRE_PROTECTION
+        | ench_id::KNOCKBACK
+        | ench_id::LOYALTY
+        | ench_id::LUNGE
+        | ench_id::PROJECTILE_PROTECTION
+        | ench_id::QUICK_CHARGE
+        | ench_id::SMITE
+        | ench_id::UNBREAKING => 5,
+        ench_id::AQUA_AFFINITY
+        | ench_id::BLAST_PROTECTION
+        | ench_id::BREACH
+        | ench_id::DEPTH_STRIDER
+        | ench_id::FIRE_ASPECT
+        | ench_id::FLAME
+        | ench_id::FORTUNE
+        | ench_id::FROST_WALKER
+        | ench_id::IMPALING
+        | ench_id::LOOTING
+        | ench_id::LUCK_OF_THE_SEA
+        | ench_id::LURE
+        | ench_id::MENDING
+        | ench_id::MULTISHOT
+        | ench_id::PUNCH
+        | ench_id::RESPIRATION
+        | ench_id::RIPTIDE
+        | ench_id::SWEEPING_EDGE
+        | ench_id::WIND_BURST => 2,
+        ench_id::BINDING_CURSE
+        | ench_id::CHANNELING
+        | ench_id::INFINITY
+        | ench_id::SILK_TOUCH
+        | ench_id::SOUL_SPEED
+        | ench_id::SWIFT_SNEAK
+        | ench_id::THORNS
+        | ench_id::VANISHING_CURSE => 1,
+        _ => 1,
     }
 }
 
-/// Vanilla anvil cost multiplier per level (`item_mult`, `book_mult`).
+/// Vanilla MC `26.3` anvil cost multiplier per level (`item_mult`, `book_mult`).
 pub const fn anvil_cost_multiplier(id: u8) -> (i32, i32) {
     match id {
-        ench_id::EFFICIENCY | ench_id::SHARPNESS | ench_id::PROTECTION | ench_id::POWER => (1, 1),
-        ench_id::UNBREAKING | ench_id::FEATHER_FALLING => (2, 1),
-        ench_id::FORTUNE | ench_id::MENDING => (4, 2),
-        ench_id::SILK_TOUCH => (8, 4),
-        _ => (2, 1),
+        ench_id::EFFICIENCY
+        | ench_id::PIERCING
+        | ench_id::POWER
+        | ench_id::PROTECTION
+        | ench_id::SHARPNESS => (1, 1),
+        ench_id::BANE_OF_ARTHROPODS
+        | ench_id::DENSITY
+        | ench_id::FEATHER_FALLING
+        | ench_id::FIRE_PROTECTION
+        | ench_id::KNOCKBACK
+        | ench_id::LOYALTY
+        | ench_id::LUNGE
+        | ench_id::PROJECTILE_PROTECTION
+        | ench_id::QUICK_CHARGE
+        | ench_id::SMITE
+        | ench_id::UNBREAKING => (2, 1),
+        ench_id::AQUA_AFFINITY
+        | ench_id::BLAST_PROTECTION
+        | ench_id::BREACH
+        | ench_id::DEPTH_STRIDER
+        | ench_id::FIRE_ASPECT
+        | ench_id::FLAME
+        | ench_id::FORTUNE
+        | ench_id::FROST_WALKER
+        | ench_id::IMPALING
+        | ench_id::LOOTING
+        | ench_id::LUCK_OF_THE_SEA
+        | ench_id::LURE
+        | ench_id::MENDING
+        | ench_id::MULTISHOT
+        | ench_id::PUNCH
+        | ench_id::RESPIRATION
+        | ench_id::RIPTIDE
+        | ench_id::SWEEPING_EDGE
+        | ench_id::WIND_BURST => (4, 2),
+        ench_id::BINDING_CURSE
+        | ench_id::CHANNELING
+        | ench_id::INFINITY
+        | ench_id::SILK_TOUCH
+        | ench_id::SOUL_SPEED
+        | ench_id::SWIFT_SNEAK
+        | ench_id::THORNS
+        | ench_id::VANISHING_CURSE => (8, 4),
+        _ => (4, 2),
     }
 }
 
@@ -402,7 +480,10 @@ pub fn item_enchantability(stack: ItemStack) -> i32 {
     0
 }
 
-/// Checks whether enchantment `ench` can legally be applied to `stack` (`allow_anvil_secondary` includes Mending/books/shears).
+/// Checks whether enchantment `ench` can legally be applied to `stack` for all 43 MC `26.3`
+/// enchantments (matching `data/minecraft/tags/item/enchantable/*`). When `allow_anvil_secondary`
+/// is `true`, secondary `supported_items` (beyond `primary_items`) and treasure enchantments on
+/// books are allowed.
 pub fn enchantment_applies_to_item(
     ench: u8,
     stack: ItemStack,
@@ -414,27 +495,97 @@ pub fn enchantment_applies_to_item(
     if stack.item_id == item_id::BOOK || stack.item_id == item_id::ENCHANTED_BOOK {
         return allow_anvil_secondary || !is_treasure_enchantment(ench);
     }
+    let key = stack.key().unwrap_or("");
+    let short = key.strip_prefix("minecraft:").unwrap_or(key);
     let (cat, _) = stack.tool_category_and_tier();
-    let armor = stack.armor_slot_and_defense();
-    let is_mining_tool = matches!(
-        cat,
-        ToolCategory::Pickaxe | ToolCategory::Axe | ToolCategory::Shovel | ToolCategory::Hoe
+    let armor_slot = stack.armor_slot_and_defense().map(|(s, _)| s);
+    let is_boots = armor_slot == Some(0) || short.ends_with("_boots");
+    let is_leggings = armor_slot == Some(1) || short.ends_with("_leggings");
+    let is_chestplate = armor_slot == Some(2) || short.ends_with("_chestplate");
+    let is_helmet = armor_slot == Some(3) || short.ends_with("_helmet") || short == "turtle_helmet";
+    let is_armor = is_boots || is_leggings || is_chestplate || is_helmet;
+    let is_skull_or_pumpkin =
+        short == "carved_pumpkin" || short.ends_with("_head") || short.ends_with("_skull");
+    let is_elytra = stack.item_id == item_id::ELYTRA;
+    let is_equippable = is_armor || is_elytra || is_skull_or_pumpkin;
+
+    let is_axe = cat == ToolCategory::Axe || short.ends_with("_axe");
+    let is_pickaxe = cat == ToolCategory::Pickaxe || short.ends_with("_pickaxe");
+    let is_shovel = cat == ToolCategory::Shovel || short.ends_with("_shovel");
+    let is_hoe = cat == ToolCategory::Hoe || short.ends_with("_hoe");
+    let is_sword = cat == ToolCategory::Sword || short.ends_with("_sword");
+    let is_spear = matches!(
+        stack.item_id,
+        item_id::WOODEN_SPEAR
+            | item_id::STONE_SPEAR
+            | item_id::COPPER_SPEAR
+            | item_id::IRON_SPEAR
+            | item_id::GOLDEN_SPEAR
+            | item_id::DIAMOND_SPEAR
+            | item_id::NETHERITE_SPEAR
     );
-    let is_sword = cat == ToolCategory::Sword;
+    let is_mace = stack.item_id == item_id::MACE;
+    let is_trident = stack.item_id == item_id::TRIDENT;
     let is_bow = stack.item_id == item_id::BOW;
-    let is_damageable = stack.max_durability().is_some();
+    let is_crossbow = stack.item_id == item_id::CROSSBOW;
+    let is_fishing_rod = stack.item_id == item_id::FISHING_ROD;
+    let is_shears = cat == ToolCategory::Shears || stack.item_id == item_id::SHEARS;
+
+    let is_mining_loot = is_axe || is_pickaxe || is_shovel || is_hoe;
+    let is_mining = is_mining_loot || is_shears;
+    let is_melee_weapon = is_sword || is_spear;
+    let is_sharp_weapon = is_melee_weapon || is_axe;
+    let is_weapon = is_sharp_weapon || is_mace;
+    let is_durability = stack.max_durability().is_some()
+        || is_armor
+        || is_elytra
+        || is_mining
+        || is_melee_weapon
+        || is_mace
+        || is_trident
+        || is_bow
+        || is_crossbow
+        || is_fishing_rod
+        || matches!(
+            stack.item_id,
+            item_id::SHIELD
+                | item_id::FLINT_AND_STEEL
+                | item_id::BRUSH
+                | item_id::CARROT_ON_A_STICK
+                | item_id::WARPED_FUNGUS_ON_A_STICK
+        );
+    let is_vanishing = is_durability || is_skull_or_pumpkin || stack.item_id == item_id::COMPASS;
 
     match ench {
-        ench_id::EFFICIENCY => {
-            is_mining_tool || (allow_anvil_secondary && cat == ToolCategory::Shears)
+        ench_id::AQUA_AFFINITY | ench_id::RESPIRATION => is_helmet,
+        ench_id::DEPTH_STRIDER | ench_id::FEATHER_FALLING => is_boots,
+        ench_id::FROST_WALKER | ench_id::SOUL_SPEED => allow_anvil_secondary && is_boots,
+        ench_id::SWIFT_SNEAK => allow_anvil_secondary && is_leggings,
+        ench_id::THORNS => is_chestplate || (allow_anvil_secondary && is_armor),
+        ench_id::PROTECTION
+        | ench_id::FIRE_PROTECTION
+        | ench_id::BLAST_PROTECTION
+        | ench_id::PROJECTILE_PROTECTION => is_armor,
+        ench_id::BINDING_CURSE => allow_anvil_secondary && is_equippable,
+        ench_id::VANISHING_CURSE => allow_anvil_secondary && is_vanishing,
+        ench_id::EFFICIENCY => is_mining_loot || (allow_anvil_secondary && is_shears),
+        ench_id::FORTUNE | ench_id::SILK_TOUCH => is_mining_loot,
+        ench_id::SHARPNESS => is_melee_weapon || (allow_anvil_secondary && is_axe),
+        ench_id::SMITE | ench_id::BANE_OF_ARTHROPODS => {
+            is_melee_weapon || (allow_anvil_secondary && is_weapon)
         }
-        ench_id::FORTUNE | ench_id::SILK_TOUCH => is_mining_tool,
-        ench_id::SHARPNESS => is_sword || (allow_anvil_secondary && cat == ToolCategory::Axe),
-        ench_id::PROTECTION => armor.is_some(),
-        ench_id::FEATHER_FALLING => armor.is_some_and(|(slot, _)| slot == 0), // boots only
-        ench_id::POWER => is_bow,
-        ench_id::UNBREAKING => is_damageable,
-        ench_id::MENDING => allow_anvil_secondary && is_damageable,
+        ench_id::FIRE_ASPECT => is_melee_weapon || (allow_anvil_secondary && is_mace),
+        ench_id::KNOCKBACK | ench_id::LOOTING => is_melee_weapon,
+        ench_id::SWEEPING_EDGE => is_sword,
+        ench_id::LUNGE => is_spear,
+        ench_id::BREACH | ench_id::DENSITY => is_mace,
+        ench_id::WIND_BURST => allow_anvil_secondary && is_mace,
+        ench_id::CHANNELING | ench_id::IMPALING | ench_id::LOYALTY | ench_id::RIPTIDE => is_trident,
+        ench_id::FLAME | ench_id::INFINITY | ench_id::POWER | ench_id::PUNCH => is_bow,
+        ench_id::MULTISHOT | ench_id::PIERCING | ench_id::QUICK_CHARGE => is_crossbow,
+        ench_id::LUCK_OF_THE_SEA | ench_id::LURE => is_fishing_rod,
+        ench_id::UNBREAKING => is_durability,
+        ench_id::MENDING => allow_anvil_secondary && is_durability,
         _ => false,
     }
 }
@@ -915,4 +1066,189 @@ pub fn compute_grindstone_output(top: ItemStack, bottom: ItemStack) -> Option<Gr
         output: out,
         xp_refund,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_43_enchantments_match_mc_26_3_weights_anvil_costs_and_item_rules() {
+        // Verify exact MC 26.3 weights & anvil cost multipliers (derived from server.jar).
+        let expected: &[(u8, u8, u32, (i32, i32))] = &[
+            (ench_id::AQUA_AFFINITY, 1, 2, (4, 2)),
+            (ench_id::BANE_OF_ARTHROPODS, 5, 5, (2, 1)),
+            (ench_id::BINDING_CURSE, 1, 1, (8, 4)),
+            (ench_id::BLAST_PROTECTION, 4, 2, (4, 2)),
+            (ench_id::BREACH, 4, 2, (4, 2)),
+            (ench_id::CHANNELING, 1, 1, (8, 4)),
+            (ench_id::DENSITY, 5, 5, (2, 1)),
+            (ench_id::DEPTH_STRIDER, 3, 2, (4, 2)),
+            (ench_id::EFFICIENCY, 5, 10, (1, 1)),
+            (ench_id::FEATHER_FALLING, 4, 5, (2, 1)),
+            (ench_id::FIRE_ASPECT, 2, 2, (4, 2)),
+            (ench_id::FIRE_PROTECTION, 4, 5, (2, 1)),
+            (ench_id::FLAME, 1, 2, (4, 2)),
+            (ench_id::FORTUNE, 3, 2, (4, 2)),
+            (ench_id::FROST_WALKER, 2, 2, (4, 2)),
+            (ench_id::IMPALING, 5, 2, (4, 2)),
+            (ench_id::INFINITY, 1, 1, (8, 4)),
+            (ench_id::KNOCKBACK, 2, 5, (2, 1)),
+            (ench_id::LOOTING, 3, 2, (4, 2)),
+            (ench_id::LOYALTY, 3, 5, (2, 1)),
+            (ench_id::LUCK_OF_THE_SEA, 3, 2, (4, 2)),
+            (ench_id::LUNGE, 3, 5, (2, 1)),
+            (ench_id::LURE, 3, 2, (4, 2)),
+            (ench_id::MENDING, 1, 2, (4, 2)),
+            (ench_id::MULTISHOT, 1, 2, (4, 2)),
+            (ench_id::PIERCING, 4, 10, (1, 1)),
+            (ench_id::POWER, 5, 10, (1, 1)),
+            (ench_id::PROJECTILE_PROTECTION, 4, 5, (2, 1)),
+            (ench_id::PROTECTION, 4, 10, (1, 1)),
+            (ench_id::PUNCH, 2, 2, (4, 2)),
+            (ench_id::QUICK_CHARGE, 3, 5, (2, 1)),
+            (ench_id::RESPIRATION, 3, 2, (4, 2)),
+            (ench_id::RIPTIDE, 3, 2, (4, 2)),
+            (ench_id::SHARPNESS, 5, 10, (1, 1)),
+            (ench_id::SILK_TOUCH, 1, 1, (8, 4)),
+            (ench_id::SMITE, 5, 5, (2, 1)),
+            (ench_id::SOUL_SPEED, 3, 1, (8, 4)),
+            (ench_id::SWEEPING_EDGE, 3, 2, (4, 2)),
+            (ench_id::SWIFT_SNEAK, 3, 1, (8, 4)),
+            (ench_id::THORNS, 3, 1, (8, 4)),
+            (ench_id::UNBREAKING, 3, 5, (2, 1)),
+            (ench_id::VANISHING_CURSE, 1, 1, (8, 4)),
+            (ench_id::WIND_BURST, 3, 2, (4, 2)),
+        ];
+        assert_eq!(expected.len(), 43);
+        for &(id, max_lvl, weight, anvil_mult) in expected {
+            assert_eq!(enchantment_max_level(id), max_lvl, "max_level for {id}");
+            assert_eq!(enchantment_weight(id), weight, "weight for {id}");
+            assert_eq!(anvil_cost_multiplier(id), anvil_mult, "anvil for {id}");
+        }
+
+        // Verify item eligibility including MC 26.3 spears, mace, trident, crossbow, fishing rod, compass.
+        let spear = ItemStack::new(item_id::DIAMOND_SPEAR, 1);
+        let sword = ItemStack::new(item_id::DIAMOND_SWORD, 1);
+        let axe = ItemStack::new(item_id::IRON_AXE, 1);
+        let mace = ItemStack::new(item_id::MACE, 1);
+        let trident = ItemStack::new(item_id::TRIDENT, 1);
+        let crossbow = ItemStack::new(item_id::CROSSBOW, 1);
+        let bow = ItemStack::new(item_id::BOW, 1);
+        let rod = ItemStack::new(item_id::FISHING_ROD, 1);
+        let compass = ItemStack::new(item_id::COMPASS, 1);
+        let pumpkin = ItemStack::new(item_id::CARVED_PUMPKIN, 1);
+        let helmet = ItemStack::new(item_id::IRON_HELMET, 1);
+        let chest = ItemStack::new(item_id::IRON_CHESTPLATE, 1);
+        let legs = ItemStack::new(item_id::IRON_LEGGINGS, 1);
+        let boots = ItemStack::new(item_id::IRON_BOOTS, 1);
+
+        assert!(enchantment_applies_to_item(ench_id::LUNGE, spear, false));
+        assert!(!enchantment_applies_to_item(ench_id::LUNGE, sword, true));
+        assert!(enchantment_applies_to_item(
+            ench_id::SWEEPING_EDGE,
+            sword,
+            false
+        ));
+        assert!(!enchantment_applies_to_item(
+            ench_id::SWEEPING_EDGE,
+            spear,
+            true
+        ));
+        assert!(enchantment_applies_to_item(ench_id::SHARPNESS, axe, true));
+        assert!(!enchantment_applies_to_item(ench_id::SHARPNESS, axe, false));
+        assert!(enchantment_applies_to_item(ench_id::BREACH, mace, false));
+        assert!(enchantment_applies_to_item(ench_id::DENSITY, mace, false));
+        assert!(enchantment_applies_to_item(ench_id::WIND_BURST, mace, true));
+        assert!(!enchantment_applies_to_item(
+            ench_id::WIND_BURST,
+            mace,
+            false
+        ));
+        assert!(enchantment_applies_to_item(
+            ench_id::FIRE_ASPECT,
+            mace,
+            true
+        ));
+        assert!(enchantment_applies_to_item(
+            ench_id::IMPALING,
+            trident,
+            false
+        ));
+        assert!(enchantment_applies_to_item(
+            ench_id::RIPTIDE,
+            trident,
+            false
+        ));
+        assert!(enchantment_applies_to_item(
+            ench_id::CHANNELING,
+            trident,
+            false
+        ));
+        assert!(enchantment_applies_to_item(
+            ench_id::MULTISHOT,
+            crossbow,
+            false
+        ));
+        assert!(enchantment_applies_to_item(
+            ench_id::PIERCING,
+            crossbow,
+            false
+        ));
+        assert!(enchantment_applies_to_item(
+            ench_id::QUICK_CHARGE,
+            crossbow,
+            false
+        ));
+        assert!(!enchantment_applies_to_item(
+            ench_id::INFINITY,
+            crossbow,
+            true
+        ));
+        assert!(enchantment_applies_to_item(ench_id::INFINITY, bow, false));
+        assert!(enchantment_applies_to_item(ench_id::LURE, rod, false));
+        assert!(enchantment_applies_to_item(
+            ench_id::LUCK_OF_THE_SEA,
+            rod,
+            false
+        ));
+        assert!(enchantment_applies_to_item(
+            ench_id::AQUA_AFFINITY,
+            helmet,
+            false
+        ));
+        assert!(enchantment_applies_to_item(
+            ench_id::RESPIRATION,
+            helmet,
+            false
+        ));
+        assert!(enchantment_applies_to_item(ench_id::THORNS, chest, false));
+        assert!(enchantment_applies_to_item(ench_id::THORNS, helmet, true));
+        assert!(!enchantment_applies_to_item(ench_id::THORNS, helmet, false));
+        assert!(enchantment_applies_to_item(
+            ench_id::SWIFT_SNEAK,
+            legs,
+            true
+        ));
+        assert!(enchantment_applies_to_item(
+            ench_id::SOUL_SPEED,
+            boots,
+            true
+        ));
+        assert!(enchantment_applies_to_item(
+            ench_id::VANISHING_CURSE,
+            compass,
+            true
+        ));
+        assert!(enchantment_applies_to_item(
+            ench_id::BINDING_CURSE,
+            pumpkin,
+            true
+        ));
+        assert!(!enchantment_applies_to_item(
+            ench_id::BINDING_CURSE,
+            compass,
+            true
+        ));
+    }
 }
