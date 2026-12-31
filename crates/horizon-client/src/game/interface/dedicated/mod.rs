@@ -832,7 +832,7 @@ fn load_provenance_from(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => {
             return Err(format!(
-                "Horizon antidupe: can't read {}: {e}. It may enable [antidupe], so the server \
+                "Solara-Rust antidupe: can't read {}: {e}. It may enable [antidupe], so the server \
                  won't start without knowing; fix the file's permissions or contents",
                 file.display()
             )
@@ -850,7 +850,7 @@ fn provenance_from(
     use horizon_core::provenance::Loaded;
     let refuse = |why: String| {
         Err(format!(
-            "Horizon antidupe: {why}. server.toml enables [antidupe] but it can't run, so the \
+            "Solara-Rust antidupe: {why}. server.toml enables [antidupe] but it can't run, so the \
              server won't start without it; fix the section, or set enabled = false to run \
              without anti-dupe"
         ))
@@ -859,7 +859,7 @@ fn provenance_from(
         Loaded::Disabled => Ok(None),
         Loaded::Active(sink) => {
             log::info!(
-                "Horizon antidupe: on ({}), observing item provenance",
+                "Solara-Rust antidupe: on ({}), observing item provenance",
                 antidupe_summary(text)
             );
             Ok(Some(sink))
@@ -975,7 +975,7 @@ fn removed_moderation_warning(
     };
     (!found.is_empty()).then(|| {
         format!(
-            "Mutes and /tempban are no longer built into Horizon: {advice} (docs/mutes.md). Left in place for it: {}",
+            "Mutes and /tempban are no longer built into Solara-Rust: {advice} (docs/mutes.md). Left in place for it: {}",
             found.join("; ")
         )
     })
@@ -4603,7 +4603,7 @@ impl Game<'_> {
                 if self.player_autosaves.unsaved_players() {
                     log(
                         "WARN",
-                        "Horizon antidupe: a player's file is not saved, so the ledger is not marked clean; the next start checks the world as after a crash",
+                        "Solara-Rust antidupe: a player's file is not saved, so the ledger is not marked clean; the next start checks the world as after a crash",
                     );
                 } else {
                     startup::quiet_time("stop.ledger_mark", || {

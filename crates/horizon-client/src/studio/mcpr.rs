@@ -2167,6 +2167,6 @@ mod tests {
         let sidecar: Metadata =
             serde_json::from_slice(&fs::read(writer.metadata_path()).unwrap()).unwrap();
         assert_eq!(sidecar.duration, 2 * FLUSH_INTERVAL_MS);
-        assert_eq!(sidecar.generator, "Horizon Studio");
+        assert_eq!(sidecar.generator, "Solara-Rust Studio");
     }
 }

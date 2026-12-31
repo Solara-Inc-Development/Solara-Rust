@@ -449,11 +449,11 @@ mod tests {
             };
             let plain = horizon_protocol::text::plain(&disconnect.reason, &Default::default());
             assert!(
-                plain.starts_with(&format!("This server runs Horizon {server_build}; ")),
+                plain.starts_with(&format!("This server runs Solara-Rust {server_build}; ")),
                 "{plain}"
             );
             assert!(
-                plain.contains(&format!("your game is Horizon {client_build}.")),
+                plain.contains(&format!("your game is Solara-Rust {client_build}.")),
                 "{plain}"
             );
             assert!(plain.contains("protocol version"), "{plain}");

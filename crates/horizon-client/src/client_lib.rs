@@ -284,12 +284,12 @@ pub mod solara_client_lan {
     pub use super::{
         ambience, animate_tick, block_contact, block_entity_item, block_pattern, block_sounds,
         block_transform, carrier_store, cauldron, chunk_io, chunk_store, clock, command,
-        command_storage, crafting, data_cmd, debugworld, enchantment_levels, end_gateway, file_id,
-        flatgen, furnace, gameplay_knobs, lan, landing, mod_content, mod_registry, modgen,
-        nether_portal, old_world, parallel, portal_sections, postprocess_ready, powder_snow,
-        pregen, random_tick_sections, save, scoreboard_cmd, server, spawn_chunk_order, stations,
-        stopwatches, structure_blocks, tick_chunk_membership, ticket_levels, vanillagen,
-        voxel_occlusion, world_geometry, world_primitives, world_spawn,
+        command_storage, crafting, data_cmd, debugworld, enchantment_levels, end_gateway,
+        entity_culling, file_id, flatgen, furnace, gameplay_knobs, lan, landing, mod_content,
+        mod_registry, modgen, nether_portal, old_world, parallel, portal_sections,
+        postprocess_ready, powder_snow, pregen, random_tick_sections, save, scoreboard_cmd, server,
+        spawn_chunk_order, stations, stopwatches, structure_blocks, tick_chunk_membership,
+        ticket_levels, vanillagen, voxel_occlusion, world_geometry, world_primitives, world_spawn,
     };
 }
 

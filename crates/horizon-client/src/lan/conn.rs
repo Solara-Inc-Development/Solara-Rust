@@ -5507,16 +5507,16 @@ mod tests {
                         // The reason says which builds met, and that an older client updates.
                         let server = crate::build_mismatch::this_build();
                         assert!(
-                            text.starts_with(&format!("This server runs Horizon {server}; ")),
+                            text.starts_with(&format!("This server runs Solara-Rust {server}; ")),
                             "{text}"
                         );
                         if wrong_version {
                             assert!(
-                                text.contains(&format!("your game is Horizon {client_build}."))
+                                text.contains(&format!("your game is Solara-Rust {client_build}."))
                             );
                         } else {
                             assert!(text.contains(
-                                "your game is an older Horizon build. Update your game to join."
+                                "your game is an older Solara-Rust build. Update your game to join."
                             ));
                         }
                         break;

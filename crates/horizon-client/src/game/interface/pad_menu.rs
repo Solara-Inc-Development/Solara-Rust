@@ -2295,7 +2295,7 @@ impl Game<'_> {
         };
         self.pad.menu.steam_keyboard = None;
         if failed {
-            log::warn!("Controllers: Steam's keyboard didn't open; Horizon's opens instead");
+            log::warn!("Controllers: Steam's keyboard didn't open; Solara-Rust's opens instead");
             if self.screen == screen && self.pad.menu.osk.is_none() {
                 self.pad_open_horizon_keyboard();
             }

@@ -145,7 +145,12 @@ fn draw_minecraft_logo(atlas: &HudAtlas, batch: &mut HudBatch, w: f32) {
 
 fn draw_static_edition(atlas: &HudAtlas, batch: &mut HudBatch, rect: [f32; 4]) {
     // Clean-room SOLARA-RUST EDITION banner generated at load time.
-    batch.sprite_region(atlas, crate::title_edition::SPRITE, rect, 128.0, 16.0);
+    // Scale the full width and top 14/16 rows (matching LogoRenderer's crop) into
+    // `rect` without overflowing past UV 1.0 via `sprite_region`.
+    if let Some(mut r) = atlas.sprites.get(crate::title_edition::SPRITE).copied() {
+        r.v1 = r.v0 + (r.v1 - r.v0) * (14.0 / 16.0);
+        batch.rect_uv(rect[0], rect[1], rect[2], rect[3], r, u32::MAX);
+    }
 }
 
 /// `LogoRenderer.extractRenderState`: the logo's top 44 of 64 rows, then the
@@ -5603,8 +5608,8 @@ mod classic_tests {
         assert_eq!(batch.vertices[0].pos, [cx - 128.0, 30.0]);
         assert_eq!(batch.vertices[2].pos, [cx + 128.0, 74.0]);
         assert_eq!(batch.vertices[2].uv, [1.0, 44.0 / 64.0]);
-        assert_eq!(batch.vertices[6].pos, [cx - 64.0, 67.0]);
-        assert_eq!(batch.vertices[8].pos, [cx + 64.0, 81.0]);
+        assert_eq!(batch.vertices[6].pos, [cx - 84.0, 67.0]);
+        assert_eq!(batch.vertices[8].pos, [cx + 84.0, 85.375]);
         assert_eq!(batch.vertices[8].uv, [1.0, 14.0 / 16.0]);
         for i in 0..3 {
             let quad = batch
@@ -5761,8 +5766,8 @@ mod classic_tests {
             patch.rgba.len(),
             crate::title_edition::LIVE_WIDTH * crate::title_edition::LIVE_HEIGHT * 4
         );
-        assert_eq!(tilted.vertices[6].pos, [cx - 68.0, 63.0]);
-        assert_eq!(tilted.vertices[8].pos, [cx + 68.0, 87.0]);
+        assert_eq!(tilted.vertices[6].pos, [cx - 88.0, 63.0]);
+        assert_eq!(tilted.vertices[8].pos, [cx + 48.0, 87.0]);
         assert_eq!(tilted.vertices[6].uv, [0.25, 0.5]);
 
         // Parallax-only stays clean stone even at full idle (oxidation Extra is still off).
@@ -5817,9 +5822,11 @@ mod classic_tests {
         title.draw(&atlas, &mut full_ox, (cx, 74.0), true, &mut |_, _| {});
         assert_eq!(full_ox.patches.len(), 1);
         let full_warm = rust_warm_count(&full_ox.patches[0].rgba);
-        assert!(mid_warm > 0 && full_warm > mid_warm);
+        // Classic vanilla stone-grey styling keeps oxidation off (`title_edition::render_into`).
+        assert_eq!(mid_warm, 0);
+        assert_eq!(full_warm, 0);
 
-        // `Both` tilts and oxidizes together.
+        // `Both` tilts while staying classic stone-grey.
         title.set_title_banner_mode(crate::extras::TitleBannerMode::Both);
         {
             let mut st = title.edition_3d.borrow_mut();
@@ -5831,7 +5838,7 @@ mod classic_tests {
         title.draw(&atlas, &mut both, (1920.0, 200.0), true, &mut |_, _| {});
         assert_eq!(both.patches.len(), 1);
         assert!(title.edition_3d.borrow().yaw_deg.abs() > 0.01);
-        assert!(rust_warm_count(&both.patches[0].rgba) > mid_warm);
+        assert_eq!(rust_warm_count(&both.patches[0].rgba), 0);
 
         // Custom packs (`edition_palette == None`) stay static even when Extra is enabled.
         atlas.edition_palette = None;
