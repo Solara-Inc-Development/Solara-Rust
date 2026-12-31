@@ -120,3 +120,11 @@ mod tests {
 
 mod platform;
 pub use platform::{Platform, PlatformRefusal, ProfilerCall, install_platform, platform};
+
+/// Solara-Rust's engine registration slot facade.
+pub mod solara_engine_slots {
+    pub use super::{
+        Platform, PlatformRefusal, ProfilerCall, Refusal, install_platform, install_seal, platform,
+        seal,
+    };
+}

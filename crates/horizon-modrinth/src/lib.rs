@@ -783,3 +783,16 @@ mod tests {
         );
     }
 }
+
+/// Solara-Rust's Modrinth API client & parser facade.
+pub mod solara_modrinth {
+    pub use super::{
+        DependencyInfo, FileInfo, ProjectHit, ProjectRecord, VersionInfo, encode,
+        extract_version_file, is_listed_version, members_url, parse_member_authors, parse_named,
+        parse_project, parse_project_icons, parse_project_titles, parse_search_hit,
+        parse_search_hits, parse_version, parse_version_file, parse_version_file_preferring,
+        project_page_url, project_url, projects_url, resolve_version_file, resourcepack_facets,
+        search_url, strings, tag_category_url, tag_game_version_url, tag_loader_url,
+        version_files_body, version_files_url, version_url, versions_for_game_url, versions_url,
+    };
+}

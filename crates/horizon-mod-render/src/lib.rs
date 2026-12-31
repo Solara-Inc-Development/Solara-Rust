@@ -4,3 +4,8 @@ compile_error!("horizon-mod-render is a native-only escape hatch");
 
 /// Raw GPU frame data and the places native mods can inject into.
 pub mod render;
+
+/// Solara-Rust's native render mod escape hatch facade.
+pub mod solara_mod_render {
+    pub use super::render;
+}

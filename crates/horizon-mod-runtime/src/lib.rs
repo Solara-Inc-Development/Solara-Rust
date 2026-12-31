@@ -23,3 +23,12 @@ pub mod block_entities;
 pub mod subscribers;
 /// Session-only watered-area indexes, shared by server gameplay and the mod disable boundary.
 pub mod water_tickets;
+
+/// Solara-Rust's shared mod runtime machinery facade.
+pub mod solara_mod_runtime {
+    pub use super::{
+        GENERAL_ENTITY_MAX_KEY_BYTES, MAX_GUEST_CALL_BUDGET_MILLIS, attachments, block_definitions,
+        block_entities, byte_channel, capability_generations, dispatch_failures, guest_wire,
+        registry_keys, subscribers, water_tickets,
+    };
+}

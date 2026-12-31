@@ -21,8 +21,8 @@
 | **5** | Dedicated Server, Anti-Cheat, Anti-Dupe & Control CLI | `10` | `~85K` | Medium | Done |
 | **6** | Renderer (`wgpu`), Shaders, HDR & OptiFine/Polytone | `6` | `~615K` | High | Done |
 | **7** | Input, Audio, Accessibility, Friends & Social | `13` | `~42K` | Low–Med | Done |
-| **8** | Modding Platform, WASM Sandbox & SDK v2 | `23` | `~386K` | High | Ready |
-| **9** | Client Monolith Decomposition & Rewrite (`solara-client`) | `5` | `~1.90M` | Very High | Planned |
+| **8** | Modding Platform, WASM Sandbox & SDK v2 | `23` | `~386K` | High | Done |
+| **9** | Client Monolith Decomposition & Rewrite (`solara-client`) | `5` | `~1.90M` | Very High | Ready |
 | **10** | Profiling, Telemetry, Tooling, Crate Rename & Final Cutover | `8` | `~52K` | Medium | Planned |
 
 ---

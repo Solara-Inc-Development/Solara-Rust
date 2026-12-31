@@ -692,3 +692,11 @@ mod scan_tests;
 mod tests;
 #[cfg(test)]
 mod uses_tests;
+
+/// Solara-Rust's mod API surface & compatibility schema facade.
+pub mod solara_mod_surface {
+    pub use super::{
+        Diff, ReadError, SCHEMA, Surface, Verdict, boundary, build_data, child, contract_hash,
+        diff, fields_hash, fields_hash_of, leaf, published, records, scan, shape, uses,
+    };
+}

@@ -1274,3 +1274,11 @@ mod tests {
             .unwrap();
     }
 }
+
+/// Solara-Rust's guest execution stack facade.
+pub mod solara_guest_stack {
+    pub use super::{
+        GUEST_STACK_BYTES, HOST_HEADROOM, builder, check_current, prepare_main, run_main,
+        run_on_guest_stack, spawn,
+    };
+}

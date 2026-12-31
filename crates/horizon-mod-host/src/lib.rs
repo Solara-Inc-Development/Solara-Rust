@@ -37,3 +37,12 @@ pub use mod_api::__private::native::SlotListener;
 #[path = "../build_identity.rs"]
 #[allow(dead_code)] // `resolve` runs `git`; only build.rs calls it, the tests stay off processes
 mod build_identity;
+
+/// Solara-Rust's mod host loader facade.
+pub mod solara_mod_host {
+    pub use super::{
+        BuiltinMod, GAME_BUILD_ID, RUSTC_VERSION, SlotListener, compile_child,
+        exit_if_compile_child, main, main_with, prepare_main_stack, register_builtin,
+        register_platform,
+    };
+}

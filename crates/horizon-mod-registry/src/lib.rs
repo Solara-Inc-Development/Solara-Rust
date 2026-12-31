@@ -1919,3 +1919,11 @@ mod tests {
         assert!(body.contains(index::SHADER_API), "{body}");
     }
 }
+
+/// Solara-Rust's mod registry service facade.
+pub mod solara_mod_registry {
+    pub use super::{
+        App, Config, Form, NativeBuildMod, NativeBuildQuery, NativeBuildRequest, Ownership,
+        Refusal, github, listen_address, ownership, page, publish, ratings, router, update_trailer,
+    };
+}

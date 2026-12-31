@@ -4,3 +4,8 @@
 pub mod mod_uses;
 pub mod modules;
 pub mod wire_types;
+
+/// Solara-Rust's mod source inspection facade.
+pub mod solara_mod_source {
+    pub use super::{mod_uses, modules, wire_types};
+}

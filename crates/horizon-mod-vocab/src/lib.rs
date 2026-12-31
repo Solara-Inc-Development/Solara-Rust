@@ -23,3 +23,8 @@ mod generated {
 
 include!(concat!(env!("OUT_DIR"), "/mod_api_exports_root.rs"));
 include!(concat!(env!("OUT_DIR"), "/wire_generated.rs"));
+
+/// Solara-Rust's mod API vocabulary facade.
+pub mod solara_mod_vocab {
+    pub use super::AttachmentResult;
+}

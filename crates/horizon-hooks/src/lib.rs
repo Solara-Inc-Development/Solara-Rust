@@ -838,3 +838,13 @@ mod tests {
         assert_eq!(register(&Silent), Err(TooLate));
     }
 }
+
+/// Solara-Rust's engine extension hooks facade.
+pub mod solara_hooks {
+    pub use super::{
+        Activity, Client, Dimension, Ended, GameMode, GetTheGame, Hooks, Play, Reconnect, Server,
+        Started, TooLate, actions, engine, glyphs, hud, input, lang, look, mod_links, pack_browser,
+        pages, perf, players, pregen, register, screens, seat, server_rules, settings, sound,
+        title, tunnel,
+    };
+}

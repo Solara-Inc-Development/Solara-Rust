@@ -1,4 +1,4 @@
-//! Horizon's mod files (`docs/modding/src/how-to/content-mods.md`): content mods (`.hmod`: blocks, items, data and
+//! Solara-Rust's mod files (`docs/modding/src/how-to/content-mods.md`): content mods (`.hmod`: blocks, items, data and
 //! assets, no code), modpacks and, with `index`, the mod registry's index. Code mods are
 //! native (docs/modding/src/how-to/native-mods.md).
 pub mod content;
@@ -50,3 +50,29 @@ pub use manifest::{Capability, Manifest, Package, find};
 pub use mod_surface;
 /// The SDK's build-pinned data files and their common header.
 pub use mod_surface::build_data;
+
+/// Solara-Rust's mod packaging, manifest & registry index facade.
+pub mod solara_mod_package {
+    #[cfg(feature = "index")]
+    pub use super::index;
+    #[cfg(all(windows, feature = "junction"))]
+    pub use super::junction;
+    #[cfg(feature = "prebuilt")]
+    pub use super::mod_surface;
+    #[cfg(not(target_arch = "wasm32"))]
+    pub use super::modpack;
+    #[cfg(feature = "scan")]
+    pub use super::scan;
+    pub use super::{
+        Capability, Content, Manifest, Package, build_data, content, dependencies, enabled, find,
+        game_identity, icon, install_lock, internals, layouts, manifest, mixins_tool, mod_list,
+        packages, runtime, sdk, selection, skipped_data,
+    };
+    #[cfg(all(
+        feature = "runtime-process",
+        any(target_os = "linux", target_os = "macos", windows)
+    ))]
+    pub use super::{holder, local_control};
+    #[cfg(feature = "runtime-process")]
+    pub use super::{locks, output, runtime_leases};
+}

@@ -2346,3 +2346,22 @@ pub fn compile_child_key(bytes: &[u8]) -> Result<String, String> {
     let engine = runtime::engine().map_err(|error| error.to_string())?;
     Ok(module_cache::ModuleCache::key(&engine, bytes))
 }
+
+/// Solara-Rust's sandboxed WASM mod runtime facade.
+pub mod solara_mod_wasm {
+    #[cfg(feature = "runtime-fixture")]
+    pub use super::compile_child_key;
+    #[cfg(feature = "test-copy-probe")]
+    pub use super::copy_probe;
+    #[cfg(feature = "runtime-fixture")]
+    pub use super::fixture;
+    #[cfg(any(test, feature = "test-copy-probe"))]
+    pub use super::test_log;
+    pub use super::{
+        CallClass, Loaded, Refusal, WasmHandler, WasmMod, WasmPackage, compile_budget,
+        compile_child, link, load, load_installed, needs_refused, refusal, refused,
+        without_library,
+    };
+    #[cfg(feature = "listener-fixture")]
+    pub use super::{fixture_export_id, fixture_import_id};
+}

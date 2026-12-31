@@ -1,7 +1,7 @@
-//! The Horizon mod API: the one crate a Horizon code mod depends on.
+//! The Solara-Rust mod API: the one crate a Solara-Rust code mod depends on.
 //!
-//! Horizon is Minecraft: Java Edition 26.3 written in Rust. A code mod is a Rust crate that implements
-//! [`Hooks`], built either natively by the Horizon launcher or to `mod.wasm` for the game's sandbox. Both
+//! Solara-Rust is Minecraft: Java Edition 26.4.1 written in Rust. A code mod is a Rust crate that implements
+//! [`Hooks`], built either natively by Solara Launcher or to `mod.wasm` for the game's sandbox. Both
 //! targets use this same API; only the build differs. Add it to your mod's `Cargo.toml` as
 //! `horizon-mod-api` (the library name is `mod_api`).
 //!
@@ -103,6 +103,15 @@ use parts::NativeHolderSetKind as ErasedHolderSetKind;
 
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
+
+/// Solara-Rust's mod API facade.
+pub mod solara_mod_api {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub use super::profiling;
+    #[cfg(any(test, feature = "testing"))]
+    pub use super::testing;
+    pub use super::wire;
+}
 #[cfg(all(test, feature = "wasm-guest"))]
 mod phase_tests {
     use super::*;

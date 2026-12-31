@@ -131,7 +131,7 @@ impl GitHub {
     ) -> GitHub {
         let agent = ureq::AgentBuilder::new()
             .timeout_connect(Duration::from_secs(10))
-            .user_agent("horizon-mod-registry")
+            .user_agent("solara-mod-registry")
             .build();
         GitHub {
             at,

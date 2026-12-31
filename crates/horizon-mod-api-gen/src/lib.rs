@@ -1228,3 +1228,15 @@ mod tests {
         );
     }
 }
+
+/// Solara-Rust's mod API code generator facade.
+pub mod solara_mod_api_gen {
+    pub use super::{
+        DECLARATIONS, HookPoint, MODS_STAGE, Target, crossing, dispatch_fixture_layout, fill_hooks,
+        functions, generate, generate_api_snapshot, generate_hook_notes, generate_render,
+        generate_test_hooks, generate_wire, generate_wire_coverage, generate_wire_host,
+        generated_on_stdout, hook_points, internals, internals_view, loops,
+        materialize_game_modules, mob_turn, native_hook_layout, neoforge_catalog, no_wider_than,
+        notes, patch, replace, staged_mods, staging, surface, write_if_changed,
+    };
+}
