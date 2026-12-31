@@ -7942,17 +7942,6 @@ pub fn apply_place_recipe_for_player(
         _ => return None,
     };
 
-    // Return any existing items in the crafting grid back to the player's inventory first.
-    for g in &mut p.container.craft_grid {
-        if !g.is_empty() {
-            let rem = p.inventory.insert(*g);
-            *g = rem;
-        }
-    }
-    if p.container.craft_grid.iter().any(|s| !s.is_empty()) {
-        return None;
-    }
-
     let mut target_slots: Vec<Vec<u32>> = vec![Vec::new(); grid_side * grid_side];
     match &recipe.kind {
         server_inventory::RuntimeRecipeKind::CraftingShaped {
@@ -7978,6 +7967,21 @@ pub fn apply_place_recipe_for_player(
             }
         }
         _ => return None,
+    }
+
+    // Snapshot before returning existing grid items so any failure leaves server/client in sync.
+    let orig_grid = p.container.craft_grid;
+    let orig_inv = p.inventory.clone();
+    for g in &mut p.container.craft_grid {
+        if !g.is_empty() {
+            let rem = p.inventory.insert(*g);
+            *g = rem;
+        }
+    }
+    if p.container.craft_grid.iter().any(|s| !s.is_empty()) {
+        p.container.craft_grid = orig_grid;
+        p.inventory = orig_inv;
+        return None;
     }
 
     let rounds = if use_max { 64 } else { 1 };
@@ -8041,6 +8045,8 @@ pub fn apply_place_recipe_for_player(
         }
     }
     if !filled_any {
+        p.container.craft_grid = orig_grid;
+        p.inventory = orig_inv;
         return None;
     }
 
@@ -8167,5 +8173,18 @@ mod tests {
         assert_eq!(player2.container.craft_grid[2], ItemStack::new(oak, 1));
         assert_eq!(inv2.main[0], ItemStack::EMPTY);
         assert_eq!(inv2.main[1], ItemStack::new(spruce, 4));
+
+        // Case 3: Failed fill (not enough ingredients) must roll back craft_grid & inventory
+        // so the server never silently desyncs from the client.
+        let mut player3 = test_player(MenuKind::Player, 0);
+        player3.container.craft_grid[0] = ItemStack::new(item_id::COBBLESTONE, 3);
+        player3.inventory.main[0] = ItemStack::new(oak, 1);
+        assert!(apply_place_recipe_for_player(&dp, &mut player3, 0, 7, false).is_none());
+        assert_eq!(
+            player3.container.craft_grid[0],
+            ItemStack::new(item_id::COBBLESTONE, 3)
+        );
+        assert_eq!(player3.inventory.main[0], ItemStack::new(oak, 1));
+        assert_eq!(player3.inventory.main[1], ItemStack::EMPTY);
     }
 }
