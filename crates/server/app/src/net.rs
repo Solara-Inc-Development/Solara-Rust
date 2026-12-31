@@ -880,7 +880,7 @@ fn to_slot_display(allowed: &[u32]) -> SlotDisplay {
         _ => SlotDisplay::Composite(
             allowed
                 .iter()
-                .take(8)
+                .take(32)
                 .map(|&id| SlotDisplay::Item(id))
                 .collect(),
         ),
@@ -1312,7 +1312,7 @@ async fn execute_command(
             let Some(&ench_arg) = parts.get(1) else {
                 send_chat(
                     conn,
-                    "Usage: /enchant <efficiency|fortune|silk_touch|unbreaking|mending|sharpness|protection|power|feather_falling> [level]",
+                    "Usage: /enchant <enchantment_id> [level] (all 43 MC 26.3 enchantments, e.g. efficiency, fortune, sharpness, density, breach, lunge, wind_burst, mending)",
                 )
                 .await?;
                 return Ok(());

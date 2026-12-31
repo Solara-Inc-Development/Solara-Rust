@@ -20,7 +20,8 @@ const HEADER_SECTORS: usize = 2; // 4 KiB locations + 4 KiB timestamps
 const COMPRESSION_GZIP: u8 = 1;
 const COMPRESSION_ZLIB: u8 = 2;
 const COMPRESSION_NONE: u8 = 3;
-const ANVIL_DATA_VERSION: i32 = 4325;
+const ANVIL_DATA_VERSION: i32 = 5023; // MC 26.3 version.json world_version
+const MAX_CHUNK_NBT_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Debug, Error)]
 pub enum AnvilError {
@@ -173,8 +174,11 @@ pub fn chunk_from_nbt_with_bounds(
 
         let mut palette_ids = Vec::with_capacity(palette_list.len());
         for entry in palette_list {
-            if let Some(NbtTag::Int(exact_id)) = entry.get("SolaraStateId") {
-                palette_ids.push(*exact_id as u32);
+            if let Some(NbtTag::Int(exact_id)) = entry.get("SolaraStateId")
+                && let Ok(st) = u32::try_from(*exact_id)
+                && generated_blocks::block_by_state_id(st).is_some()
+            {
+                palette_ids.push(st);
             } else if let Some(NbtTag::String(name)) = entry.get("Name") {
                 palette_ids.push(generated_blocks::default_state_by_name(name).unwrap_or(0));
             } else {
@@ -260,8 +264,13 @@ impl AnvilRegion {
             ]);
             let sector_offset = (entry >> 8) as usize;
             let sector_count = (entry & 0xFF) as usize;
-            if sector_offset < HEADER_SECTORS || sector_count == 0 {
+            if sector_offset == 0 && sector_count == 0 {
                 continue;
+            }
+            if sector_offset < HEADER_SECTORS || sector_count == 0 {
+                return Err(AnvilError::CorruptRegion(
+                    "sector offset points into region header or has zero count".into(),
+                ));
             }
 
             let ts_off = SECTOR_BYTES + slot * 4;
@@ -359,16 +368,26 @@ impl AnvilRegion {
         match scheme {
             COMPRESSION_GZIP => {
                 GzDecoder::new(body)
-                    .take(16 * 1024 * 1024)
+                    .take((MAX_CHUNK_NBT_BYTES as u64) + 1)
                     .read_to_end(&mut raw_nbt)?;
+                if raw_nbt.len() > MAX_CHUNK_NBT_BYTES {
+                    return Err(AnvilError::CorruptRegion(
+                        "decompressed chunk exceeds 16 MiB limit".into(),
+                    ));
+                }
             }
             COMPRESSION_ZLIB => {
                 ZlibDecoder::new(body)
-                    .take(16 * 1024 * 1024)
+                    .take((MAX_CHUNK_NBT_BYTES as u64) + 1)
                     .read_to_end(&mut raw_nbt)?;
+                if raw_nbt.len() > MAX_CHUNK_NBT_BYTES {
+                    return Err(AnvilError::CorruptRegion(
+                        "decompressed chunk exceeds 16 MiB limit".into(),
+                    ));
+                }
             }
             COMPRESSION_NONE => {
-                if body.len() > 16 * 1024 * 1024 {
+                if body.len() > MAX_CHUNK_NBT_BYTES {
                     return Err(AnvilError::CorruptRegion(
                         "uncompressed chunk exceeds 16 MiB limit".into(),
                     ));
@@ -479,6 +498,66 @@ mod tests {
         bad[0..4].copy_from_slice(&loc.to_be_bytes());
         assert!(matches!(
             AnvilRegion::from_bytes(&bad),
+            Err(AnvilError::CorruptRegion(_))
+        ));
+
+        // sector_offset = 1 (inside header timestamp sector) must be rejected, not skipped
+        let hdr_loc = (1u32 << 8) | 1u32;
+        bad[0..4].copy_from_slice(&hdr_loc.to_be_bytes());
+        assert!(matches!(
+            AnvilRegion::from_bytes(&bad),
+            Err(AnvilError::CorruptRegion(_))
+        ));
+    }
+
+    #[test]
+    fn anvil_uses_mc_26_3_data_version_rejects_zlib_bomb_and_bad_state_id() {
+        let pos = ChunkPos { x: 0, z: 0 };
+        let chunk = WorldChunk::generate_spawn_world(pos);
+        let nbt = chunk_to_nbt(&chunk);
+        assert_eq!(nbt.get("DataVersion"), Some(&NbtTag::Int(5023)));
+
+        // Invalid SolaraStateId falls back cleanly to Name lookup or air.
+        let bad_state_nbt = NbtTag::Compound(vec![
+            ("xPos".into(), NbtTag::Int(0)),
+            ("zPos".into(), NbtTag::Int(0)),
+            (
+                "sections".into(),
+                NbtTag::List(vec![NbtTag::Compound(vec![
+                    ("Y".into(), NbtTag::Byte(-4)),
+                    (
+                        "block_states".into(),
+                        NbtTag::Compound(vec![(
+                            "palette".into(),
+                            NbtTag::List(vec![NbtTag::Compound(vec![
+                                ("Name".into(), NbtTag::String("minecraft:stone".into())),
+                                ("SolaraStateId".into(), NbtTag::Int(-42)),
+                            ])]),
+                        )]),
+                    ),
+                ])]),
+            ),
+        ]);
+        let decoded = chunk_from_nbt(&bad_state_nbt).expect("safe fallback");
+        assert_eq!(
+            decoded.sections[0].get(0, 0, 0),
+            generated_blocks::default_state::STONE
+        );
+
+        // Zlib payload decompressing above 16 MiB fails explicitly.
+        let mut enc = ZlibEncoder::new(Vec::new(), Compression::fast());
+        let zeros = vec![0u8; 64 * 1024];
+        for _ in 0..((MAX_CHUNK_NBT_BYTES / zeros.len()) + 1) {
+            enc.write_all(&zeros).expect("write zeros");
+        }
+        let zbytes = enc.finish().expect("finish zlib");
+        let mut region = AnvilRegion::new_empty();
+        let mut payload = Vec::with_capacity(1 + zbytes.len());
+        payload.push(COMPRESSION_ZLIB);
+        payload.extend_from_slice(&zbytes);
+        region.compressed_chunks[0] = Some((1, payload));
+        assert!(matches!(
+            region.get_chunk(ChunkPos { x: 0, z: 0 }),
             Err(AnvilError::CorruptRegion(_))
         ));
     }

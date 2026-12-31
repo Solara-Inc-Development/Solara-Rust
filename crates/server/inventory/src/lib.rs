@@ -339,5 +339,37 @@ mod tests {
         assert_eq!(enchantment_max_level(ench_id::IMPALING), 5);
         assert_eq!(enchantment_max_level(ench_id::LOYALTY), 3);
         assert_eq!(enchantment_max_level(ench_id::CHANNELING), 1);
+
+        // MC 26.3 exclusive_set incompatibilities
+        assert!(!enchantments_compatible(ench_id::DENSITY, ench_id::BREACH));
+        assert!(!enchantments_compatible(
+            ench_id::SHARPNESS,
+            ench_id::IMPALING
+        ));
+        assert!(!enchantments_compatible(
+            ench_id::SHARPNESS,
+            ench_id::DENSITY
+        ));
+        assert!(!enchantments_compatible(
+            ench_id::FROST_WALKER,
+            ench_id::DEPTH_STRIDER
+        ));
+        assert!(!enchantments_compatible(
+            ench_id::INFINITY,
+            ench_id::MENDING
+        ));
+        assert!(!enchantments_compatible(
+            ench_id::MULTISHOT,
+            ench_id::PIERCING
+        ));
+        assert!(!enchantments_compatible(ench_id::RIPTIDE, ench_id::LOYALTY));
+        assert!(!enchantments_compatible(
+            ench_id::RIPTIDE,
+            ench_id::CHANNELING
+        ));
+        assert!(enchantments_compatible(
+            ench_id::LOYALTY,
+            ench_id::CHANNELING
+        ));
     }
 }

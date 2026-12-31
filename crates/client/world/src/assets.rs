@@ -855,7 +855,7 @@ impl LocalMojangAssets {
         }
 
         let mut item_sprites = HashMap::new();
-        for stem in self.list_available_item_textures().into_iter().take(1200) {
+        for stem in self.list_available_item_textures().into_iter().take(2000) {
             let key = format!("minecraft/textures/item/{stem}.png");
             if let Some(bytes) = self.read_asset_bytes(&key)
                 && let Some((w, h, rgba)) = decode_png_rgba_bounded(&bytes, 64)

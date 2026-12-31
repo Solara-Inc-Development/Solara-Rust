@@ -6075,6 +6075,10 @@ impl VoxelRenderer {
             || (self.hud_mid_count > 0 && self.hud_mid_vbo.is_some())
             || (self.hud_fg_count > 0 && self.hud_fg_vbo.is_some())
             || (self.hud_top_count > 0 && self.hud_top_vbo.is_some())
+            || (self.gui_tex.overlay_count > 0 && self.gui_tex.overlay_vbo.is_some())
+            || (self.gui_tex.container_items_count > 0
+                && self.gui_tex.container_items_vbo.is_some())
+            || (self.gui_tex.carried_item_count > 0 && self.gui_tex.carried_item_vbo.is_some())
             || draw_gui_tex;
         if has_hud_any {
             let mut hpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -6114,8 +6118,9 @@ impl VoxelRenderer {
                 };
             // Painter's order: chrome -> hotbar items -> hotbar counts/chat/F3/container panels
             // -> container slot items -> container counts/glints/recipe book -> carried item
-            // -> carried count/tooltips/death/pause -> pause 9-slice buttons.
-            if !self.hud_model.paused {
+            // -> carried count/tooltips/death/pause -> pause 9-slice buttons (only when alive).
+            let show_pause_menu = self.hud_model.paused && self.hud_model.health > 0.0;
+            if !show_pause_menu {
                 draw_tex(
                     &mut hpass,
                     &self.gui_tex.nearest_vbo,
@@ -6123,18 +6128,13 @@ impl VoxelRenderer {
                 );
             }
             draw_hud(&mut hpass, &self.hud_vbo, self.hud_vertex_count);
-            if !self.hud_model.paused && self.hud_model.health > 0.0 {
-                draw_tex(
-                    &mut hpass,
-                    &self.gui_tex.overlay_vbo,
-                    self.gui_tex.overlay_count,
-                );
-            }
+            draw_tex(
+                &mut hpass,
+                &self.gui_tex.overlay_vbo,
+                self.gui_tex.overlay_count,
+            );
             draw_hud(&mut hpass, &self.hud_mid_vbo, self.hud_mid_count);
-            if !self.hud_model.paused
-                && self.hud_model.health > 0.0
-                && self.hud_model.container.open
-            {
+            if self.hud_model.container.open {
                 draw_tex(
                     &mut hpass,
                     &self.gui_tex.container_items_vbo,
@@ -6142,10 +6142,7 @@ impl VoxelRenderer {
                 );
             }
             draw_hud(&mut hpass, &self.hud_fg_vbo, self.hud_fg_count);
-            if !self.hud_model.paused
-                && self.hud_model.health > 0.0
-                && self.hud_model.container.open
-            {
+            if self.hud_model.container.open {
                 draw_tex(
                     &mut hpass,
                     &self.gui_tex.carried_item_vbo,
@@ -6153,7 +6150,7 @@ impl VoxelRenderer {
                 );
             }
             draw_hud(&mut hpass, &self.hud_top_vbo, self.hud_top_count);
-            if self.hud_model.paused {
+            if show_pause_menu {
                 draw_tex(
                     &mut hpass,
                     &self.gui_tex.nearest_vbo,

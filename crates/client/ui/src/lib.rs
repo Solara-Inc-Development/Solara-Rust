@@ -422,4 +422,78 @@ mod tests {
         assert_eq!(format_enchantment_line(24, 1), "MULTISHOT");
         assert_eq!(format_enchantment_line(42, 3), "WIND BURST III");
     }
+
+    #[test]
+    fn all_25_mc_26_3_menus_utf8_merchant_and_tooltip_guards() {
+        // Every MC 26.3 menu protocol ID (0..=24) resolves and produces exact slot rect counts.
+        for id in 0..=24i32 {
+            let menu = ContainerMenuKind::from_protocol_id(id)
+                .unwrap_or_else(|| panic!("missing menu protocol id {id}"));
+            let rects = container_slot_rects(1280.0, 720.0, menu);
+            assert_eq!(
+                rects.len(),
+                menu.total_slots(),
+                "slot rect count mismatch for menu id {id} ({menu:?})"
+            );
+        }
+        assert_eq!(ContainerMenuKind::from_protocol_id(25), None);
+
+        // Tooltip is suppressed while carrying a stack, and appears cleanly when cursor is empty.
+        let slot = UiSlotDisplay {
+            item_id: 1,
+            count: 8,
+            label: "diamond_pickaxe_super_long_name_for_narrow_window",
+            top_color: [90, 220, 220, 255],
+            side_color: [60, 180, 180, 255],
+            ..Default::default()
+        };
+        let mut model = HudModel {
+            width: 320,
+            height: 240,
+            health: 20.0,
+            container: ContainerWindowModel {
+                open: true,
+                menu: ContainerMenuKind::Chest,
+                slots: vec![slot; 63],
+                carried: slot,
+                hovered_slot: Some(0),
+                cursor_px: [20.0, 20.0],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let dragging = build_full_ui_vertices_layered(&model);
+        model.container.carried = UiSlotDisplay::default();
+        let hovering = build_full_ui_vertices_layered(&model);
+        assert!(
+            hovering.overlay.len() > dragging.overlay.len(),
+            "hover tooltip must render when not dragging and be suppressed while dragging"
+        );
+        // Ensure narrow-window tooltip never clips off the left edge (NDC x >= -1.0).
+        for v in &hovering.overlay {
+            assert!(
+                v.pos_ndc[0] >= -1.0,
+                "tooltip clipped off left edge: {:?}",
+                v.pos_ndc
+            );
+        }
+
+        // Multibyte UTF-8 merchant labels must never panic when truncated.
+        model.width = 1280;
+        model.height = 720;
+        model.container.menu = ContainerMenuKind::Merchant;
+        model.container.slots = vec![UiSlotDisplay::default(); 39];
+        model.container.merchant_offers = vec![MerchantOfferUi {
+            cost_a_label: "émeraude".into(),
+            cost_a_count: 5,
+            cost_a_effective: 5,
+            cost_b_label: None,
+            cost_b_count: 0,
+            result_label: "épée_d'or".into(),
+            result_count: 1,
+            out_of_stock: false,
+        }];
+        let merchant_layers = build_full_ui_vertices_layered(&model);
+        assert!(!merchant_layers.container_base.is_empty());
+    }
 }

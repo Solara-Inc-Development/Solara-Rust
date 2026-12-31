@@ -169,11 +169,13 @@ pub const fn enchantments_compatible(a: u8, b: u8) -> bool {
     if a == b {
         return true;
     }
+    // MC 26.3 #minecraft:exclusive_set/mining
     if (a == ench_id::FORTUNE && b == ench_id::SILK_TOUCH)
         || (a == ench_id::SILK_TOUCH && b == ench_id::FORTUNE)
     {
         return false;
     }
+    // MC 26.3 #minecraft:exclusive_set/armor
     if matches!(
         a,
         ench_id::PROTECTION
@@ -189,13 +191,48 @@ pub const fn enchantments_compatible(a: u8, b: u8) -> bool {
     ) {
         return false;
     }
+    // MC 26.3 #minecraft:exclusive_set/boots
+    if (a == ench_id::FROST_WALKER && b == ench_id::DEPTH_STRIDER)
+        || (a == ench_id::DEPTH_STRIDER && b == ench_id::FROST_WALKER)
+    {
+        return false;
+    }
+    // MC 26.3 #minecraft:exclusive_set/bow
+    if (a == ench_id::INFINITY && b == ench_id::MENDING)
+        || (a == ench_id::MENDING && b == ench_id::INFINITY)
+    {
+        return false;
+    }
+    // MC 26.3 #minecraft:exclusive_set/crossbow
+    if (a == ench_id::MULTISHOT && b == ench_id::PIERCING)
+        || (a == ench_id::PIERCING && b == ench_id::MULTISHOT)
+    {
+        return false;
+    }
+    // MC 26.3 #minecraft:exclusive_set/damage
     if matches!(
         a,
-        ench_id::SHARPNESS | ench_id::SMITE | ench_id::BANE_OF_ARTHROPODS
+        ench_id::SHARPNESS
+            | ench_id::SMITE
+            | ench_id::BANE_OF_ARTHROPODS
+            | ench_id::IMPALING
+            | ench_id::DENSITY
+            | ench_id::BREACH
     ) && matches!(
         b,
-        ench_id::SHARPNESS | ench_id::SMITE | ench_id::BANE_OF_ARTHROPODS
+        ench_id::SHARPNESS
+            | ench_id::SMITE
+            | ench_id::BANE_OF_ARTHROPODS
+            | ench_id::IMPALING
+            | ench_id::DENSITY
+            | ench_id::BREACH
     ) {
+        return false;
+    }
+    // MC 26.3 #minecraft:exclusive_set/riptide (loyalty + channeling remain compatible)
+    if (a == ench_id::RIPTIDE && matches!(b, ench_id::LOYALTY | ench_id::CHANNELING))
+        || (b == ench_id::RIPTIDE && matches!(a, ench_id::LOYALTY | ench_id::CHANNELING))
+    {
         return false;
     }
     true

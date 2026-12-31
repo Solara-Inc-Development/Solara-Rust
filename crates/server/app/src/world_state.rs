@@ -7905,25 +7905,39 @@ impl LiveWorld {
 
         let rounds = if use_max { 64 } else { 1 };
         let mut filled_any = false;
+        let mut locked_item_ids: Vec<Option<u32>> = vec![None; target_slots.len()];
         for _ in 0..rounds {
-            // Check if we can fill one complete set of ingredients.
+            // Check if we can fill one complete set of ingredients without mixing stack types
+            // or exceeding any item's max stack size.
             let mut picks: Vec<Option<(usize, u32)>> = Vec::with_capacity(target_slots.len());
             let mut temp_counts = [0u8; 36];
             for (i, st) in p.inventory.main.iter().enumerate() {
                 temp_counts[i] = st.count;
             }
             let mut ok = true;
-            for req in &target_slots {
+            for (grid_idx, req) in target_slots.iter().enumerate() {
                 if req.is_empty() {
                     picks.push(None);
                     continue;
                 }
+                let locked_id = locked_item_ids[grid_idx];
                 if let Some((slot_idx, st)) =
                     p.inventory.main.iter().enumerate().find(|(idx, s)| {
-                        !s.is_empty() && temp_counts[*idx] > 0 && req.contains(&s.item_id)
+                        if s.is_empty() || temp_counts[*idx] == 0 || !req.contains(&s.item_id) {
+                            return false;
+                        }
+                        if let Some(id) = locked_id
+                            && s.item_id != id
+                        {
+                            return false;
+                        }
+                        let cur = p.container.craft_grid[grid_idx];
+                        cur.is_empty()
+                            || (cur.item_id == s.item_id && cur.count < cur.max_stack_size())
                     })
                 {
                     temp_counts[slot_idx] -= 1;
+                    locked_item_ids[grid_idx] = Some(st.item_id);
                     picks.push(Some((slot_idx, st.item_id)));
                 } else {
                     ok = false;
@@ -7935,16 +7949,19 @@ impl LiveWorld {
             }
             for (grid_idx, pick) in picks.into_iter().enumerate() {
                 if let Some((inv_slot, item_id)) = pick {
+                    let slot_ref = &mut p.container.craft_grid[grid_idx];
+                    if slot_ref.is_empty() {
+                        *slot_ref = ItemStack::new(item_id, 1);
+                    } else if slot_ref.item_id == item_id
+                        && slot_ref.count < slot_ref.max_stack_size()
+                    {
+                        slot_ref.count += 1;
+                    } else {
+                        continue;
+                    }
                     p.inventory.main[inv_slot].count -= 1;
                     if p.inventory.main[inv_slot].count == 0 {
                         p.inventory.main[inv_slot] = ItemStack::EMPTY;
-                    }
-                    if p.container.craft_grid[grid_idx].is_empty() {
-                        p.container.craft_grid[grid_idx] = ItemStack::new(item_id, 1);
-                    } else if p.container.craft_grid[grid_idx].item_id == item_id
-                        && p.container.craft_grid[grid_idx].count < 64
-                    {
-                        p.container.craft_grid[grid_idx].count += 1;
                     }
                     filled_any = true;
                 }

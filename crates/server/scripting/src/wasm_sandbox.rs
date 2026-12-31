@@ -188,13 +188,42 @@ impl WasmModule {
                     // Import section — deny all non-`solara` host modules and reject
                     // unimplemented imports instead of silently shifting function indices.
                     let count = s.read_leb_u32()? as usize;
-                    if count > 0 {
+                    let mut saw_solara_import = false;
+                    for _ in 0..count {
                         let module = s.read_name()?;
                         let name = s.read_name()?;
-                        let _desc = s.read_u8()?;
+                        let desc = s.read_u8()?;
                         if module != "solara" {
                             return Err(WasmError::DisallowedImport { module, name });
                         }
+                        match desc {
+                            0 | 2 => {
+                                let _ = s.read_leb_u32()?;
+                                if desc == 2 {
+                                    let flags = s.read_u8()?;
+                                    let _min = s.read_leb_u32()?;
+                                    if (flags & 1) != 0 {
+                                        let _max = s.read_leb_u32()?;
+                                    }
+                                }
+                            }
+                            1 => {
+                                let _elem = s.read_u8()?;
+                                let flags = s.read_u8()?;
+                                let _min = s.read_leb_u32()?;
+                                if (flags & 1) != 0 {
+                                    let _max = s.read_leb_u32()?;
+                                }
+                            }
+                            3 => {
+                                let _valtype = s.read_u8()?;
+                                let _mut = s.read_u8()?;
+                            }
+                            _ => return Err(WasmError::Malformed("invalid import descriptor")),
+                        }
+                        saw_solara_import = true;
+                    }
+                    if saw_solara_import {
                         return Err(WasmError::Malformed(
                             "host imports are not supported in sandbox VM",
                         ));
@@ -368,7 +397,7 @@ impl WasmModule {
                     let split = stack.len() - ctype.params;
                     let call_args: Vec<i32> = stack.drain(split..).collect();
                     if let Some(res) = self.exec_func(callee, &call_args, fuel, mem, depth + 1)? {
-                        stack.push(res);
+                        push_bounded(&mut stack, res)?;
                     }
                 }
                 0x1A => {
@@ -437,7 +466,10 @@ impl WasmModule {
         }
 
         if ftype.results > 0 {
-            Ok(stack.pop())
+            stack
+                .pop()
+                .map(Some)
+                .ok_or(WasmError::Trap("missing return value"))
         } else {
             Ok(None)
         }
@@ -519,13 +551,27 @@ pub fn load_wasm_plugins(
                 .file_stem()
                 .and_then(|s| s.to_str())
                 .unwrap_or("wasm-plugin");
-            let meta = fs::metadata(&path).map_err(|e| WasmError::Io(e.to_string()))?;
+            use std::io::Read;
+            let file = fs::File::open(&path).map_err(|e| WasmError::Io(e.to_string()))?;
+            let meta = file.metadata().map_err(|e| WasmError::Io(e.to_string()))?;
+            if !meta.is_file() {
+                return Err(WasmError::Io(format!(
+                    "plugin path is not a regular file: {}",
+                    path.display()
+                )));
+            }
             if meta.len() > MAX_WASM_BYTES as u64 {
                 return Err(WasmError::ModuleTooLarge(
                     usize::try_from(meta.len()).unwrap_or(usize::MAX),
                 ));
             }
-            let bytes = fs::read(&path).map_err(|e| WasmError::Io(e.to_string()))?;
+            let mut bytes = Vec::with_capacity(meta.len() as usize);
+            file.take((MAX_WASM_BYTES as u64) + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|e| WasmError::Io(e.to_string()))?;
+            if bytes.len() > MAX_WASM_BYTES {
+                return Err(WasmError::ModuleTooLarge(bytes.len()));
+            }
             let mut manifest = PluginManifestV2::sandboxed_default(stem, stem, "0.1.0");
             manifest.permissions = default_perms.clone();
             if manifest.permissions.has(PluginPermission::NetworkOutbound) {

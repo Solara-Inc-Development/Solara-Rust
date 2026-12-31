@@ -990,8 +990,8 @@ impl GuiTexRenderer {
             }
         }
 
-        // Real 9-slice Pause menu buttons when paused
-        if hud.paused && self.atlas.has_real_buttons() {
+        // Real 9-slice Pause menu buttons when paused (Death Screen takes priority over Pause).
+        if hud.paused && hud.health > 0.0 && self.atlas.has_real_buttons() {
             let u = menu_gui_scale(sw, sh, 0);
             let bw = 204.0 * u;
             let bh = 20.0 * u;
@@ -1048,8 +1048,8 @@ impl GuiTexRenderer {
             }
         }
 
-        // Real Vanilla 16x16 item icons inside hotbar slots (hidden behind pause/death overlays).
-        if !hud.paused && hud.health > 0.0 && !self.atlas.item_sprites.is_empty() {
+        // Real Vanilla 16x16 item icons inside hotbar slots (rendered beneath Death/Pause overlays).
+        if !self.atlas.item_sprites.is_empty() {
             let slot_px = 44.0f32;
             let gap_px = 4.0f32;
             let total_w = 9.0 * slot_px + 8.0 * gap_px + 12.0;
@@ -1073,12 +1073,9 @@ impl GuiTexRenderer {
             }
         }
 
-        // Real Vanilla container window item sprites when a container screen is open.
-        if !hud.paused
-            && hud.health > 0.0
-            && hud.container.open
-            && !self.atlas.item_sprites.is_empty()
-        {
+        // Real Vanilla container window item sprites when a container screen is open
+        // (rendered beneath Death/Pause overlays so counts/glints never float over empty slots).
+        if hud.container.open && !self.atlas.item_sprites.is_empty() {
             for (sidx, [x, y, w, h]) in client_ui::container_slot_rects(sw, sh, hud.container.menu)
             {
                 if let Some(slot) = hud.container.slots.get(sidx)

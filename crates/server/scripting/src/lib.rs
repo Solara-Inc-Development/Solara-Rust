@@ -424,5 +424,60 @@ mod tests {
             Err(WasmError::ModuleTooLarge(_))
         ));
         let _ = std::fs::remove_dir_all(&dir);
+
+        // Disallowed import after a solara import still reports DisallowedImport.
+        let mixed_imports: Vec<u8> = vec![
+            0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00, // header
+            0x02, 0x1B, 0x02, // import section len=27, count=2
+            0x06, b's', b'o', b'l', b'a', b'r', b'a', 0x03, b'l', b'o', b'g', 0x00, 0x00, 0x04,
+            b'w', b'a', b's', b'i', 0x05, b'w', b'r', b'i', b't', b'e', 0x00, 0x00,
+        ];
+        assert!(matches!(
+            WasmModule::parse(&mixed_imports, 4),
+            Err(WasmError::DisallowedImport { module, .. }) if module == "wasi"
+        ));
+
+        // Returning i32 with an empty stack traps cleanly instead of returning Ok(None).
+        let empty_ret: Vec<u8> = vec![
+            0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00, // header
+            0x01, 0x05, 0x01, 0x60, 0x00, 0x01, 0x7F, // () -> i32
+            0x03, 0x02, 0x01, 0x00, // func 0
+            0x07, 0x05, 0x01, 0x01, b'f', 0x00, 0x00, // export "f"
+            0x0A, 0x04, 0x01, 0x02, 0x00, 0x0B, // empty body
+        ];
+        let er_mod = WasmModule::parse(&empty_ret, 4).expect("parse empty_ret");
+        assert_eq!(
+            er_mod.call_i32("f", &[], 100),
+            Err(WasmError::Trap("missing return value"))
+        );
+
+        // Calling a () -> i32 helper past MAX_WASM_STACK_DEPTH traps instead of bypassing bound.
+        let mut body = vec![0x00]; // 0 local groups
+        for _ in 0..(crate::wasm_sandbox::MAX_WASM_STACK_DEPTH + 1) {
+            body.extend_from_slice(&[0x10, 0x01]); // call helper
+        }
+        body.push(0x0B);
+        let mut overflow_call: Vec<u8> = vec![
+            0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00, // header
+            0x01, 0x05, 0x01, 0x60, 0x00, 0x01, 0x7F, // () -> i32
+            0x03, 0x03, 0x02, 0x00, 0x00, // func 0, func 1
+            0x07, 0x05, 0x01, 0x01, b'f', 0x00, 0x00, // export "f" -> func 0
+        ];
+        let helper_body = [0x00, 0x41, 0x01, 0x0B]; // i32.const 1; end
+        let sec_payload_len = 1 + (2 + body.len()) + (1 + helper_body.len());
+        overflow_call.push(0x0A);
+        overflow_call.push((sec_payload_len & 0x7F) as u8 | 0x80);
+        overflow_call.push((sec_payload_len >> 7) as u8);
+        overflow_call.push(0x02); // 2 bodies
+        overflow_call.push((body.len() & 0x7F) as u8 | 0x80);
+        overflow_call.push((body.len() >> 7) as u8);
+        overflow_call.extend_from_slice(&body);
+        overflow_call.push(helper_body.len() as u8);
+        overflow_call.extend_from_slice(&helper_body);
+        let oc_mod = WasmModule::parse(&overflow_call, 4).expect("parse overflow_call");
+        assert_eq!(
+            oc_mod.call_i32("f", &[], 10_000),
+            Err(WasmError::Trap("value stack overflow"))
+        );
     }
 }

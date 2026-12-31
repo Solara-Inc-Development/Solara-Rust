@@ -144,6 +144,9 @@ pub enum ContainerMenuKind {
     #[default]
     Player,
     Crafting,
+    GenericChest {
+        rows: u8,
+    },
     Chest,
     DoubleChest,
     Generic3x3,
@@ -172,7 +175,11 @@ pub enum ContainerMenuKind {
 impl ContainerMenuKind {
     pub const fn from_protocol_id(id: i32) -> Option<Self> {
         match id {
+            0 => Some(Self::GenericChest { rows: 1 }),
+            1 => Some(Self::GenericChest { rows: 2 }),
             2 => Some(Self::Chest),
+            3 => Some(Self::GenericChest { rows: 4 }),
+            4 => Some(Self::GenericChest { rows: 5 }),
             5 => Some(Self::DoubleChest),
             6 => Some(Self::Generic3x3),
             7 => Some(Self::Crafter),
@@ -200,6 +207,16 @@ impl ContainerMenuKind {
     pub const fn total_slots(self) -> usize {
         match self {
             Self::Player | Self::Crafting => 46,
+            Self::GenericChest { rows } => {
+                let r = if rows < 1 {
+                    1
+                } else if rows > 6 {
+                    6
+                } else {
+                    rows
+                };
+                (r as usize) * 9 + 36
+            }
             Self::Chest | Self::ShulkerBox => 63,
             Self::DoubleChest => 90,
             Self::Generic3x3 | Self::Crafter => 45,
@@ -435,6 +452,10 @@ pub struct ContainerWindowModel {
 fn container_panel_bounds(sw: f32, sh: f32, menu: ContainerMenuKind) -> [f32; 4] {
     let pw = 408.0f32;
     let ph = match menu {
+        ContainerMenuKind::GenericChest { rows } => {
+            let r = rows.clamp(1, 6) as f32;
+            36.0 + r * 40.0 + 12.0 + 120.0 + 40.0 + 14.0
+        }
         ContainerMenuKind::DoubleChest => 438.0,
         ContainerMenuKind::Chest | ContainerMenuKind::ShulkerBox => 332.0,
         _ => 328.0,
@@ -453,6 +474,24 @@ pub fn container_slot_rects(sw: f32, sh: f32, menu: ContainerMenuKind) -> Vec<(u
     let mut out = Vec::with_capacity(menu.total_slots());
 
     let inv_y = match menu {
+        ContainerMenuKind::GenericChest { rows } => {
+            let r = rows.clamp(1, 6) as usize;
+            let cy = py + 36.0;
+            for row in 0..r {
+                for col in 0..9usize {
+                    out.push((
+                        row * 9 + col,
+                        [
+                            gx + (col as f32) * (cell + gap),
+                            cy + (row as f32) * (cell + gap),
+                            cell,
+                            cell,
+                        ],
+                    ));
+                }
+            }
+            cy + (r as f32) * (cell + gap) + 12.0
+        }
         ContainerMenuKind::DoubleChest => {
             let cy = py + 36.0;
             for row in 0..6usize {
@@ -679,6 +718,7 @@ pub fn container_slot_rects(sw: f32, sh: f32, menu: ContainerMenuKind) -> Vec<(u
     let main_base = match menu {
         ContainerMenuKind::Player => 9usize,
         ContainerMenuKind::Crafting => 10,
+        ContainerMenuKind::GenericChest { rows } => (rows.clamp(1, 6) as usize) * 9,
         ContainerMenuKind::Chest | ContainerMenuKind::ShulkerBox => 27,
         ContainerMenuKind::DoubleChest => 54,
         ContainerMenuKind::Generic3x3 | ContainerMenuKind::Crafter => 9,
@@ -2755,14 +2795,11 @@ pub fn build_full_ui_vertices_layered(m: &HudModel) -> HudUiLayers {
                     [48, 52, 62, 220]
                 };
                 push_rect_px(&mut out, sw, sh, [tx + 8.0, ry, 208.0, 30.0], bg);
-                let a_end = offer.cost_a_label.len().min(6);
-                let r_end = offer.result_label.len().min(7);
+                let a_short: String = offer.cost_a_label.chars().take(6).collect();
+                let r_short: String = offer.result_label.chars().take(7).collect();
                 let label = format!(
-                    "{}x{} -> {}x{}",
-                    offer.cost_a_effective,
-                    &offer.cost_a_label[..a_end],
-                    offer.result_count,
-                    &offer.result_label[..r_end],
+                    "{}x{a_short} -> {}x{r_short}",
+                    offer.cost_a_effective, offer.result_count,
                 );
                 let tc = if offer.out_of_stock {
                     [180, 110, 110, 240]
@@ -3144,8 +3181,9 @@ pub fn build_full_ui_vertices_layered(m: &HudModel) -> HudUiLayers {
         container_base_layer = std::mem::take(&mut out);
         out = container_fg_layer;
 
-        // Hover tooltip (supports custom name + enchantment lines!)
-        if let Some(hov) = m.container.hovered_slot
+        // Hover tooltip (suppressed while dragging a carried stack; supports custom name + enchant lines)
+        if m.container.carried.count == 0
+            && let Some(hov) = m.container.hovered_slot
             && let Some(s) = m.container.slots.get(hov)
             && s.count > 0
             && (!s.label.is_empty() || s.custom_name_str().is_some())
@@ -3195,7 +3233,9 @@ pub fn build_full_ui_vertices_layered(m: &HudModel) -> HudUiLayers {
                 .max(ench_lines.iter().map(|l| l.len()).max().unwrap_or(0));
             let tw = ((max_chars as f32) * 9.0 + 18.0).max(76.0);
             let th = 22.0 + (ench_lines.len() as f32) * 16.0;
-            let tx = (m.container.cursor_px[0] + 14.0).min(sw - tw - 8.0);
+            let tx = (m.container.cursor_px[0] + 14.0)
+                .min(sw - tw - 8.0)
+                .max(8.0);
             let ty = (m.container.cursor_px[1] - th - 4.0).max(8.0);
             push_rect_px(
                 &mut tooltip_layer,

@@ -1734,36 +1734,7 @@ pub async fn handle_play_packet(
             }));
         }
         s2c::RECIPE_BOOK_ADD => {
-            let mut r = PacketReader::new(&payload);
-            let count = r.read_varint()?.clamp(0, 16_384) as usize;
-            let mut entries = Vec::with_capacity(count);
-            for _ in 0..count {
-                let id = r.read_varint()?.max(0) as u32;
-                let display = read_recipe_display(&mut r)?;
-                let has_group = r.read_bool()?;
-                let group = if has_group {
-                    Some(r.read_varint()?.max(0) as u32)
-                } else {
-                    None
-                };
-                let category_id = r.read_varint()?.max(0) as u32;
-                let has_req = r.read_bool()?;
-                if has_req {
-                    let req_len = r.read_varint()?.clamp(0, 32) as usize;
-                    for _ in 0..req_len {
-                        skip_holder_set(&mut r)?;
-                    }
-                }
-                let flags = r.read_u8()?;
-                entries.push(WireRecipeBookEntry {
-                    id,
-                    display,
-                    group,
-                    category_id,
-                    flags,
-                });
-            }
-            let replace = r.read_bool()?;
+            let (entries, replace) = decode_recipe_book_add(&payload)?;
             return Ok(PlayServerEvent::RecipeBookAdd { entries, replace });
         }
         s2c::RECIPE_BOOK_REMOVE => {
@@ -2297,6 +2268,40 @@ pub fn decode_entity_pose_and_flags_partial(r: &mut PacketReader<'_>) -> Option<
     Some((sneaking, sprinting))
 }
 
+fn decode_recipe_book_add(payload: &[u8]) -> ProtocolResult<(Vec<WireRecipeBookEntry>, bool)> {
+    let mut r = PacketReader::new(payload);
+    let count = r.read_varint()?.clamp(0, 16_384) as usize;
+    let mut entries = Vec::with_capacity(count);
+    for _ in 0..count {
+        let id = r.read_varint()?.max(0) as u32;
+        let display = read_recipe_display(&mut r)?;
+        let has_group = r.read_bool()?;
+        let group = if has_group {
+            Some(r.read_varint()?.max(0) as u32)
+        } else {
+            None
+        };
+        let category_id = r.read_varint()?.max(0) as u32;
+        let has_req = r.read_bool()?;
+        if has_req {
+            let req_len = r.read_varint()?.clamp(0, 32) as usize;
+            for _ in 0..req_len {
+                skip_holder_set(&mut r)?;
+            }
+        }
+        let flags = r.read_u8()?;
+        entries.push(WireRecipeBookEntry {
+            id,
+            display,
+            group,
+            category_id,
+            flags,
+        });
+    }
+    let replace = r.read_bool()?;
+    Ok((entries, replace))
+}
+
 /// Snapshot of initial `Play` state data received upon joining a server
 /// (`Login` + initial chunks + tab-list players + already-online visible entities + spawn position).
 #[derive(Debug)]
@@ -2316,6 +2321,7 @@ pub struct InitialPlayBootstrap {
     pub initial_entity_equipment: Vec<(i32, Vec<(u8, DecodedItemStack)>)>,
     pub initial_passengers: Vec<(i32, Vec<i32>)>,
     pub initial_xp: (f32, i32, i32),
+    pub initial_recipes: Vec<WireRecipeBookEntry>,
 }
 
 /// Collects the initial Play state login, streamed spawn chunks, initial players/entities,
@@ -2339,6 +2345,7 @@ pub async fn bootstrap_play_session(
     let mut initial_inventory_damage = [0u16; 40];
     let mut initial_inventory_full = vec![DecodedItemStack::default(); 40];
     let mut initial_xp = (0.0f32, 0i32, 0i32);
+    let mut initial_recipes = Vec::new();
 
     loop {
         let (pkt_id, payload) = conn.read_packet().await?;
@@ -2450,6 +2457,15 @@ pub async fn bootstrap_play_session(
                     initial_inventory_full[slot] = item;
                 }
             }
+            s2c::RECIPE_BOOK_ADD => {
+                if let Ok((entries, replace)) = decode_recipe_book_add(&payload) {
+                    if replace {
+                        initial_recipes = entries;
+                    } else {
+                        initial_recipes.extend(entries);
+                    }
+                }
+            }
             s2c::CHUNK_BATCH_FINISHED => {
                 let mut w = PacketWriter::with_capacity(4);
                 w.write_f32(25.0);
@@ -2481,6 +2497,7 @@ pub async fn bootstrap_play_session(
                     initial_entity_equipment,
                     initial_passengers,
                     initial_xp,
+                    initial_recipes,
                 });
             }
             _ => {}

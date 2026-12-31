@@ -450,6 +450,54 @@ const fn map_mining_tier(tier: ClientToolTier) -> MiningTier {
     }
 }
 
+fn map_recipe_book_entries(
+    entries: Vec<client_protocol::config_play::WireRecipeBookEntry>,
+) -> Vec<client_render::SceneRecipeBookEntry> {
+    entries
+        .into_iter()
+        .filter_map(|e| match e.display {
+            WireRecipeDisplay::CraftingShapeless {
+                ingredients,
+                result,
+            } => Some(client_render::SceneRecipeBookEntry {
+                id: e.id,
+                category_id: e.category_id,
+                result_item_id: result.item_ids().first().copied().unwrap_or(0),
+                ingredients: ingredients.into_iter().map(|s| s.item_ids()).collect(),
+                is_furnace: false,
+                width: 2,
+                height: 2,
+            }),
+            WireRecipeDisplay::CraftingShaped {
+                width,
+                height,
+                ingredients,
+                result,
+            } => Some(client_render::SceneRecipeBookEntry {
+                id: e.id,
+                category_id: e.category_id,
+                result_item_id: result.item_ids().first().copied().unwrap_or(0),
+                ingredients: ingredients.into_iter().map(|s| s.item_ids()).collect(),
+                is_furnace: false,
+                width,
+                height,
+            }),
+            WireRecipeDisplay::Furnace {
+                ingredient, result, ..
+            } => Some(client_render::SceneRecipeBookEntry {
+                id: e.id,
+                category_id: e.category_id,
+                result_item_id: result.item_ids().first().copied().unwrap_or(0),
+                ingredients: vec![ingredient.item_ids()],
+                is_furnace: true,
+                width: 1,
+                height: 1,
+            }),
+            WireRecipeDisplay::Other => None,
+        })
+        .collect()
+}
+
 struct LiveBridgeInit {
     configuration: ConfigurationSummary,
     dimension_name: String,
@@ -1787,49 +1835,7 @@ fn spawn_live_network_bridge(
                                 });
                             }
                             PlayServerEvent::RecipeBookAdd { entries, replace } => {
-                                let mapped = entries
-                                    .into_iter()
-                                    .filter_map(|e| match e.display {
-                                        WireRecipeDisplay::CraftingShapeless {
-                                            ingredients,
-                                            result,
-                                        } => Some(client_render::SceneRecipeBookEntry {
-                                            id: e.id,
-                                            category_id: e.category_id,
-                                            result_item_id: result.item_ids().first().copied().unwrap_or(0),
-                                            ingredients: ingredients.into_iter().map(|s| s.item_ids()).collect(),
-                                            is_furnace: false,
-                                            width: 2,
-                                            height: 2,
-                                        }),
-                                        WireRecipeDisplay::CraftingShaped {
-                                            width,
-                                            height,
-                                            ingredients,
-                                            result,
-                                        } => Some(client_render::SceneRecipeBookEntry {
-                                            id: e.id,
-                                            category_id: e.category_id,
-                                            result_item_id: result.item_ids().first().copied().unwrap_or(0),
-                                            ingredients: ingredients.into_iter().map(|s| s.item_ids()).collect(),
-                                            is_furnace: false,
-                                            width,
-                                            height,
-                                        }),
-                                        WireRecipeDisplay::Furnace {
-                                            ingredient, result, ..
-                                        } => Some(client_render::SceneRecipeBookEntry {
-                                            id: e.id,
-                                            category_id: e.category_id,
-                                            result_item_id: result.item_ids().first().copied().unwrap_or(0),
-                                            ingredients: vec![ingredient.item_ids()],
-                                            is_furnace: true,
-                                            width: 1,
-                                            height: 1,
-                                        }),
-                                        WireRecipeDisplay::Other => None,
-                                    })
-                                    .collect();
+                                let mapped = map_recipe_book_entries(entries);
                                 let _ = scene_tx.send(RenderSceneUpdate::RecipeBookAdd {
                                     entries: mapped,
                                     replace,
@@ -2227,6 +2233,33 @@ async fn run_multiplayer_smoke(host: &str, port: u16) -> Result<()> {
     if a_saw_b_entity.is_none() {
         bail!("Client A did not receive live spawn for Client B");
     }
+    let stick_recipe_id = boot_a
+        .initial_recipes
+        .iter()
+        .find_map(|entry| match &entry.display {
+            WireRecipeDisplay::CraftingShaped {
+                width: 1,
+                height: 2,
+                ingredients,
+                result,
+            }
+            | WireRecipeDisplay::CraftingShapeless {
+                ingredients,
+                result,
+            } if result
+                .item_ids()
+                .contains(&solara_data::generated_items::id::STICK)
+                && ingredients.len() == 2
+                && ingredients.iter().all(|g| {
+                    g.item_ids()
+                        .contains(&solara_data::generated_items::id::OAK_PLANKS)
+                }) =>
+            {
+                Some(entry.id)
+            }
+            _ => None,
+        })
+        .context("expected stick recipe in bootstrap RECIPE_BOOK_ADD")?;
 
     // Verify Tab command auto-completion (/sp -> spawnmob)
     conn_a
@@ -2782,7 +2815,10 @@ async fn run_multiplayer_smoke(host: &str, port: u16) -> Result<()> {
     }
     // Phase 13: Exercise c2s::PLACE_RECIPE auto-fill on open Crafting Table!
     conn_a
-        .send_packet(c2s::PLACE_RECIPE, &encode_place_recipe(cid, 2, false))
+        .send_packet(
+            c2s::PLACE_RECIPE,
+            &encode_place_recipe(cid, stick_recipe_id, false),
+        )
         .await?;
     let mut saw_place_recipe = false;
     for _ in 0..1024 {
@@ -5060,6 +5096,12 @@ async fn connect_and_enter_world(
         initial_chunks: chunk_count,
         server_label: server_label.to_string(),
     })));
+    if !bootstrap.initial_recipes.is_empty() {
+        let _ = scene_tx.send(RenderSceneUpdate::RecipeBookAdd {
+            entries: map_recipe_book_entries(bootstrap.initial_recipes),
+            replace: true,
+        });
+    }
 }
 
 #[cfg(test)]
