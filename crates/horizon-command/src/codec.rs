@@ -99,12 +99,19 @@ fn provider_fields(id: &str, map: &Compound, t: &Tag) -> Result<(), String> {
         _ => Ok(()),
     }
 }
+/// Cap recursive DFU `either(...)` error expansion so deeply nested invalid
+/// values cannot blow up error strings exponentially (`O(2^depth)`).
+const MAX_ERROR_BYTES: usize = 65_535;
+
 /// A holder list codec: a single element, a `#tag`, or a list.
 fn element_or_list(t: &Tag, element: &dyn Fn(&Tag) -> Result<(), String>) -> Result<(), String> {
     let first = match element(t) {
         Ok(()) => return Ok(()),
         Err(e) => e,
     };
+    if first.len() >= MAX_ERROR_BYTES {
+        return Err(first);
+    }
     let tag_ref = match as_string(t) {
         Some(s) if s.starts_with('#') => return Ok(()),
         Some(_) => "Not a tag id".to_owned(),
@@ -112,7 +119,17 @@ fn element_or_list(t: &Tag, element: &dyn Fn(&Tag) -> Result<(), String>) -> Res
     };
     let list = match t {
         Tag::List(items) => {
-            let errors: Vec<String> = items.iter().filter_map(|i| element(i).err()).collect();
+            let mut errors = Vec::new();
+            let mut bytes = 0usize;
+            for item in items {
+                if let Err(err) = element(item) {
+                    bytes = bytes.saturating_add(err.len());
+                    errors.push(err);
+                    if bytes >= MAX_ERROR_BYTES {
+                        break;
+                    }
+                }
+            }
             if errors.is_empty() {
                 return Ok(());
             }
@@ -120,32 +137,39 @@ fn element_or_list(t: &Tag, element: &dyn Fn(&Tag) -> Result<(), String>) -> Res
         }
         _ => not_list(t),
     };
-    let last = element(t).err().unwrap_or_default();
-    Err(either(first, either(tag_ref, either(list, last))))
+    Err(either(first.clone(), either(tag_ref, either(list, first))))
 }
+
+const MAX_CODEC_DEPTH: usize = 64;
 
 /// CompositeLootItemCondition.createCodec / InvertedLootItemCondition:
 /// required inline combinator children must decode before command execution.
-fn predicate_fields(id: &str, map: &Compound, t: &Tag, reg: &Registries) -> Result<(), String> {
+fn predicate_fields(
+    id: &str,
+    map: &Compound,
+    t: &Tag,
+    reg: &Registries,
+    depth: usize,
+) -> Result<(), String> {
+    if depth >= MAX_CODEC_DEPTH {
+        return Err("Predicate nested too deeply".into());
+    }
     match id.trim_start_matches("minecraft:") {
         "all_of" | "any_of" => {
             require(map, t, &["terms"])?;
-            let terms = get(map, "terms").expect("required field");
+            let terms = get(map, "terms").ok_or_else(|| no_key("terms", t))?;
             let Tag::List(terms) = terms else {
                 return Err(not_list(terms));
             };
             for term in terms {
-                decode("minecraft:predicate", term, reg)?;
+                decode_depth("minecraft:predicate", term, reg, depth + 1)?;
             }
             Ok(())
         }
         "inverted" => {
             require(map, t, &["term"])?;
-            decode(
-                "minecraft:predicate",
-                get(map, "term").expect("required field"),
-                reg,
-            )
+            let term = get(map, "term").ok_or_else(|| no_key("term", t))?;
+            decode_depth("minecraft:predicate", term, reg, depth + 1)
         }
         // Other predicate families retain their existing codec/evaluator paths.
         _ => Ok(()),
@@ -276,6 +300,13 @@ fn dfu_feature_error(tag: &Tag, msg: &str) -> String {
 
 /// Decode an inline value of a ResourceOrIdArgument registry.
 pub fn decode(registry: &str, t: &Tag, reg: &Registries) -> Result<(), String> {
+    decode_depth(registry, t, reg, 0)
+}
+
+fn decode_depth(registry: &str, t: &Tag, reg: &Registries, depth: usize) -> Result<(), String> {
+    if depth > MAX_CODEC_DEPTH {
+        return Err("Inline value nested too deeply".into());
+    }
     match registry {
         "minecraft:context_int_provider" | "minecraft:context_float_provider" => {
             if is_number(t) {
@@ -287,14 +318,14 @@ pub fn decode(registry: &str, t: &Tag, reg: &Registries) -> Result<(), String> {
         }
         "minecraft:predicate" => {
             dispatch(t, reg, "minecraft:loot_condition_type", &|id, map, t| {
-                predicate_fields(id, map, t, reg)
+                predicate_fields(id, map, t, reg, depth)
             })
         }
         "minecraft:item_modifier" => {
             element_or_list(t, &|x| {
                 dispatch(x, reg, "minecraft:loot_function_type", &|_, _, _| Ok(()))
             })?;
-            validate_modifier_patches(t, reg, true)
+            validate_modifier_patches(t, reg, true, depth)
         }
         "minecraft:slot_source" => slot_sources::decode(t, reg),
         // Dialog types: CommonDialogData's title, then each type's own.
@@ -319,7 +350,7 @@ pub fn decode(registry: &str, t: &Tag, reg: &Registries) -> Result<(), String> {
             Ok(())
         }
         "minecraft:loot_table" => match t {
-            Tag::Compound(_) => loot_table_references(t, reg),
+            Tag::Compound(_) => loot_table_references(t, reg, depth),
             _ => Err(not_map(t)),
         },
         _ => Ok(()),
@@ -328,11 +359,19 @@ pub fn decode(registry: &str, t: &Tag, reg: &Registries) -> Result<(), String> {
 
 /// Check inline component patches before the modifier can change any slots,
 /// including when it is part of a sequence.
-fn validate_modifier_patches(tag: &Tag, reg: &Registries, outer: bool) -> Result<(), String> {
+fn validate_modifier_patches(
+    tag: &Tag,
+    reg: &Registries,
+    outer: bool,
+    depth: usize,
+) -> Result<(), String> {
+    if depth > MAX_CODEC_DEPTH {
+        return Err("Item modifier nested too deeply".into());
+    }
     if let Tag::List(list) = tag {
         return list
             .iter()
-            .try_for_each(|child| validate_modifier_patches(child, reg, false));
+            .try_for_each(|child| validate_modifier_patches(child, reg, false, depth + 1));
     }
     let ty = tag.get("type").and_then(as_string);
     match ty
@@ -369,7 +408,7 @@ fn validate_modifier_patches(tag: &Tag, reg: &Registries, outer: bool) -> Result
         }
         Some("sequence") => {
             if let Some(functions @ Tag::List(_)) = tag.get("functions") {
-                validate_modifier_patches(functions, reg, false)?;
+                validate_modifier_patches(functions, reg, false, depth + 1)?;
             }
         }
         Some("filtered") => {
@@ -377,7 +416,7 @@ fn validate_modifier_patches(tag: &Tag, reg: &Registries, outer: bool) -> Result
                 .into_iter()
                 .filter_map(|key| tag.get(key))
             {
-                validate_modifier_patches(child, reg, false)?;
+                validate_modifier_patches(child, reg, false, depth + 1)?;
             }
         }
         _ => {}
@@ -390,7 +429,10 @@ fn validate_modifier_patches(tag: &Tag, reg: &Registries, outer: bool) -> Result
 /// each pool's `entries`, a composite entry's `children` (alternatives, group,
 /// sequence), and a `NestedLootTable`'s `value`. Every other field, entry type
 /// and codec error is not checked here and stays accepted.
-fn loot_table_references(t: &Tag, reg: &Registries) -> Result<(), String> {
+fn loot_table_references(t: &Tag, reg: &Registries, depth: usize) -> Result<(), String> {
+    if depth > MAX_CODEC_DEPTH {
+        return Err("Loot table nested too deeply".into());
+    }
     let Tag::Compound(map) = t else {
         return Ok(());
     };
@@ -403,14 +445,17 @@ fn loot_table_references(t: &Tag, reg: &Registries) -> Result<(), String> {
         };
         if let Some(Tag::List(entries)) = get(pool, "entries") {
             for entry in entries {
-                loot_entry_references(entry, reg)?;
+                loot_entry_references(entry, reg, depth + 1)?;
             }
         }
     }
     Ok(())
 }
 /// `LootPoolEntries.CODEC`, dispatched on the entry's `type`.
-fn loot_entry_references(t: &Tag, reg: &Registries) -> Result<(), String> {
+fn loot_entry_references(t: &Tag, reg: &Registries, depth: usize) -> Result<(), String> {
+    if depth > MAX_CODEC_DEPTH {
+        return Err("Loot entry nested too deeply".into());
+    }
     let Tag::Compound(map) = t else {
         return Ok(());
     };
@@ -424,13 +469,13 @@ fn loot_entry_references(t: &Tag, reg: &Registries) -> Result<(), String> {
         "minecraft:alternatives" | "minecraft:group" | "minecraft:sequence" => {
             if let Some(Tag::List(children)) = get(map, "children") {
                 for child in children {
-                    loot_entry_references(child, reg)?;
+                    loot_entry_references(child, reg, depth + 1)?;
                 }
             }
             Ok(())
         }
         "minecraft:loot_table" => match get(map, "value") {
-            Some(value) => loot_table_holder_set(value, reg),
+            Some(value) => loot_table_holder_set(value, reg, depth + 1),
             None => Ok(()),
         },
         _ => Ok(()),
@@ -462,7 +507,10 @@ fn identifier_read_error(raw: &str) -> String {
 /// `HolderSetCodec`: either a `TagKey.hashedCodec` or `compactListCodec`,
 /// itself either a list or one `RegistryFileCodec` holder: an identifier the
 /// registry holds, or an inline table.
-fn loot_table_holder_set(t: &Tag, reg: &Registries) -> Result<(), String> {
+fn loot_table_holder_set(t: &Tag, reg: &Registries, depth: usize) -> Result<(), String> {
+    if depth > MAX_CODEC_DEPTH {
+        return Err("Loot table nested too deeply".into());
+    }
     match t {
         Tag::String(_) => {
             let name = as_string(t).unwrap_or_default();
@@ -474,11 +522,10 @@ fn loot_table_holder_set(t: &Tag, reg: &Registries) -> Result<(), String> {
                 // loot-table registry does not hold as a tag fails with
                 // `Missing tag` (no either: measured on vanilla 26.3 by
                 // tools/test_inline_loot_reference_parity.py).
-                if parse_identifier(tag).is_none() {
+                let Some(id) = parse_identifier(tag) else {
                     let first = identifier_read_error(tag);
                     return Err(either(first, either(not_list(t), not_map(t))));
-                }
-                let id = parse_identifier(tag).unwrap();
+                };
                 if reg.tags("minecraft:loot_table").contains(&id) {
                     return Ok(());
                 }
@@ -501,7 +548,7 @@ fn loot_table_holder_set(t: &Tag, reg: &Registries) -> Result<(), String> {
             ))
         }
         // The inline holder's error is the partial result both eithers keep.
-        Tag::Compound(_) => loot_table_references(t, reg),
+        Tag::Compound(_) => loot_table_references(t, reg, depth + 1),
         // A list of holders is not checked here.
         _ => Ok(()),
     }
@@ -1082,5 +1129,45 @@ mod slot_range_tests {
                 ))
             );
         }
+    }
+
+    #[test]
+    fn deeply_nested_predicates_modifiers_and_loot_tables_are_rejected() {
+        let reg = Registries::default();
+        let mut pred = Tag::compound([("type", Tag::String("minecraft:random_chance".into()))]);
+        for _ in 0..MAX_CODEC_DEPTH + 2 {
+            pred = Tag::compound([
+                ("type", Tag::String("minecraft:inverted".into())),
+                ("term", pred),
+            ]);
+        }
+        let err = decode("minecraft:predicate", &pred, &reg).unwrap_err();
+        assert!(err.contains("nested too deeply"), "{err}");
+
+        let mut modifier = Tag::compound([("type", Tag::String("minecraft:set_count".into()))]);
+        for _ in 0..MAX_CODEC_DEPTH + 2 {
+            modifier = Tag::compound([
+                ("type", Tag::String("minecraft:sequence".into())),
+                ("functions", Tag::List(vec![modifier])),
+            ]);
+        }
+        let err = decode("minecraft:item_modifier", &modifier, &reg).unwrap_err();
+        assert!(err.contains("nested too deeply"), "{err}");
+
+        let mut table = Tag::compound([("pools", Tag::List(vec![]))]);
+        for _ in 0..MAX_CODEC_DEPTH + 2 {
+            table = Tag::compound([(
+                "pools",
+                Tag::List(vec![Tag::compound([(
+                    "entries",
+                    Tag::List(vec![Tag::compound([
+                        ("type", Tag::String("minecraft:loot_table".into())),
+                        ("value", table),
+                    ])]),
+                )])]),
+            )]);
+        }
+        let err = decode("minecraft:loot_table", &table, &reg).unwrap_err();
+        assert!(err.contains("nested too deeply"), "{err}");
     }
 }

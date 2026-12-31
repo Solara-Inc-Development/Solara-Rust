@@ -263,6 +263,46 @@ impl SectorStore {
             .map_err(|_| io::Error::other("sector writer panicked; reopen the store"))
     }
 
+    fn read_shard(
+        &self,
+        rk: RegionKey,
+    ) -> io::Result<std::sync::RwLockReadGuard<'_, HashMap<RegionKey, Arc<Region>>>> {
+        self.shards[shard_of(rk)]
+            .read()
+            .map_err(|_| io::Error::other("sector shard lock panicked; reopen the store"))
+    }
+
+    fn write_shard(
+        &self,
+        rk: RegionKey,
+    ) -> io::Result<std::sync::RwLockWriteGuard<'_, HashMap<RegionKey, Arc<Region>>>> {
+        self.shards[shard_of(rk)]
+            .write()
+            .map_err(|_| io::Error::other("sector shard lock panicked; reopen the store"))
+    }
+
+    fn lock_created(
+        &self,
+    ) -> io::Result<std::sync::MutexGuard<'_, std::collections::BTreeSet<RegionKey>>> {
+        self.created
+            .lock()
+            .map_err(|_| io::Error::other("sector created lock panicked; reopen the store"))
+    }
+
+    fn lock_abandoned(
+        &self,
+    ) -> io::Result<std::sync::MutexGuard<'_, std::collections::BTreeSet<u64>>> {
+        self.abandoned
+            .lock()
+            .map_err(|_| io::Error::other("sector abandoned lock panicked; reopen the store"))
+    }
+
+    fn lock_repair(&self) -> io::Result<std::sync::MutexGuard<'_, Vec<(RegionKey, Arc<Region>)>>> {
+        self.repair
+            .lock()
+            .map_err(|_| io::Error::other("sector repair lock panicked; reopen the store"))
+    }
+
     /// After an unclean close: open every region, settle those whose newest flush may
     /// not have completed, and commit that before anything new is written.
     fn recover(&self, refresh_dirty: bool) -> io::Result<()> {
@@ -341,7 +381,7 @@ impl SectorStore {
         // A region closed since loads again under the new commit, which trusts its
         // newest root whole: the extents kept for the older root are free there too.
         for rk in uncommitted {
-            let region = self.shards[shard_of(rk)].read().unwrap().get(&rk).cloned();
+            let region = self.read_shard(rk)?.get(&rk).cloned();
             if let Some(region) = region {
                 region.rebuild_free_space()?;
             }
@@ -359,7 +399,7 @@ impl SectorStore {
 
     /// List the region files, including files without any live records.
     pub fn region_keys(&self) -> io::Result<Vec<(i32, i32)>> {
-        let mut keys = self.created.lock().unwrap().clone();
+        let mut keys = self.lock_created()?.clone();
         for path in self.vfs.list(&self.root)? {
             let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
                 continue;
@@ -380,8 +420,7 @@ impl SectorStore {
 
     /// The region, opened on first use. `create` makes the file when it is missing.
     fn region(&self, rk: RegionKey, create: bool) -> io::Result<Option<Arc<Region>>> {
-        let shard = &self.shards[shard_of(rk)];
-        if let Some(region) = shard.read().unwrap().get(&rk) {
+        if let Some(region) = self.read_shard(rk)?.get(&rk) {
             self.touch(region);
             return Ok(Some(region.clone()));
         }
@@ -389,7 +428,7 @@ impl SectorStore {
         if self.options.max_open_regions > 0 {
             self.evict(self.options.max_open_regions - 1);
         }
-        let mut map = shard.write().unwrap();
+        let mut map = self.write_shard(rk)?;
         if let Some(region) = map.get(&rk) {
             self.touch(region);
             return Ok(Some(region.clone()));
@@ -397,7 +436,7 @@ impl SectorStore {
         let path = self.region_path(rk);
         let existing = match self.vfs.open(&path, false) {
             Ok(file) => {
-                let abandoned = self.abandoned.lock().unwrap().clone();
+                let abandoned = self.lock_abandoned()?.clone();
                 let ready = self.ready.load(SeqCst);
                 let region = Region::load(
                     rk.0,
@@ -418,7 +457,7 @@ impl SectorStore {
                 let region = Arc::new(region);
                 // During open, `recover` repairs what it finds; after it, the next flush does.
                 if region.info.needs_repair && ready {
-                    self.repair.lock().unwrap().push((rk, region.clone()));
+                    self.lock_repair()?.push((rk, region.clone()));
                 }
                 Some(region)
             }
@@ -430,7 +469,7 @@ impl SectorStore {
             self.remove_if_present(&pending)?;
             let file = self.vfs.open(&pending, true)?;
             self.dir_dirty.store(true, SeqCst);
-            self.created.lock().unwrap().insert(rk);
+            self.lock_created()?.insert(rk);
             Some(Arc::new(Region::empty(
                 rk.0,
                 rk.1,
@@ -462,11 +501,12 @@ impl SectorStore {
     }
 
     /// Remove a region from the map, so the next access loads it from its file.
-    fn forget(&self, rk: RegionKey) {
-        let removed = self.shards[shard_of(rk)].write().unwrap().remove(&rk);
+    fn forget(&self, rk: RegionKey) -> io::Result<()> {
+        let removed = self.write_shard(rk)?.remove(&rk);
         if removed.is_some() {
             self.open_regions.fetch_sub(1, SeqCst);
         }
+        Ok(())
     }
 
     /// Close least recently used regions until at most `keep` are open. Only a region
@@ -479,7 +519,10 @@ impl SectorStore {
         }
         let mut candidates: Vec<(u64, RegionKey)> = Vec::new();
         for shard in self.shards.iter() {
-            for (rk, region) in shard.read().unwrap().iter() {
+            let Ok(map) = shard.read() else {
+                continue;
+            };
+            for (rk, region) in map.iter() {
                 if Arc::strong_count(region) == 1 {
                     candidates.push((region.used.load(Relaxed), *rk));
                 }
@@ -490,7 +533,9 @@ impl SectorStore {
             if self.open_regions.load(SeqCst) <= keep {
                 break;
             }
-            let mut map = self.shards[shard_of(rk)].write().unwrap();
+            let Ok(mut map) = self.write_shard(rk) else {
+                continue;
+            };
             let evictable = matches!(map.get(&rk), Some(region)
                 if Arc::strong_count(region) == 1 && region.is_clean());
             if evictable {
@@ -582,9 +627,9 @@ impl SectorStore {
     /// count the flush as completed: later roots say so.
     fn flush(&self, writer: &mut Writer) -> io::Result<()> {
         // Regions opened since the last flush with a root to repair: still the open ones.
-        let repair = std::mem::take(&mut *self.repair.lock().unwrap());
+        let repair = std::mem::take(&mut *self.lock_repair()?);
         for (rk, region) in repair {
-            let current = self.shards[shard_of(rk)].read().unwrap().get(&rk).cloned();
+            let current = self.read_shard(rk)?.get(&rk).cloned();
             if current.is_some_and(|c| Arc::ptr_eq(&c, &region)) {
                 writer.dirty.entry(rk).or_insert(region);
             }
@@ -604,7 +649,7 @@ impl SectorStore {
         for region in &regions {
             region.file.sync()?;
         }
-        for &rk in self.created.lock().unwrap().iter() {
+        for &rk in self.lock_created()?.iter() {
             self.vfs
                 .rename(&self.pending_region_path(rk), &self.region_path(rk))?;
         }
@@ -620,7 +665,7 @@ impl SectorStore {
         self.max_flush.fetch_max(flush, SeqCst);
         self.committed.store(flush, SeqCst);
         // The directory sync above made their names durable.
-        self.created.lock().unwrap().clear();
+        self.lock_created()?.clear();
         for region in &regions {
             region.finish();
         }
@@ -667,33 +712,31 @@ impl SectorStore {
         // The flush in progress is given up: its roots are never trusted by a region
         // opened before they are wiped, and the next flush takes a new number.
         if let Some(epoch) = writer.epoch {
-            self.abandoned.lock().unwrap().insert(epoch);
+            self.lock_abandoned()?.insert(epoch);
             self.max_flush.fetch_max(epoch, SeqCst);
         }
         // Regions about to be forgotten leave the queue; a reload queues their repair
         // again. The others stay queued: their reference keeps them open, so they are
         // never loaded again under a later commit, which would trust their root whole.
         {
-            let created = self.created.lock().unwrap();
-            self.repair
-                .lock()
-                .unwrap()
+            let created = self.lock_created()?;
+            self.lock_repair()?
                 .retain(|(rk, _)| !writer.dirty.contains_key(rk) && !created.contains(rk));
         }
         // Forgotten first, whatever the wipe does: the in-memory index may point at pages
         // a failed sync lost, and a load from the file checks an unsynced root's records
         // against the durable root before it trusts them.
         for rk in writer.dirty.keys() {
-            self.forget(*rk);
+            self.forget(*rk)?;
         }
-        let created = self.created.lock().unwrap().clone();
+        let created = self.lock_created()?.clone();
         for (rk, region) in &writer.dirty {
             if !created.contains(rk) {
                 region.wipe_staged()?;
             }
         }
         for rk in created {
-            self.forget(rk);
+            self.forget(rk)?;
             self.dir_dirty.store(true, SeqCst);
             self.remove_if_present(&self.region_path(rk))?;
             self.remove_if_present(&self.pending_region_path(rk))?;
@@ -702,9 +745,9 @@ impl SectorStore {
             self.vfs.sync_dir(&self.root)?;
             self.dir_dirty.store(false, SeqCst);
         }
-        self.created.lock().unwrap().clear();
+        self.lock_created()?.clear();
         for rk in writer.dirty.keys() {
-            self.forget(*rk);
+            self.forget(*rk)?;
         }
         // A region opened with records taken from its older root still needs its repair
         // root (the wipe put its newest root back, or never touched it). Loaded again
@@ -777,7 +820,7 @@ impl SectorStore {
         for rk in self.region_keys()? {
             if let Some(region) = self.region(rk, false)? {
                 let _writer = self.lock_writer()?;
-                let mut w = region.w.lock().unwrap();
+                let mut w = region.lock_writer()?;
                 bytes += w.alloc().hole_units() << region.shift;
                 runs += w.alloc().holes();
             }
@@ -834,7 +877,7 @@ impl SectorStore {
         let rk = key.region();
         {
             // The common case: an open region, read under the shard's shared lock.
-            let map = self.shards[shard_of(rk)].read().unwrap();
+            let map = self.read_shard(rk)?;
             if let Some(region) = map.get(&rk) {
                 self.touch(region);
                 return region.read(key);
@@ -848,7 +891,7 @@ impl SectorStore {
             if let Some(after_lookup) = after_lookup.take() {
                 after_lookup();
             }
-            let map = self.shards[shard_of(rk)].read().unwrap();
+            let map = self.read_shard(rk)?;
             if let Some(region) = map.get(&rk) {
                 self.touch(region);
                 let result = region.read(key);
@@ -894,7 +937,7 @@ impl RecordStore for SectorStore {
                     writer.dirty.insert(rk, region);
                     return Err(e);
                 }
-                if region.w.lock().unwrap().dirty {
+                if region.lock_writer()?.dirty {
                     writer.dirty.insert(rk, region);
                 }
             }
@@ -980,7 +1023,7 @@ impl SectorStore {
             // must poison the store before another operation tries this region.
             let mut writer = self.lock_writer()?;
             let needs_work = {
-                let mut w = region.w.lock().unwrap();
+                let mut w = region.lock_writer()?;
                 if w.suspect {
                     false
                 } else {
@@ -1020,11 +1063,11 @@ impl SectorStore {
                 writer.truncations.remove(&rk);
                 continue;
             };
-            if region.damaged.is_some() || region.w.lock().unwrap().suspect {
+            if region.damaged.is_some() || region.lock_writer()?.suspect {
                 writer.untidy.remove(&rk);
                 continue;
             }
-            let mut w = region.w.lock().unwrap();
+            let mut w = region.lock_writer()?;
             // Past the last used unit nothing is referenced, durable or not.
             let end = ((w.alloc().end as u64) << region.shift).max(format::HEADER_BYTES);
             let len = region.file.len()?;
@@ -1047,7 +1090,9 @@ impl SectorStore {
                 let candidate = extents.by_ref().find_map(|e| {
                     let to = w.alloc().lowest_hole_below(e.1, e.0)?;
                     let (kind, slot) = (e.2, e.3);
-                    let len = format::unpack(region.table(kind).unwrap().load(slot).0).1;
+                    let len = region
+                        .table(kind)
+                        .map_or(0, |t| format::unpack(t.load(slot).0).1);
                     if u64::from(len).max(1) > budget_bytes - charged
                         && !(allow_oversized && charged == 0)
                     {
@@ -1065,7 +1110,7 @@ impl SectorStore {
                     self.begin_epoch(writer)?;
                     // Dirty from the first move, so a failure part way goes back too.
                     writer.dirty.insert(rk, region.clone());
-                    w = region.w.lock().unwrap();
+                    w = region.lock_writer()?;
                 }
                 w.alloc().take_at(to, units);
                 let bytes = region.relocate(&mut w, kind, slot, to)?;
@@ -1097,7 +1142,7 @@ impl SectorStore {
                     // Flush and truncate in the same pass so `maintain()` never leaves
                     // a staged index behind while returning 0 record bytes moved.
                     self.flush(writer)?;
-                    let mut w = region.w.lock().unwrap();
+                    let mut w = region.lock_writer()?;
                     let end = ((w.alloc().end as u64) << region.shift).max(format::HEADER_BYTES);
                     let len = region.file.len()?;
                     if len > end || writer.truncations.contains(&rk) {
@@ -1145,3 +1190,94 @@ impl Drop for SectorStore {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod poisoned_lock_tests {
+    use super::*;
+    use crate::sim::SimVfs;
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    fn poison<T>(lock: &Mutex<T>) {
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            let _guard = lock.lock().unwrap();
+            panic!("intentional lock poison");
+        }));
+        assert!(lock.is_poisoned());
+    }
+
+    fn poison_rw<T>(lock: &RwLock<T>) {
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            let _guard = lock.write().unwrap();
+            panic!("intentional rwlock poison");
+        }));
+        assert!(lock.is_poisoned());
+    }
+
+    #[test]
+    fn poisoned_store_locks_fail_closed() {
+        let vfs = Arc::new(SimVfs::new());
+        let store = SectorStore::open(vfs, Path::new("/poison"), SectorOptions::default()).unwrap();
+        let key = Key::chunk(0, 0);
+        store.write(&[(key, Some(b"hello"))]).unwrap();
+        store.sync().unwrap();
+
+        poison(&store.created);
+        assert!(store.region_keys().is_err());
+
+        poison(&store.abandoned);
+        assert!(store.lock_abandoned().is_err());
+
+        poison(&store.repair);
+        assert!(store.lock_repair().is_err());
+
+        poison_rw(&store.shards[shard_of(key.region())]);
+        assert!(store.read(key).is_err());
+        assert!(store.forget(key.region()).is_err());
+        // evict() must not panic on a poisoned shard.
+        store.evict(0);
+
+        poison(&store.writer);
+        assert!(store.write(&[(key, Some(b"next"))]).is_err());
+        assert!(store.sync().is_err());
+        assert!(store.close().is_err());
+    }
+
+    #[test]
+    fn poisoned_region_writer_fails_closed() {
+        let vfs = Arc::new(SimVfs::new());
+        let store =
+            SectorStore::open(vfs, Path::new("/poison-region"), SectorOptions::default()).unwrap();
+        let key = Key::chunk(1, 2);
+        store.write(&[(key, Some(b"data"))]).unwrap();
+        store.sync().unwrap();
+        let region = store.region(key.region(), false).unwrap().unwrap();
+        poison(&region.w);
+        assert!(region.roots_exhausted());
+        assert!(!region.is_staged());
+        assert!(region.rebuild_free_space().is_err());
+        assert!(
+            region
+                .write(
+                    &[(key, Some(b"x"))],
+                    region::Epoch {
+                        flush: 2,
+                        committed: 1
+                    }
+                )
+                .is_err()
+        );
+        assert!(
+            region
+                .stage(region::Epoch {
+                    flush: 2,
+                    committed: 1
+                })
+                .is_err()
+        );
+        assert!(region.wipe_staged().is_err());
+        // finish() must not panic on a poisoned region writer.
+        region.finish();
+        // KindTable and tables remain usable after region writer poison.
+        assert!(store.read(key).unwrap().as_deref() == Some(&b"data"[..]));
+    }
+}

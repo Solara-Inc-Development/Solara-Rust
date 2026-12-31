@@ -276,7 +276,7 @@ fn interrupted_first_flush_leaves_only_an_unpublished_region() {
     store.write(&[(pending, Some(b"replacement"))]).unwrap();
     store.sync().unwrap();
     assert!(!reboot.exists(&path));
-    store.forget(pending.region());
+    store.forget(pending.region()).unwrap();
     assert_eq!(
         store.read(pending).unwrap().as_deref(),
         Some(b"replacement".as_slice())
@@ -296,7 +296,7 @@ fn round_three_cold_read_does_not_cache_permission_failure() {
     let store = SectorStore::open(vfs.clone(), &root, SectorOptions::default()).unwrap();
     store.write(&[(key, Some(b"durable"))]).unwrap();
     store.sync().unwrap();
-    store.forget((0, 0));
+    store.forget((0, 0)).unwrap();
 
     let perms = fs::metadata(&root).unwrap().permissions();
     fs::set_permissions(&root, fs::Permissions::from_mode(0o600)).unwrap();

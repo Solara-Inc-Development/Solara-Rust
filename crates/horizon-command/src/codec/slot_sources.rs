@@ -14,7 +14,12 @@ fn tag(t: &Tag, reg: &Registries) -> Result<(), String> {
         ))
     }
 }
-fn holder(t: &Tag, reg: &Registries) -> Result<(), String> {
+const DEPTH_ERROR: &str = "Slot source nested too deeply";
+
+fn holder(t: &Tag, reg: &Registries, depth: usize) -> Result<(), String> {
+    if depth > MAX_CODEC_DEPTH {
+        return Err(DEPTH_ERROR.into());
+    }
     if let Some(name) = as_string(t)
         && !name.starts_with('#')
     {
@@ -28,21 +33,24 @@ fn holder(t: &Tag, reg: &Registries) -> Result<(), String> {
             ))
         };
     }
-    decode(t, reg)
+    decode_depth(t, reg, depth)
 }
 /// `RegistryCodecs.holderSet` (HolderSetCodec, forceList false): a `#tag`, or
 /// `ExtraCodecs.compactListCodec` of holders, a single one or a list.
-fn holder_set(t: &Tag, reg: &Registries) -> Result<(), String> {
+fn holder_set(t: &Tag, reg: &Registries, depth: usize) -> Result<(), String> {
+    if depth > MAX_CODEC_DEPTH {
+        return Err(DEPTH_ERROR.into());
+    }
     if as_string(t).is_some_and(|s| s.starts_with('#')) {
         return tag(t, reg);
     }
     if let Tag::List(values) = t {
         for v in values {
-            holder(v, reg)?;
+            holder(v, reg, depth + 1)?;
         }
         return Ok(());
     }
-    holder(t, reg)
+    holder(t, reg, depth + 1)
 }
 /// `ExtraCodecs.POSITIVE_INT`: `Codec.INT` takes any numeric tag's
 /// `intValue`, then `intRangeWithMessage(1, MAX_VALUE, ...)`.
@@ -128,12 +136,12 @@ fn positive_int(t: &Tag) -> Result<(), String> {
     }
     Ok(())
 }
-fn typed(t: &Tag, reg: &Registries) -> Result<(), String> {
+fn typed(t: &Tag, reg: &Registries, depth: usize) -> Result<(), String> {
     dispatch(t, reg, "minecraft:slot_source_type", &|id, map, t| {
         match id {
             "minecraft:contents" => {
                 require(map, t, &["component"])?;
-                let value = get(map, "component").expect("required component");
+                let value = get(map, "component").ok_or_else(|| no_key("component", t))?;
                 let name = as_string(value).ok_or_else(|| "Not a string".to_owned())?;
                 let component = parse_identifier(&name)
                     .ok_or_else(|| format!("Not a valid resource location: {name}"))?;
@@ -154,8 +162,8 @@ fn typed(t: &Tag, reg: &Registries) -> Result<(), String> {
             }
             "minecraft:slot_range" => {
                 require(map, t, &["slots"])?;
-                let name = as_string(get(map, "slots").unwrap())
-                    .ok_or_else(|| "Not a string".to_owned())?;
+                let slots = get(map, "slots").ok_or_else(|| no_key("slots", t))?;
+                let name = as_string(slots).ok_or_else(|| "Not a string".to_owned())?;
                 if !slot_ranges().iter().any(|(known, _)| known == &name) {
                     return Err(format!("Unknown element name: {name}"));
                 }
@@ -178,15 +186,18 @@ fn typed(t: &Tag, reg: &Registries) -> Result<(), String> {
             }
             "minecraft:group" => {
                 require(map, t, &["terms"])?;
-                return holder_set(get(map, "terms").unwrap(), reg);
+                let terms = get(map, "terms").ok_or_else(|| no_key("terms", t))?;
+                return holder_set(terms, reg, depth + 1);
             }
             "minecraft:limit_slots" => {
                 require(map, t, &["limit"])?;
-                positive_int(get(map, "limit").unwrap())?;
+                let limit = get(map, "limit").ok_or_else(|| no_key("limit", t))?;
+                positive_int(limit)?;
             }
             "minecraft:filtered" => {
                 require(map, t, &["item_filter"])?;
-                item_predicate(get(map, "item_filter").unwrap(), reg)?;
+                let filter = get(map, "item_filter").ok_or_else(|| no_key("item_filter", t))?;
+                item_predicate(filter, reg)?;
             }
             _ => {}
         }
@@ -195,28 +206,43 @@ fn typed(t: &Tag, reg: &Registries) -> Result<(), String> {
             "minecraft:contents" | "minecraft:limit_slots" | "minecraft:filtered"
         ) {
             require(map, t, &["slot_source"])?;
-            holder(get(map, "slot_source").unwrap(), reg)?;
+            let source = get(map, "slot_source").ok_or_else(|| no_key("slot_source", t))?;
+            holder(source, reg, depth + 1)?;
         }
         Ok(())
     })
 }
 pub(super) fn decode(t: &Tag, reg: &Registries) -> Result<(), String> {
+    decode_depth(t, reg, 0)
+}
+fn decode_depth(t: &Tag, reg: &Registries, depth: usize) -> Result<(), String> {
+    if depth > MAX_CODEC_DEPTH {
+        return Err(DEPTH_ERROR.into());
+    }
     // SlotSources.CODEC is `RegistryCodecs.holder`: a quoted id is a
     // registry reference, as an unquoted one is (`resource_or_id`).
     if let Some(name) = as_string(t) {
         return if name.starts_with('#') {
             tag(t, reg)
         } else {
-            holder(t, reg)
+            holder(t, reg, depth)
         };
     }
     if let Tag::List(values) = t {
         for value in values {
-            holder(value, reg)?;
+            holder(value, reg, depth + 1)?;
         }
         return Ok(());
     }
-    element_or_list(t, &|value| typed(value, reg))
+    let err = match typed(t, reg, depth) {
+        Ok(()) => return Ok(()),
+        Err(err) if err == DEPTH_ERROR || err.len() >= MAX_ERROR_BYTES => return Err(err),
+        Err(err) => err,
+    };
+    Err(either(
+        err.clone(),
+        either("Not a string".into(), either(not_list(t), err)),
+    ))
 }
 
 #[cfg(test)]
@@ -345,5 +371,38 @@ mod tests {
             let actual = decode(&tag, &reg).unwrap_err();
             assert!(actual.contains(error), "{filter}: {actual}");
         }
+    }
+
+    #[test]
+    fn deeply_nested_slot_source_groups_are_rejected() {
+        let reg = Registries::default();
+        let mut node = Tag::compound([
+            ("type", Tag::String("minecraft:slot_range".into())),
+            ("slots", Tag::String("hotbar.0".into())),
+        ]);
+        for _ in 0..MAX_CODEC_DEPTH + 2 {
+            node = Tag::compound([
+                ("type", Tag::String("minecraft:group".into())),
+                ("terms", Tag::List(vec![node])),
+            ]);
+        }
+        let err = decode(&node, &reg).unwrap_err();
+        assert!(err.contains("nested too deeply"), "{err}");
+
+        // Below MAX_CODEC_DEPTH (each group advances depth by 2 via holder_set -> holder),
+        // recursive either(...) wrapping must not blow up exponentially.
+        let mut bad = Tag::compound([
+            ("type", Tag::String("minecraft:slot_range".into())),
+            ("slots", Tag::String("container.99".into())),
+        ]);
+        for _ in 0..20 {
+            bad = Tag::compound([
+                ("type", Tag::String("minecraft:group".into())),
+                ("terms", Tag::List(vec![bad])),
+            ]);
+        }
+        let err = decode(&bad, &reg).unwrap_err();
+        assert!(err.contains("Unknown element name: container.99"), "{err}");
+        assert!(err.len() < 160_000, "error grew too large: {}", err.len());
     }
 }

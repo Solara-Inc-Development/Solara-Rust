@@ -40,17 +40,30 @@ impl KindTable {
         Self(RwLock::new(vec![((0, 0), 0); SLOTS].into_boxed_slice()))
     }
     pub fn load(&self, slot: usize) -> (u64, u64) {
-        self.0.read().unwrap()[slot].0
+        self.0
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)[slot]
+            .0
     }
     fn snapshot(&self, slot: usize) -> ((u64, u64), u64) {
-        self.0.read().unwrap()[slot]
+        self.0
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)[slot]
     }
     /// Every entry's `(w0, w1)` under one read lock, instead of one lock per slot.
     fn entries(&self) -> Vec<(u64, u64)> {
-        self.0.read().unwrap().iter().map(|e| e.0).collect()
+        self.0
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .map(|e| e.0)
+            .collect()
     }
     fn store(&self, slot: usize, entry: (u64, u64)) {
-        let mut entries = self.0.write().unwrap();
+        let mut entries = self
+            .0
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let (stored, generation) = &mut entries[slot];
         *stored = entry;
         *generation = generation.wrapping_add(1);
@@ -682,9 +695,14 @@ impl Region {
         // passed their checks; until the repair is durable a wipe must put it back. Its
         // extents stay in use until then (`used` above).
         let at = slot_offset(h_slot) as usize;
-        region.w.lock().unwrap().displaced =
-            Some((h_slot, header[at..at + COPY_BYTES * 2].to_vec()));
+        region.lock_writer()?.displaced = Some((h_slot, header[at..at + COPY_BYTES * 2].to_vec()));
         Ok(region.with(info))
+    }
+
+    pub(super) fn lock_writer(&self) -> io::Result<std::sync::MutexGuard<'_, RegionWriter>> {
+        self.w
+            .lock()
+            .map_err(|_| io::Error::other("sector region writer panicked; reopen the store"))
     }
 
     fn with(mut self, info: LoadInfo) -> Self {
@@ -695,7 +713,7 @@ impl Region {
     /// Recompute free space from the current entries and the durable index alone, once
     /// a repair is committed and the extents kept for it are no longer needed.
     pub fn rebuild_free_space(&self) -> io::Result<()> {
-        let mut w = self.w.lock().unwrap();
+        let mut w = self.lock_writer()?;
         let file_units = self.file.len()?.div_ceil(1 << self.shift);
         let mut used: Vec<(u32, u32)> = w.durable_index.into_iter().collect();
         used.extend(w.pending_free.iter().copied());
@@ -718,7 +736,7 @@ impl Region {
     pub fn table(&self, kind: u8) -> Option<Arc<KindTable>> {
         self.tables
             .read()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(kind as usize)
             .cloned()
             .flatten()
@@ -730,7 +748,10 @@ impl Region {
         if let Some(table) = self.table(kind) {
             return table;
         }
-        let mut tables = self.tables.write().unwrap();
+        let mut tables = self
+            .tables
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let at = kind as usize;
         if tables.len() <= at {
             tables.resize_with(at + 1, || None);
@@ -744,7 +765,7 @@ impl Region {
     fn tables_present(&self) -> Vec<(u8, Arc<KindTable>)> {
         self.tables
             .read()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .iter()
             .enumerate()
             .filter_map(|(kind, table)| table.clone().map(|table| (kind as u8, table)))
@@ -811,7 +832,7 @@ impl Region {
     /// `writes` holds at most one entry per key.
     pub fn write(&self, writes: &[(Key, Option<&[u8]>)], epoch: Epoch) -> io::Result<()> {
         self.check()?;
-        let mut w = self.w.lock().unwrap();
+        let mut w = self.lock_writer()?;
         // Refused before any byte is placed: the batch could not be staged.
         w.next_seq()?;
         let shift = self.shift;
@@ -987,7 +1008,7 @@ impl Region {
     }
 
     pub fn stage(&self, epoch: Epoch) -> io::Result<()> {
-        let mut w = self.w.lock().unwrap();
+        let mut w = self.lock_writer()?;
         self.stage_locked(&mut w, epoch, None)?;
         Ok(())
     }
@@ -996,7 +1017,7 @@ impl Region {
     /// so a later flush can free a tail-stranded index and truncate the file.
     /// Returns the index byte length written, or 0 if no fitting hole exists.
     pub fn stage_index_below(&self, epoch: Epoch, limit: u32) -> io::Result<u64> {
-        let mut w = self.w.lock().unwrap();
+        let mut w = self.lock_writer()?;
         self.stage_locked(&mut w, epoch, Some(limit))
     }
 
@@ -1018,11 +1039,11 @@ impl Region {
 
     /// A root of this file claims the highest sequence number: no root can be written.
     pub fn roots_exhausted(&self) -> bool {
-        self.w.lock().unwrap().next_seq().is_err()
+        self.lock_writer().map_or(true, |w| w.next_seq().is_err())
     }
 
     pub fn is_staged(&self) -> bool {
-        self.w.lock().unwrap().staged.is_some()
+        self.lock_writer().is_ok_and(|w| w.staged.is_some())
     }
 
     /// Write the current index and a root pointing to it into the slot that does not
@@ -1100,7 +1121,7 @@ impl Region {
     /// reason a repair root written over the newest root is undone by putting that root
     /// back (`displaced`), not by zeros.
     pub fn wipe_staged(&self) -> io::Result<()> {
-        let w = self.w.lock().unwrap();
+        let w = self.lock_writer()?;
         if !w.root_written {
             return Ok(());
         }
@@ -1124,7 +1145,9 @@ impl Region {
     /// Last step of a flush, after the root is durable and committed: the extents the
     /// previous root alone referenced are free.
     pub fn finish(&self) {
-        let mut w = self.w.lock().unwrap();
+        let Ok(mut w) = self.lock_writer() else {
+            return;
+        };
         let Some(staged) = w.staged.take() else {
             return;
         };

@@ -1,5 +1,5 @@
 use super::*;
-use std::sync::{Condvar, Mutex};
+use std::sync::{Condvar, Mutex, PoisonError};
 
 // Capacity is flow control, not a limit on packet size.
 const CAPACITY: usize = 64 * 1024;
@@ -18,13 +18,17 @@ struct Channel {
 }
 impl Channel {
     fn close(&self) {
-        self.state.lock().unwrap().1 = true;
+        self.state.lock().unwrap_or_else(PoisonError::into_inner).1 = true;
         self.ready.notify_all();
         self.notify();
     }
     /// Tell a reader that doesn't block, outside the state's lock.
     fn notify(&self) {
-        let notify = self.notify.lock().unwrap().clone();
+        let notify = self
+            .notify
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
         if let Some(notify) = notify {
             notify();
         }
@@ -64,7 +68,7 @@ impl Pipe {
     pub(super) fn try_clone(&self) -> Self {
         Self {
             end: self.end.clone(),
-            timeout: Mutex::new(*self.timeout.lock().unwrap()),
+            timeout: Mutex::new(*self.timeout.lock().unwrap_or_else(PoisonError::into_inner)),
             nonblocking: self.nonblocking,
         }
     }
@@ -78,11 +82,22 @@ impl Pipe {
     /// `WouldBlock`; notifications run outside the channel state locks.
     pub fn on_ready(&self, notify: impl Fn() + Send + Sync + 'static) {
         let incoming = &self.end.incoming;
-        *incoming.notify.lock().unwrap() = Some(Arc::new(notify));
-        let state = incoming.state.lock().unwrap();
+        *incoming
+            .notify
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(notify));
+        let state = incoming
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let readable = !state.0.is_empty() || state.1;
         drop(state);
-        let state = self.end.outgoing.state.lock().unwrap();
+        let state = self
+            .end
+            .outgoing
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let writable = state.0.len() < CAPACITY || state.1;
         drop(state);
         if readable || writable {
@@ -100,20 +115,39 @@ impl Read for Pipe {
         if out.is_empty() {
             return Ok(0);
         }
-        let deadline = self.timeout.lock().unwrap().map(|t| Instant::now() + t);
-        let mut state = self.end.incoming.state.lock().unwrap();
+        let deadline = self
+            .timeout
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .map(|t| Instant::now() + t);
+        let mut state = self
+            .end
+            .incoming
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         if self.nonblocking && state.0.is_empty() && !state.1 {
             return Err(std::io::ErrorKind::WouldBlock.into());
         }
         while state.0.is_empty() && !state.1 {
             state = match deadline {
-                None => self.end.incoming.ready.wait(state).unwrap(),
+                None => self
+                    .end
+                    .incoming
+                    .ready
+                    .wait(state)
+                    .unwrap_or_else(PoisonError::into_inner),
                 Some(deadline) => {
                     let left = deadline.saturating_duration_since(Instant::now());
                     if left.is_zero() {
                         return Err(std::io::ErrorKind::TimedOut.into());
                     }
-                    self.end.incoming.ready.wait_timeout(state, left).unwrap().0
+                    self.end
+                        .incoming
+                        .ready
+                        .wait_timeout(state, left)
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .0
                 }
             };
         }
@@ -133,12 +167,22 @@ impl Write for Pipe {
         if data.is_empty() {
             return Ok(0);
         }
-        let mut state = self.end.outgoing.state.lock().unwrap();
+        let mut state = self
+            .end
+            .outgoing
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         while state.0.len() == CAPACITY && !state.1 {
             if self.nonblocking {
                 return Err(std::io::ErrorKind::WouldBlock.into());
             }
-            state = self.end.outgoing.ready.wait(state).unwrap();
+            state = self
+                .end
+                .outgoing
+                .ready
+                .wait(state)
+                .unwrap_or_else(PoisonError::into_inner);
         }
         if state.1 {
             return Err(std::io::ErrorKind::BrokenPipe.into());
@@ -280,5 +324,33 @@ mod tests {
             producer.join().unwrap().unwrap_err().kind(),
             std::io::ErrorKind::BrokenPipe
         );
+    }
+
+    #[test]
+    fn poisoned_pipe_locks_recover_without_aborting() {
+        let (mut a, mut b) = Pipe::pair();
+        let poison = |m: &Mutex<Option<Duration>>| {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let _g = m.lock().unwrap();
+                panic!("poison timeout");
+            }));
+        };
+        poison(&a.timeout);
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _g = a.end.outgoing.state.lock().unwrap();
+            panic!("poison outgoing state");
+        }));
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _g = b.end.incoming.notify.lock().unwrap();
+            panic!("poison incoming notify");
+        }));
+        let clone = a.try_clone();
+        assert_eq!(a.write(&[42]).unwrap(), 1);
+        let mut out = [0u8; 1];
+        assert_eq!(b.read(&mut out).unwrap(), 1);
+        assert_eq!(out, [42]);
+        clone.shutdown();
+        drop(a);
+        drop(b);
     }
 }

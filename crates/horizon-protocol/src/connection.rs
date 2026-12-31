@@ -43,7 +43,9 @@ impl Stream {
         match self {
             Self::Tcp(s) => s.set_read_timeout(timeout),
             Self::Memory(p) => {
-                *p.timeout.lock().unwrap() = timeout;
+                *p.timeout
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = timeout;
                 Ok(())
             }
             Self::Detached => Ok(()),
@@ -52,7 +54,10 @@ impl Stream {
     fn read_timeout(&self) -> std::io::Result<Option<Duration>> {
         match self {
             Self::Tcp(s) => s.read_timeout(),
-            Self::Memory(p) => Ok(*p.timeout.lock().unwrap()),
+            Self::Memory(p) => Ok(*p
+                .timeout
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)),
             Self::Detached => Ok(None),
         }
     }

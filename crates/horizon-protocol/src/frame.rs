@@ -83,14 +83,6 @@ pub fn contents_into(body: &[u8], threshold: Option<usize>, out: &mut Vec<u8>) -
             out.reserve(body.len());
             out.extend_from_slice(body);
         }
-        // CompressionEncoder: a body over the other side's CompressionDecoder maximum is not sent,
-        // however small it deflates.
-        Some(_) if body.len() > MAX_UNCOMPRESSED => {
-            return Err(Error::new(format!(
-                "Packet too big (is {}, should be less than {MAX_UNCOMPRESSED})",
-                body.len()
-            )));
-        }
         Some(t) if body.len() < t => {
             out.reserve(body.len() + 1);
             out.push(0);

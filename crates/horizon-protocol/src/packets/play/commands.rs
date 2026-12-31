@@ -54,8 +54,7 @@ impl NodeSuggestions {
             .and_then(|i| SUGGESTION_TYPES.get(i))
         {
             Some(&"minecraft:literal") => {
-                let n = r.count(r.remaining())?;
-                let values = (0..n).map(|_| r.string(32767)).collect::<Result<_>>()?;
+                let values = r.collect(r.remaining(), |r| r.string(32767))?;
                 Ok(Self::Literal(values))
             }
             Some(name) => Ok(Self::Provider((*name).to_owned())),
@@ -864,5 +863,18 @@ mod tests {
                 (id("minecraft:bool"), Vec::new()),
             ]
         );
+    }
+
+    #[test]
+    fn literal_suggestions_reject_truncated_huge_count() {
+        let literal_id = SUGGESTION_TYPES
+            .iter()
+            .position(|&t| t == "minecraft:literal")
+            .unwrap() as i32;
+        let mut w = Writer::new();
+        w.varint(literal_id);
+        w.varint(100_000);
+        w.u8(0);
+        assert!(NodeSuggestions::read(&mut Reader::new(&w.data)).is_err());
     }
 }

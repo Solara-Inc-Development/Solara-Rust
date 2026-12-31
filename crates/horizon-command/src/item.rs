@@ -210,50 +210,62 @@ pub fn decoded_component_value(id: &str, value: &Tag, reg: &Registries) -> Resul
         | "minecraft:max_stack_size"
         | "minecraft:map_id"
         | "minecraft:ominous_bottle_amplifier" => {
-            Tag::Int(int_of(value).expect("validated numeric component") as i32)
+            Tag::Int(int_of(value).ok_or_else(|| "Not a numeric component".to_owned())? as i32)
         }
         "minecraft:enchantable" => {
-            let value = value.get("value").expect("validated enchantable value");
+            let value = value
+                .get("value")
+                .ok_or_else(|| "Missing enchantable value".to_owned())?;
             Tag::compound([(
                 "value",
-                Tag::Int(int_of(value).expect("validated numeric enchantable value") as i32),
+                Tag::Int(
+                    int_of(value).ok_or_else(|| "Not a numeric enchantable value".to_owned())?
+                        as i32,
+                ),
             )])
         }
         "minecraft:minimum_attack_charge" => Tag::Float(
             as_number(value)
-                .expect("validated numeric component")
+                .ok_or_else(|| "Not a numeric component".to_owned())?
                 .float_value()
                 .to_bits(),
         ),
         "minecraft:enchantment_glint_override" => Tag::Byte(i8::from(
-            horizon_items::item_data::component_bool(value).expect("validated boolean component"),
+            horizon_items::item_data::component_bool(value)
+                .ok_or_else(|| "Not a boolean component".to_owned())?,
         )),
-        "minecraft:dyed_color" => {
-            Tag::Int(horizon_core::color::rgb_color_from_tag(value).expect("validated RGB color"))
+        "minecraft:dyed_color" => Tag::Int(
+            horizon_core::color::rgb_color_from_tag(value)
+                .ok_or_else(|| "Not a valid RGB color".to_owned())?,
+        ),
+        "minecraft:villager_food" => {
+            let nutrition = value
+                .get("nutrition")
+                .ok_or_else(|| "Missing villager_food nutrition".to_owned())?;
+            Tag::compound([(
+                "nutrition",
+                Tag::Int(
+                    int_of(nutrition).ok_or_else(|| "Not a numeric nutrition".to_owned())? as i32,
+                ),
+            )])
         }
-        "minecraft:villager_food" => Tag::compound([(
-            "nutrition",
-            Tag::Int(
-                int_of(value.get("nutrition").expect("validated nutrition"))
-                    .expect("validated numeric nutrition") as i32,
-            ),
-        )]),
         "minecraft:enchantments" | "minecraft:stored_enchantments" => {
             let Tag::Compound(entries) = value else {
-                unreachable!("validated enchantment map")
+                return Err(not_map(value));
             };
             Tag::Compound(
                 entries
                     .iter()
                     .map(|(id, level)| {
-                        let id = parse_identifier(&id.to_string_lossy())
-                            .expect("validated enchantment id");
-                        (
-                            id.as_str().into(),
-                            Tag::Int(int_of(level).expect("validated level") as i32),
-                        )
+                        let raw = id.to_string_lossy();
+                        let id = parse_identifier(&raw)
+                            .ok_or_else(|| format!("Not a valid enchantment id: {raw}"))?;
+                        let level = int_of(level)
+                            .ok_or_else(|| "Not a numeric enchantment level".to_owned())?
+                            as i32;
+                        Ok((id.as_str().into(), Tag::Int(level)))
                     })
-                    .collect(),
+                    .collect::<Result<_, String>>()?,
             )
         }
         _ => value.clone(),
