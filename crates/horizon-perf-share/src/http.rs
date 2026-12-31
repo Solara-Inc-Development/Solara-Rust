@@ -46,7 +46,7 @@ pub(crate) fn read_bounded(reader: impl Read) -> Result<Vec<u8>, String> {
     read_bounded_with_limit(reader, MAX_BYTES)
 }
 
-fn limit_exceeded_message(limit: u64) -> String {
+pub(crate) fn limit_exceeded_message(limit: u64) -> String {
     const MIB: u64 = 1024 * 1024;
     if limit > 0 && limit.is_multiple_of(MIB) {
         format!("the capture exceeds {} MiB", limit / MIB)

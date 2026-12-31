@@ -64,6 +64,7 @@ impl Default for Codec {
 
 impl Codec {
     fn frame(self, format: u8, bytes: &[u8]) -> io::Result<Vec<u8>> {
+        bounded(bytes)?;
         let mut record = match self {
             Self::None => {
                 let mut out = Vec::with_capacity(1 + bytes.len() + 8);

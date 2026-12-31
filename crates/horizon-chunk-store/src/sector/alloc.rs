@@ -79,6 +79,7 @@ impl Alloc {
         if len == 0 || start >= self.end {
             return;
         }
+        len = len.min(self.end - start);
         // Merge with the run before and the run after without wrapping on extreme inputs.
         if let Some((&prev, &plen)) = self.by_start.range(..start).next_back()
             && prev.checked_add(plen) == Some(start)
@@ -177,5 +178,13 @@ mod tests {
         assert_eq!(a.end, u32::MAX - 2);
         a.free(u32::MAX - 1, 10);
         assert_eq!(a.end, u32::MAX - 2);
+
+        // Preceding hole flush against a huge overflowing free must still trim `end`.
+        let mut b = Alloc::from_used(0, vec![(0, u32::MAX - 10), (u32::MAX - 5, 5)]).unwrap();
+        assert_eq!(b.end, u32::MAX);
+        assert_eq!(b.holes(), 1);
+        b.free(u32::MAX - 5, u32::MAX);
+        assert_eq!(b.end, u32::MAX - 10);
+        assert_eq!(b.holes(), 0);
     }
 }

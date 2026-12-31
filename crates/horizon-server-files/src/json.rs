@@ -344,13 +344,12 @@ impl Parser<'_> {
                     self.i += 1;
                     if e == 'u' {
                         let end = self.i.checked_add(4).ok_or("bad escape")?;
-                        let hex: String = self
-                            .c
-                            .get(self.i..end)
-                            .ok_or("bad escape")?
-                            .iter()
-                            .collect();
-                        let v = u16::from_str_radix(&hex, 16).map_err(|e| e.to_string())?;
+                        let digits = self.c.get(self.i..end).ok_or("bad escape")?;
+                        let mut v = 0u16;
+                        for &d in digits {
+                            let digit = d.to_digit(16).ok_or("bad escape")? as u16;
+                            v = (v << 4) | digit;
+                        }
                         self.i = end;
                         units.push(v);
                         continue;
@@ -476,6 +475,9 @@ mod tests {
             r#""\u12""#,
             r#""\u123""#,
             r#""\uZZZZ""#,
+            r#""\u+00a""#,
+            r#""\u+123""#,
+            r#""\u-001""#,
             r#""\x""#,
             "\"\n\"",
             "\"unterminated",

@@ -6,8 +6,8 @@ use sha2::{Digest, Sha256};
 use url::Url;
 
 use crate::http::{
-    CONTENT_TYPE, MAX_BYTES, agent, parse_http_url, read_bounded, read_bounded_file, response,
-    response_status,
+    CONTENT_TYPE, MAX_BYTES, agent, limit_exceeded_message, parse_http_url, read_bounded,
+    read_bounded_file, response, response_status,
 };
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -101,7 +101,7 @@ pub fn fetch(link: &str) -> Result<Vec<u8>, String> {
 
 pub fn upload(endpoint: &str, bytes: &[u8], share: bool) -> Result<UploadReply, String> {
     if bytes.len() as u64 > MAX_BYTES {
-        return Err("the capture exceeds 64 MiB".into());
+        return Err(limit_exceeded_message(MAX_BYTES));
     }
     if !bytes.starts_with(&[0x1f, 0x8b]) {
         return Err("not a capture: a .hzperf file is gzip".into());
