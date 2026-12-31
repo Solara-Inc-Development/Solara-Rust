@@ -563,5 +563,34 @@ mod tests {
         assert!(!tverts.is_empty());
         assert_eq!(tverts.len() % 6, 0);
         assert_eq!(tverts[0].color, font::mc_shadow_color([255, 255, 255, 255]));
+
+        // Death screen emits MC vertical dark-red gradient bands and takes priority over pause.
+        let dead = HudModel {
+            width: 1280,
+            height: 720,
+            health: 0.0,
+            xp_level: 7,
+            paused: true,
+            ..Default::default()
+        };
+        let dead_layers = build_full_ui_vertices_layered(&dead);
+        assert!(
+            dead_layers
+                .overlay
+                .iter()
+                .any(|v| v.color == [96, 0, 0, 128])
+        );
+        assert!(
+            dead_layers
+                .overlay
+                .iter()
+                .any(|v| v.color == [128, 48, 48, 168])
+        );
+        assert!(
+            dead_layers
+                .overlay
+                .iter()
+                .any(|v| v.color == [255, 255, 85, 255])
+        );
     }
 }

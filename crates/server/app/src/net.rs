@@ -5512,9 +5512,17 @@ async fn handle_play(
                                                         );
                                                     }
                                                     applied_any = true;
-                                                    state.world.broadcast_all(
+                                                    let place_upd =
+                                                        encode_block_update(epos.0, epos.1, epos.2, est);
+                                                    conn.send_packet(
                                                         s2c::BLOCK_UPDATE,
-                                                        encode_block_update(epos.0, epos.1, epos.2, est),
+                                                        &place_upd,
+                                                    )
+                                                    .await?;
+                                                    state.world.broadcast_others(
+                                                        entity_id,
+                                                        s2c::BLOCK_UPDATE,
+                                                        place_upd,
                                                     );
                                                     state.world.schedule_fluid_and_neighbors(epos);
                                                     state.world.queue_gravity_around(epos);

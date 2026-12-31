@@ -3641,24 +3641,51 @@ pub fn build_full_ui_vertices_layered(m: &HudModel) -> HudUiLayers {
     carried_overlay.extend(tooltip_layer);
     out = carried_overlay;
 
-    // 7. Death Screen Overlay (`health <= 0.0`)
+    // 7. Authentic Minecraft Death Screen Overlay (`health <= 0.0`)
     if m.health <= 0.0 {
-        push_rect_px(&mut out, sw, sh, [0.0, 0.0, sw, sh], [120, 12, 18, 155]);
-        push_text_px(
+        let u = menu_gui_scale(sw, sh, 0);
+        // Classic MC Java vertical dark-red gradient (`#600000` top -> `#803030` bottom).
+        let bands = 16usize;
+        let bh = sh / (bands as f32);
+        for i in 0..bands {
+            let t = (i as f32) / ((bands - 1) as f32);
+            let lerp = |a: u8, b: u8| -> u8 {
+                (f32::from(a) + (f32::from(b) - f32::from(a)) * t).round() as u8
+            };
+            push_rect_px(
+                &mut out,
+                sw,
+                sh,
+                [0.0, (i as f32) * bh, sw, bh + 1.0],
+                [lerp(96, 128), lerp(0, 48), lerp(0, 48), lerp(128, 168)],
+            );
+        }
+        push_text_centered_px(
             &mut out,
             (sw, sh),
-            (cx - 108.0, cy - 36.0),
-            3.6,
-            "YOU DIED!",
-            [255, 236, 236, 255],
+            cx,
+            (sh * 0.25).floor(),
+            u * 2.0,
+            "You died!",
+            [255, 255, 255, 255],
         );
-        push_text_px(
+        push_text_centered_px(
             &mut out,
             (sw, sh),
-            (cx - 162.0, cy + 12.0),
-            2.0,
-            "PRESS [R] TO RESPAWN AT SPAWN",
-            [255, 224, 150, 255],
+            cx,
+            (sh * 0.25 + 28.0 * u).floor(),
+            u,
+            &format!("Level: {}", m.xp_level.max(0)),
+            [255, 255, 85, 255],
+        );
+        push_text_centered_px(
+            &mut out,
+            (sw, sh),
+            cx,
+            (sh * 0.25 + 52.0 * u).floor(),
+            u,
+            "Press [R] to Respawn",
+            [224, 224, 224, 255],
         );
     } else if m.paused {
         // 8. Authentic Minecraft-style "Game menu" Pause Overlay
