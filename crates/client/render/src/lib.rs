@@ -3789,7 +3789,8 @@ pub fn build_overworld_sky_mesh(
 ) -> (Vec<EntityVertex>, Vec<u32>) {
     let mut verts = Vec::with_capacity(768);
     let mut indices = Vec::with_capacity(1152);
-    let dist = (z_far * 0.72).clamp(120.0, 340.0);
+    // Keep celestial geometry strictly inside z_far even at low render distances.
+    let dist = (z_far * 0.76).min(340.0).max(z_far * 0.50);
     let tick_mod = day_time_ticks.rem_euclid(24_000) as f32;
     // MC 26.3 celestial angle: 0 = sunrise (+X), 6000 = noon (+Y), 12000 = sunset (-X), 18000 = midnight (-Y).
     let theta = (tick_mod / 24_000.0) * std::f32::consts::TAU;
@@ -3890,11 +3891,15 @@ pub fn build_overworld_sky_mesh(
         );
     }
 
-    // Flat Minecraft cloud layer at y = 192.0 scrolling gently westward.
+    // Flat Minecraft cloud layer at y = 192.0 scrolling gently westward with seamless wrap.
     let cloud_y = 192.0f32;
     if camera_pos.y < cloud_y + 120.0 {
-        let drift = (day_time_ticks.rem_euclid(240_000) as f32) * 0.03;
-        let cell = 24.0f32;
+        const CLOUD_PERIOD_CELLS: i32 = 256;
+        const CLOUD_CELL_SIZE: f32 = 24.0;
+        const CLOUD_DRIFT_PER_TICK: f32 = 0.03;
+        const CLOUD_PERIOD_TICKS: i64 = 204_800; // 256 * 24.0 / 0.03
+        let drift = (day_time_ticks.rem_euclid(CLOUD_PERIOD_TICKS) as f32) * CLOUD_DRIFT_PER_TICK;
+        let cell = CLOUD_CELL_SIZE;
         let base_cx = ((camera_pos.x + drift) / cell).floor() as i32;
         let base_cz = (camera_pos.z / cell).floor() as i32;
         let cloud_day = (0.36 + 0.64 * ((sin_t + 0.25) / 0.85).clamp(0.0, 1.0)).clamp(0.28, 1.0);
@@ -3905,7 +3910,8 @@ pub fn build_overworld_sky_mesh(
             for dx in -5i32..=5 {
                 let gx = base_cx + dx;
                 let gz = base_cz + dz;
-                let h = (gx.wrapping_mul(374_761_393) ^ gz.wrapping_mul(668_265_263))
+                let hx = gx.rem_euclid(CLOUD_PERIOD_CELLS);
+                let h = (hx.wrapping_mul(374_761_393) ^ gz.wrapping_mul(668_265_263))
                     .wrapping_mul(1_274_126_177);
                 if (h & 7) >= 3 {
                     continue;
@@ -9796,5 +9802,50 @@ mod tests {
         assert!(noon_v.iter().any(|v| (v.pos[1] - 192.0).abs() < 0.01));
         assert!(noon_v.len() <= 1024 && noon_i.len() <= 1536);
         assert!(night_v.len() <= 1024 && night_i.len() <= 1536);
+
+        // Low render distance: celestial geometry must remain strictly inside z_far.
+        let (near_v, _) = build_overworld_sky_mesh(cam, 80.0, 6_000, false);
+        let sun_verts: Vec<&EntityVertex> = near_v
+            .iter()
+            .filter(|v| v.color[0] == 255 && v.color[1] == 250)
+            .collect();
+        assert!(!sun_verts.is_empty());
+        for v in sun_verts {
+            assert!(
+                Vec3::from_array(v.pos).distance(cam) < 80.0,
+                "sun vertex clipped past z_far=80: {:?}",
+                v.pos
+            );
+        }
+
+        // Cloud pattern wraps seamlessly across CLOUD_PERIOD_TICKS (204_800) with a 0.03-block step.
+        // Filter interior clouds (|x| <= 96) so the outer fade cutoff doesn't drop a single edge quad.
+        let cloud_xs = |t: i64| {
+            let (vs, _) = build_overworld_sky_mesh(cam, 512.0, t, false);
+            let mut xs: Vec<(i32, i32)> = vs
+                .iter()
+                .filter(|v| (v.pos[1] - 192.0).abs() < 0.01 && v.pos[0].abs() < 90.0)
+                .map(|v| {
+                    (
+                        (v.pos[0] * 100.0).round() as i32,
+                        (v.pos[2] * 100.0).round() as i32,
+                    )
+                })
+                .collect();
+            xs.sort_unstable();
+            xs
+        };
+        let before = cloud_xs(204_799);
+        let after = cloud_xs(204_800);
+        assert_eq!(before.len(), after.len());
+        assert!(!before.is_empty());
+        for (b, a) in before.iter().zip(after.iter()) {
+            assert_eq!(b.1, a.1, "cloud Z shifted across wrap");
+            assert_eq!(
+                b.0 - a.0,
+                3,
+                "cloud X must step exactly 0.03 blocks across wrap"
+            );
+        }
     }
 }
