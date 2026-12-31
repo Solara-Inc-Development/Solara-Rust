@@ -17,6 +17,7 @@ use thiserror::Error;
 pub const MAX_WASM_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_WASM_MEMORY_PAGES: u32 = 16;
 pub const MAX_WASM_STACK_DEPTH: usize = 256;
+pub const MAX_WASM_LOCALS: usize = 1024;
 pub const WASM_PAGE_BYTES: usize = 65_536;
 
 const WASM_MAGIC: [u8; 4] = [0x00, b'a', b's', b'm'];
@@ -99,8 +100,11 @@ impl<'a> Cursor<'a> {
     fn read_leb_u32(&mut self) -> Result<u32, WasmError> {
         let mut out = 0u32;
         let mut shift = 0u32;
-        for _ in 0..5 {
+        for i in 0..5 {
             let b = self.read_u8()?;
+            if i == 4 && b > 0x0F {
+                return Err(WasmError::Malformed("LEB128 u32 overflow"));
+            }
             out |= u32::from(b & 0x7F) << shift;
             if (b & 0x80) == 0 {
                 return Ok(out);
@@ -113,8 +117,11 @@ impl<'a> Cursor<'a> {
     fn read_leb_i32(&mut self) -> Result<i32, WasmError> {
         let mut out = 0i32;
         let mut shift = 0u32;
-        for _ in 0..5 {
+        for i in 0..5 {
             let b = self.read_u8()?;
+            if i == 4 && b > 0x07 && !(0x78..=0x7F).contains(&b) {
+                return Err(WasmError::Malformed("LEB128 i32 overflow"));
+            }
             out |= i32::from(b & 0x7F) << shift;
             shift += 7;
             if (b & 0x80) == 0 {
@@ -178,16 +185,19 @@ impl WasmModule {
                     }
                 }
                 2 => {
-                    // Import section — deny all non-`solara` host modules
+                    // Import section — deny all non-`solara` host modules and reject
+                    // unimplemented imports instead of silently shifting function indices.
                     let count = s.read_leb_u32()? as usize;
-                    for _ in 0..count {
+                    if count > 0 {
                         let module = s.read_name()?;
                         let name = s.read_name()?;
                         let _desc = s.read_u8()?;
                         if module != "solara" {
                             return Err(WasmError::DisallowedImport { module, name });
                         }
-                        let _ = s.read_leb_u32()?;
+                        return Err(WasmError::Malformed(
+                            "host imports are not supported in sandbox VM",
+                        ));
                     }
                 }
                 3 => {
@@ -241,7 +251,12 @@ impl WasmModule {
                         for _ in 0..local_groups {
                             let c = bc.read_leb_u32()?;
                             let _ty = bc.read_u8()?;
-                            extra_locals = extra_locals.saturating_add(c);
+                            extra_locals = extra_locals
+                                .checked_add(c)
+                                .ok_or(WasmError::Malformed("local count overflow"))?;
+                            if extra_locals as usize > MAX_WASM_LOCALS {
+                                return Err(WasmError::Malformed("too many function locals"));
+                            }
                         }
                         let code = bc.bytes[bc.pos..].to_vec();
                         bodies.push((extra_locals, code));
@@ -255,6 +270,11 @@ impl WasmModule {
 
         if func_type_indices.len() != bodies.len() {
             return Err(WasmError::Malformed("func/code section mismatch"));
+        }
+        for &type_idx in &func_type_indices {
+            if type_idx >= types.len() {
+                return Err(WasmError::Malformed("invalid func type index"));
+            }
         }
 
         Ok(Self {
@@ -305,12 +325,20 @@ impl WasmModule {
             .types
             .get(type_idx)
             .ok_or(WasmError::Malformed("invalid type index"))?;
+        if args.len() != ftype.params {
+            return Err(WasmError::Trap("argument count mismatch"));
+        }
         let (extra_locals, code) = self
             .bodies
             .get(func_idx)
             .ok_or(WasmError::Malformed("missing func body"))?;
-        let mut locals = vec![0i32; ftype.params + *extra_locals as usize];
-        for (i, &a) in args.iter().take(ftype.params).enumerate() {
+        let total_locals = ftype
+            .params
+            .checked_add(*extra_locals as usize)
+            .filter(|&n| n <= MAX_WASM_LOCALS)
+            .ok_or(WasmError::Trap("local count limit exceeded"))?;
+        let mut locals = vec![0i32; total_locals];
+        for (i, &a) in args.iter().enumerate() {
             locals[i] = a;
         }
         let mut stack: Vec<i32> = Vec::with_capacity(32);
@@ -360,10 +388,11 @@ impl WasmModule {
                     *slot = v;
                 }
                 0x28 => {
-                    // i32.load
+                    // i32.load (WASM linear memory addresses are unsigned u32)
                     let _align = cur.read_leb_u32()?;
                     let offset = cur.read_leb_u32()? as usize;
-                    let addr = stack.pop().ok_or(WasmError::Trap("stack underflow"))? as usize;
+                    let addr =
+                        stack.pop().ok_or(WasmError::Trap("stack underflow"))? as u32 as usize;
                     let start = addr
                         .checked_add(offset)
                         .ok_or(WasmError::Trap("memory OOB"))?;
@@ -375,11 +404,12 @@ impl WasmModule {
                     )?;
                 }
                 0x36 => {
-                    // i32.store
+                    // i32.store (WASM linear memory addresses are unsigned u32)
                     let _align = cur.read_leb_u32()?;
                     let offset = cur.read_leb_u32()? as usize;
                     let val = stack.pop().ok_or(WasmError::Trap("stack underflow"))?;
-                    let addr = stack.pop().ok_or(WasmError::Trap("stack underflow"))? as usize;
+                    let addr =
+                        stack.pop().ok_or(WasmError::Trap("stack underflow"))? as u32 as usize;
                     let start = addr
                         .checked_add(offset)
                         .ok_or(WasmError::Trap("memory OOB"))?;
@@ -489,6 +519,12 @@ pub fn load_wasm_plugins(
                 .file_stem()
                 .and_then(|s| s.to_str())
                 .unwrap_or("wasm-plugin");
+            let meta = fs::metadata(&path).map_err(|e| WasmError::Io(e.to_string()))?;
+            if meta.len() > MAX_WASM_BYTES as u64 {
+                return Err(WasmError::ModuleTooLarge(
+                    usize::try_from(meta.len()).unwrap_or(usize::MAX),
+                ));
+            }
             let bytes = fs::read(&path).map_err(|e| WasmError::Io(e.to_string()))?;
             let mut manifest = PluginManifestV2::sandboxed_default(stem, stem, "0.1.0");
             manifest.permissions = default_perms.clone();

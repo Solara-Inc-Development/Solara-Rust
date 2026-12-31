@@ -66,19 +66,45 @@ pub const CORE_TABLE_ENCHANTMENTS: &[u8] = &[
 
 pub const fn enchantment_max_level(id: u8) -> u8 {
     match id {
-        ench_id::EFFICIENCY | ench_id::SHARPNESS | ench_id::POWER => 5,
+        ench_id::EFFICIENCY
+        | ench_id::SHARPNESS
+        | ench_id::SMITE
+        | ench_id::BANE_OF_ARTHROPODS
+        | ench_id::POWER
+        | ench_id::IMPALING
+        | ench_id::DENSITY => 5,
         ench_id::PROTECTION
         | ench_id::FEATHER_FALLING
         | ench_id::BLAST_PROTECTION
         | ench_id::FIRE_PROTECTION
-        | ench_id::PROJECTILE_PROTECTION => 4,
-        ench_id::FORTUNE | ench_id::UNBREAKING | ench_id::LOOTING | ench_id::THORNS => 3,
-        ench_id::KNOCKBACK | ench_id::FIRE_ASPECT | ench_id::PUNCH => 2,
-        ench_id::SILK_TOUCH
-        | ench_id::MENDING
-        | ench_id::INFINITY
-        | ench_id::FLAME
+        | ench_id::PROJECTILE_PROTECTION
+        | ench_id::PIERCING
+        | ench_id::BREACH => 4,
+        ench_id::FORTUNE
+        | ench_id::UNBREAKING
+        | ench_id::LOOTING
+        | ench_id::THORNS
+        | ench_id::DEPTH_STRIDER
+        | ench_id::LOYALTY
+        | ench_id::LUCK_OF_THE_SEA
+        | ench_id::LUNGE
+        | ench_id::LURE
+        | ench_id::QUICK_CHARGE
+        | ench_id::RESPIRATION
+        | ench_id::RIPTIDE
+        | ench_id::SOUL_SPEED
+        | ench_id::SWEEPING_EDGE
+        | ench_id::SWIFT_SNEAK
+        | ench_id::WIND_BURST => 3,
+        ench_id::KNOCKBACK | ench_id::FIRE_ASPECT | ench_id::FROST_WALKER | ench_id::PUNCH => 2,
+        ench_id::AQUA_AFFINITY
         | ench_id::BINDING_CURSE
+        | ench_id::CHANNELING
+        | ench_id::FLAME
+        | ench_id::INFINITY
+        | ench_id::MENDING
+        | ench_id::MULTISHOT
+        | ench_id::SILK_TOUCH
         | ench_id::VANISHING_CURSE => 1,
         _ => 1,
     }
@@ -177,15 +203,49 @@ pub const fn enchantments_compatible(a: u8, b: u8) -> bool {
 
 pub fn enchantment_name(id: u8) -> &'static str {
     match id {
+        ench_id::AQUA_AFFINITY => "aqua_affinity",
+        ench_id::BANE_OF_ARTHROPODS => "bane_of_arthropods",
+        ench_id::BINDING_CURSE => "binding_curse",
+        ench_id::BLAST_PROTECTION => "blast_protection",
+        ench_id::BREACH => "breach",
+        ench_id::CHANNELING => "channeling",
+        ench_id::DENSITY => "density",
+        ench_id::DEPTH_STRIDER => "depth_strider",
         ench_id::EFFICIENCY => "efficiency",
         ench_id::FEATHER_FALLING => "feather_falling",
+        ench_id::FIRE_ASPECT => "fire_aspect",
+        ench_id::FIRE_PROTECTION => "fire_protection",
+        ench_id::FLAME => "flame",
         ench_id::FORTUNE => "fortune",
+        ench_id::FROST_WALKER => "frost_walker",
+        ench_id::IMPALING => "impaling",
+        ench_id::INFINITY => "infinity",
+        ench_id::KNOCKBACK => "knockback",
+        ench_id::LOOTING => "looting",
+        ench_id::LOYALTY => "loyalty",
+        ench_id::LUCK_OF_THE_SEA => "luck_of_the_sea",
+        ench_id::LUNGE => "lunge",
+        ench_id::LURE => "lure",
         ench_id::MENDING => "mending",
+        ench_id::MULTISHOT => "multishot",
+        ench_id::PIERCING => "piercing",
         ench_id::POWER => "power",
+        ench_id::PROJECTILE_PROTECTION => "projectile_protection",
         ench_id::PROTECTION => "protection",
+        ench_id::PUNCH => "punch",
+        ench_id::QUICK_CHARGE => "quick_charge",
+        ench_id::RESPIRATION => "respiration",
+        ench_id::RIPTIDE => "riptide",
         ench_id::SHARPNESS => "sharpness",
         ench_id::SILK_TOUCH => "silk_touch",
+        ench_id::SMITE => "smite",
+        ench_id::SOUL_SPEED => "soul_speed",
+        ench_id::SWEEPING_EDGE => "sweeping_edge",
+        ench_id::SWIFT_SNEAK => "swift_sneak",
+        ench_id::THORNS => "thorns",
         ench_id::UNBREAKING => "unbreaking",
+        ench_id::VANISHING_CURSE => "vanishing_curse",
+        ench_id::WIND_BURST => "wind_burst",
         _ => "unknown",
     }
 }
@@ -196,15 +256,49 @@ pub fn enchantment_from_name(name: &str) -> Option<u8> {
         .strip_prefix("minecraft:")
         .unwrap_or(name.trim());
     match s.to_ascii_lowercase().as_str() {
+        "aqua_affinity" => Some(ench_id::AQUA_AFFINITY),
+        "bane_of_arthropods" => Some(ench_id::BANE_OF_ARTHROPODS),
+        "binding_curse" => Some(ench_id::BINDING_CURSE),
+        "blast_protection" => Some(ench_id::BLAST_PROTECTION),
+        "breach" => Some(ench_id::BREACH),
+        "channeling" => Some(ench_id::CHANNELING),
+        "density" => Some(ench_id::DENSITY),
+        "depth_strider" => Some(ench_id::DEPTH_STRIDER),
         "efficiency" => Some(ench_id::EFFICIENCY),
         "feather_falling" => Some(ench_id::FEATHER_FALLING),
+        "fire_aspect" => Some(ench_id::FIRE_ASPECT),
+        "fire_protection" => Some(ench_id::FIRE_PROTECTION),
+        "flame" => Some(ench_id::FLAME),
         "fortune" => Some(ench_id::FORTUNE),
+        "frost_walker" => Some(ench_id::FROST_WALKER),
+        "impaling" => Some(ench_id::IMPALING),
+        "infinity" => Some(ench_id::INFINITY),
+        "knockback" => Some(ench_id::KNOCKBACK),
+        "looting" => Some(ench_id::LOOTING),
+        "loyalty" => Some(ench_id::LOYALTY),
+        "luck_of_the_sea" => Some(ench_id::LUCK_OF_THE_SEA),
+        "lunge" => Some(ench_id::LUNGE),
+        "lure" => Some(ench_id::LURE),
         "mending" => Some(ench_id::MENDING),
+        "multishot" => Some(ench_id::MULTISHOT),
+        "piercing" => Some(ench_id::PIERCING),
         "power" => Some(ench_id::POWER),
+        "projectile_protection" => Some(ench_id::PROJECTILE_PROTECTION),
         "protection" => Some(ench_id::PROTECTION),
+        "punch" => Some(ench_id::PUNCH),
+        "quick_charge" => Some(ench_id::QUICK_CHARGE),
+        "respiration" => Some(ench_id::RESPIRATION),
+        "riptide" => Some(ench_id::RIPTIDE),
         "sharpness" => Some(ench_id::SHARPNESS),
         "silk_touch" => Some(ench_id::SILK_TOUCH),
+        "smite" => Some(ench_id::SMITE),
+        "soul_speed" => Some(ench_id::SOUL_SPEED),
+        "sweeping_edge" => Some(ench_id::SWEEPING_EDGE),
+        "swift_sneak" => Some(ench_id::SWIFT_SNEAK),
+        "thorns" => Some(ench_id::THORNS),
         "unbreaking" => Some(ench_id::UNBREAKING),
+        "vanishing_curse" => Some(ench_id::VANISHING_CURSE),
+        "wind_burst" => Some(ench_id::WIND_BURST),
         _ => None,
     }
 }

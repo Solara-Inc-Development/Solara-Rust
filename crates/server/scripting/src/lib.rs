@@ -342,7 +342,7 @@ mod tests {
             WasmError::InvalidHeader
         );
 
-        // Disallow non-solara host import ("wasi_snapshot_preview1::fd_write")
+        // Disallow non-solara host import ("wasi::write")
         let bad_import: Vec<u8> = vec![
             0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00, // header
             0x02, 0x0E, 0x01, // import section len=14, count=1
@@ -354,5 +354,75 @@ mod tests {
             WasmModule::parse(&bad_import, 4),
             Err(WasmError::DisallowedImport { .. })
         ));
+
+        // Reject unsupported solara host imports instead of shifting function indices.
+        let solara_import: Vec<u8> = vec![
+            0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00, // header
+            0x02, 0x0E, 0x01, // import section len=14, count=1
+            0x06, b's', b'o', b'l', b'a', b'r', b'a', // module "solara"
+            0x03, b'l', b'o', b'g', // name "log"
+            0x00, 0x00, // func import type 0
+        ];
+        assert_eq!(
+            WasmModule::parse(&solara_import, 4).unwrap_err(),
+            WasmError::Malformed("host imports are not supported in sandbox VM")
+        );
+
+        // Reject crafted extra_locals = u32::MAX without allocating.
+        let oom_locals: Vec<u8> = vec![
+            0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00, // header
+            0x01, 0x04, 0x01, 0x60, 0x00, 0x00, // () -> ()
+            0x03, 0x02, 0x01, 0x00, // func 0 -> type 0
+            0x0A, 0x0A, 0x01, 0x08, 0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F, 0x7F, 0x0B,
+        ];
+        assert_eq!(
+            WasmModule::parse(&oom_locals, 4).unwrap_err(),
+            WasmError::Malformed("too many function locals")
+        );
+
+        // Reject oversized 5th byte in LEB128 u32.
+        let bad_leb: Vec<u8> = vec![
+            0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00, // header
+            0x01, 0x80, 0x80, 0x80, 0x80, 0x1F, // section len > u32::MAX
+        ];
+        assert!(matches!(
+            WasmModule::parse(&bad_leb, 4),
+            Err(WasmError::Malformed("LEB128 u32 overflow"))
+        ));
+
+        // Reject wrong argument count cleanly.
+        let m = WasmModule::parse(&wasm, 4).expect("valid module");
+        assert_eq!(
+            m.call_i32("add", &[1], 100),
+            Err(WasmError::Trap("argument count mismatch"))
+        );
+
+        // Reject negative linear memory address in i32.load.
+        let neg_load: Vec<u8> = vec![
+            0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00, // header
+            0x01, 0x05, 0x01, 0x60, 0x00, 0x01, 0x7F, // () -> i32
+            0x03, 0x02, 0x01, 0x00, // func 0
+            0x05, 0x03, 0x01, 0x00, 0x01, // memory 1
+            0x07, 0x07, 0x01, 0x03, b'b', b'a', b'd', 0x00, 0x00, // export "bad"
+            0x0A, 0x09, 0x01, 0x07, 0x00, 0x41, 0x7C, 0x28, 0x02, 0x00,
+            0x0B, // i32.const -4; i32.load
+        ];
+        let neg_mod = WasmModule::parse(&neg_load, 4).expect("parse neg_load");
+        assert_eq!(
+            neg_mod.call_i32("bad", &[], 100),
+            Err(WasmError::Trap("memory OOB"))
+        );
+
+        // load_wasm_plugins checks file size before reading oversized file into memory.
+        let dir = std::env::temp_dir().join(format!("solara_wasm_limit_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let f = std::fs::File::create(dir.join("huge.wasm")).expect("create huge");
+        f.set_len((MAX_WASM_BYTES as u64) + 1).expect("set_len");
+        assert!(matches!(
+            load_wasm_plugins(&dir, &server_api::PermissionSet::default()),
+            Err(WasmError::ModuleTooLarge(_))
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -73,7 +73,11 @@ fn read_nbt_string(r: &mut PacketReader<'_>) -> ProtocolResult<String> {
 }
 
 fn write_nbt_string(w: &mut PacketWriter, s: &str) {
-    let bytes = s.as_bytes();
+    let mut end = s.len().min(usize::from(u16::MAX));
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    let bytes = &s.as_bytes()[..end];
     w.write_u16(bytes.len() as u16);
     w.write_slice(bytes);
 }
@@ -348,5 +352,26 @@ mod tests {
             read_network_nbt(&mut r),
             Err(ProtocolError::NbtDepthExceeded(_))
         ));
+    }
+
+    #[test]
+    fn write_nbt_string_clamps_utf8_boundary_without_corrupting_stream() {
+        let mut long = "a".repeat(usize::from(u16::MAX) - 1);
+        long.push('é'); // 2-byte UTF-8 straddling byte 65535
+        long.push_str(&"z".repeat(200));
+        let doc = NbtTag::Compound(vec![
+            ("big".into(), NbtTag::String(long)),
+            ("after".into(), NbtTag::Int(42)),
+        ]);
+        let mut w = PacketWriter::new();
+        write_network_nbt(&mut w, &doc);
+        let mut r = PacketReader::new(w.as_slice());
+        let decoded = read_network_nbt(&mut r).expect("valid bounded NBT");
+        r.ensure_empty().expect("no trailing bytes");
+        assert_eq!(decoded.get("after"), Some(&NbtTag::Int(42)));
+        let Some(NbtTag::String(big)) = decoded.get("big") else {
+            panic!("expected big string");
+        };
+        assert_eq!(big.len(), usize::from(u16::MAX) - 1);
     }
 }

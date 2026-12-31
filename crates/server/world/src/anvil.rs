@@ -272,9 +272,17 @@ impl AnvilRegion {
                 bytes[ts_off + 3],
             ]);
 
-            let byte_start = sector_offset * SECTOR_BYTES;
-            let byte_limit = byte_start + sector_count * SECTOR_BYTES;
-            if byte_start + 5 > bytes.len() || byte_limit > bytes.len() {
+            let byte_start = sector_offset
+                .checked_mul(SECTOR_BYTES)
+                .ok_or_else(|| AnvilError::CorruptRegion("sector offset overflow".into()))?;
+            let sector_bytes = sector_count
+                .checked_mul(SECTOR_BYTES)
+                .ok_or_else(|| AnvilError::CorruptRegion("sector count overflow".into()))?;
+            let byte_limit = byte_start
+                .checked_add(sector_bytes)
+                .ok_or_else(|| AnvilError::CorruptRegion("sector limit overflow".into()))?;
+            if byte_start.checked_add(5).is_none_or(|n| n > bytes.len()) || byte_limit > bytes.len()
+            {
                 return Err(AnvilError::CorruptRegion("sector out of bounds".into()));
             }
 
@@ -284,12 +292,16 @@ impl AnvilRegion {
                 bytes[byte_start + 2],
                 bytes[byte_start + 3],
             ]) as usize;
-            if exact_len == 0 || byte_start + 4 + exact_len > byte_limit {
+            let payload_end = byte_start
+                .checked_add(4)
+                .and_then(|n| n.checked_add(exact_len))
+                .ok_or_else(|| AnvilError::CorruptRegion("chunk length overflow".into()))?;
+            if exact_len == 0 || payload_end > byte_limit {
                 return Err(AnvilError::CorruptRegion(
                     "chunk payload exceeds sector allocation".into(),
                 ));
             }
-            let payload = bytes[byte_start + 4..byte_start + 4 + exact_len].to_vec();
+            let payload = bytes[byte_start + 4..payload_end].to_vec();
             *slot_entry = Some((timestamp, payload));
         }
 
@@ -356,6 +368,11 @@ impl AnvilRegion {
                     .read_to_end(&mut raw_nbt)?;
             }
             COMPRESSION_NONE => {
+                if body.len() > 16 * 1024 * 1024 {
+                    return Err(AnvilError::CorruptRegion(
+                        "uncompressed chunk exceeds 16 MiB limit".into(),
+                    ));
+                }
                 raw_nbt.extend_from_slice(body);
             }
             other => {
@@ -448,5 +465,21 @@ mod tests {
             loaded.sections[((10 - -64) / 16) as usize].get(2, ((10 - -64) % 16) as usize, 14),
             deepslate
         );
+    }
+
+    #[test]
+    fn anvil_rejects_corrupt_header_and_out_of_bounds_sector() {
+        assert!(matches!(
+            AnvilRegion::from_bytes(&[0u8; 64]),
+            Err(AnvilError::CorruptRegion(_))
+        ));
+        let mut bad = vec![0u8; HEADER_SECTORS * SECTOR_BYTES];
+        // sector_offset = 10, sector_count = 1 (past EOF)
+        let loc = (10u32 << 8) | 1u32;
+        bad[0..4].copy_from_slice(&loc.to_be_bytes());
+        assert!(matches!(
+            AnvilRegion::from_bytes(&bad),
+            Err(AnvilError::CorruptRegion(_))
+        ));
     }
 }

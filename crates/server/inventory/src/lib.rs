@@ -315,4 +315,29 @@ mod tests {
             Some(item_id::WHEAT_SEEDS)
         );
     }
+
+    #[test]
+    fn all_43_mc_26_3_enchantments_roundtrip_name_and_max_level() {
+        for eid in 0..=42u8 {
+            let name = enchantment_name(eid);
+            assert_ne!(name, "unknown", "missing name for enchantment id {eid}");
+            assert_eq!(
+                enchantment_from_name(name),
+                Some(eid),
+                "roundtrip failed for {name}"
+            );
+            assert_eq!(
+                enchantment_from_name(&format!("minecraft:{name}")),
+                Some(eid)
+            );
+            assert!(enchantment_max_level(eid) >= 1);
+        }
+        assert_eq!(enchantment_max_level(ench_id::DENSITY), 5);
+        assert_eq!(enchantment_max_level(ench_id::BREACH), 4);
+        assert_eq!(enchantment_max_level(ench_id::LUNGE), 3);
+        assert_eq!(enchantment_max_level(ench_id::WIND_BURST), 3);
+        assert_eq!(enchantment_max_level(ench_id::IMPALING), 5);
+        assert_eq!(enchantment_max_level(ench_id::LOYALTY), 3);
+        assert_eq!(enchantment_max_level(ench_id::CHANNELING), 1);
+    }
 }
