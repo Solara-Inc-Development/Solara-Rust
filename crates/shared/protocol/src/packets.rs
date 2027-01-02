@@ -718,10 +718,17 @@ pub fn decode_select_trade(r: &mut PacketReader<'_>) -> ProtocolResult<i32> {
 pub fn decode_disconnect_reason(r: &mut PacketReader<'_>) -> ProtocolResult<String> {
     let raw = r.read_string(262144)?;
     if let Ok(desc) = serde_json::from_str::<StatusDescription>(&raw) {
-        Ok(desc.as_plain_text())
-    } else {
-        Ok(raw)
+        let plain = desc.as_plain_text();
+        if !plain.trim().is_empty() {
+            return Ok(plain);
+        }
     }
+    if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw)
+        && let Some(tr) = val.get("translate").and_then(|v| v.as_str())
+    {
+        return Ok(tr.to_owned());
+    }
+    Ok(raw)
 }
 
 #[cfg(test)]
