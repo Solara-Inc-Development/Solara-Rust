@@ -1590,14 +1590,23 @@ impl LiveWorld {
         use server_world::redstone::comparator_level_from_slots;
         if let Some(chest) = self.chests.read().expect("chests lock").get(&pos) {
             return Some(comparator_level_from_slots(
-                chest.slots.iter().map(|s| (u32::from(s.count), 64)),
+                chest
+                    .slots
+                    .iter()
+                    .map(|s| (u32::from(s.count), u32::from(s.max_stack_size()))),
             ));
         }
         if let Some(f) = self.furnaces.read().expect("furnaces lock").get(&pos) {
             return Some(comparator_level_from_slots([
-                (u32::from(f.input.count), 64),
-                (u32::from(f.fuel.count), 64),
-                (u32::from(f.output.count), 64),
+                (
+                    u32::from(f.input.count),
+                    u32::from(f.input.max_stack_size()),
+                ),
+                (u32::from(f.fuel.count), u32::from(f.fuel.max_stack_size())),
+                (
+                    u32::from(f.output.count),
+                    u32::from(f.output.max_stack_size()),
+                ),
             ]));
         }
         if let Some(b) = self
@@ -1607,7 +1616,9 @@ impl LiveWorld {
             .get(&pos)
         {
             return Some(comparator_level_from_slots(
-                b.items.iter().map(|s| (u32::from(s.count), 64)),
+                b.items
+                    .iter()
+                    .map(|s| (u32::from(s.count), u32::from(s.max_stack_size()))),
             ));
         }
         if let Some(sb) = self
@@ -1617,17 +1628,21 @@ impl LiveWorld {
             .get(&pos)
         {
             return Some(comparator_level_from_slots(
-                sb.iter().map(|s| (u32::from(s.count), 64)),
+                sb.iter()
+                    .map(|s| (u32::from(s.count), u32::from(s.max_stack_size()))),
             ));
         }
         if let Some(h) = self.hoppers.read().expect("hoppers lock").get(&pos) {
             return Some(comparator_level_from_slots(
-                h.slots.iter().map(|s| (u32::from(s.count), 64)),
+                h.slots
+                    .iter()
+                    .map(|s| (u32::from(s.count), u32::from(s.max_stack_size()))),
             ));
         }
         if let Some(d) = self.dispensers.read().expect("dispensers lock").get(&pos) {
             return Some(comparator_level_from_slots(
-                d.iter().map(|s| (u32::from(s.count), 64)),
+                d.iter()
+                    .map(|s| (u32::from(s.count), u32::from(s.max_stack_size()))),
             ));
         }
         if let Some(c) = self.crafters.read().expect("crafters lock").get(&pos) {
@@ -6452,6 +6467,37 @@ impl LiveWorld {
         None
     }
 
+    /// Swaps the player's currently selected hotbar slot (`0..=8`) with the offhand slot (`40`).
+    pub fn swap_player_offhand(
+        &self,
+        entity_id: i32,
+        held_slot: usize,
+    ) -> Option<(ItemStack, ItemStack)> {
+        let mut pguard = self.players.write().expect("players lock");
+        let p = pguard.get_mut(&entity_id)?;
+        let slot = held_slot.min(8);
+        std::mem::swap(&mut p.inventory.main[slot], &mut p.inventory.offhand);
+        Some((p.inventory.main[slot], p.inventory.offhand))
+    }
+
+    /// Closes an open container only when `cid` matches the active window (ignoring stale closes).
+    pub fn close_player_container_if_id(
+        &self,
+        entity_id: i32,
+        cid: i32,
+    ) -> (Vec<ItemStack>, Option<PlayerInventory>) {
+        let active = self
+            .players
+            .read()
+            .expect("players lock")
+            .get(&entity_id)
+            .map(|p| p.container.container_id);
+        match active {
+            Some(cur) if cur == cid => self.close_player_container(entity_id),
+            _ => (Vec::new(), None),
+        }
+    }
+
     /// Closes any open container window (`c2s::CONTAINER_CLOSE`), returning craft-grid / station / cursor items
     /// to player inventory (and returning any overflow items to drop in the world).
     pub fn close_player_container(
@@ -8483,8 +8529,10 @@ impl LiveWorld {
                     .max(1.0) as i32;
                 p.effects.apply(spec.effect_id, spec.amplifier, dur);
                 if spec.effect_id == effect_id::ABSORPTION {
-                    p.vitals.absorption =
-                        p.vitals.absorption.max(4.0 * f32::from(spec.amplifier + 1));
+                    p.vitals.absorption = p
+                        .vitals
+                        .absorption
+                        .max(4.0 * (f32::from(spec.amplifier) + 1.0));
                 } else if spec.effect_id == effect_id::HEALTH_BOOST {
                     p.vitals.max_health = 20.0 + p.effects.health_boost_bonus();
                 }
