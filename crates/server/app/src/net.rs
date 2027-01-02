@@ -4069,6 +4069,37 @@ async fn handle_play(
                                     c2s::PLAYER_ACTION => {
                                         let mut r = PacketReader::new(&payload);
                                         let act = PlayerActionC2s::decode(&mut r)?;
+                                        // Action 6 = SWAP_ITEM_WITH_OFFHAND (never fall through to block breaking!).
+                                        if act.action == 6 {
+                                            if game_mode != GameMode::Spectator
+                                                && let Some((main_st, off_st)) = state
+                                                    .world
+                                                    .swap_player_offhand(entity_id, held_slot)
+                                            {
+                                                conn.send_packet(
+                                                    s2c::SET_PLAYER_INVENTORY,
+                                                    &encode_set_player_inventory_slot_full(
+                                                        held_slot,
+                                                        to_wire_item(&main_st),
+                                                    ),
+                                                )
+                                                .await?;
+                                                conn.send_packet(
+                                                    s2c::SET_PLAYER_INVENTORY,
+                                                    &encode_set_player_inventory_slot_full(
+                                                        40,
+                                                        to_wire_item(&off_st),
+                                                    ),
+                                                )
+                                                .await?;
+                                            }
+                                            continue;
+                                        }
+                                        // Actions 3 (DROP_ALL_ITEMS), 4 (DROP_ITEM), 5 (RELEASE_USE_ITEM):
+                                        // do not fall through to the block-breaking branch.
+                                        if matches!(act.action, 3..=5) {
+                                            continue;
+                                        }
                                         let (bx, by, bz) = act.pos;
                                         let air = generated_blocks::default_state::AIR;
                                         let old_state = state.world.get_block(bx, by, bz);
@@ -6707,8 +6738,10 @@ async fn handle_play(
                                     }
                                     c2s::CONTAINER_CLOSE => {
                                         let mut r = PacketReader::new(&payload);
-                                        let _cid = decode_container_close(&mut r)?;
-                                        let (overflow, maybe_inv) = state.world.close_player_container(entity_id);
+                                        let cid = decode_container_close(&mut r)?;
+                                        let (overflow, maybe_inv) = state
+                                            .world
+                                            .close_player_container_if_id(entity_id, cid);
                                         if let Some(inv_after) = maybe_inv {
                                             sync_player_inventory(conn, &inv_after).await?;
                                         }
@@ -6796,7 +6829,13 @@ async fn handle_play(
                                             }
                                         }
                                     }
-                                    c2s::CHAT_COMMAND => {
+                                    c2s::PING_REQUEST => {
+                                        if payload.len() >= 8 {
+                                            conn.send_packet(s2c::PONG_RESPONSE, &payload[..8])
+                                                .await?;
+                                        }
+                                    }
+                                    c2s::CHAT_COMMAND | c2s::CHAT_COMMAND_SIGNED => {
                                         let mut r = PacketReader::new(&payload);
                                         let cmd = decode_chat_command(&mut r)?;
                                         info!(%username, command = %cmd, "command");
