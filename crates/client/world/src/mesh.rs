@@ -273,6 +273,34 @@ struct CornerLightAo {
     blk_sum: u8,
 }
 
+#[inline]
+fn is_translucent_full_cube_name(bare: &str) -> bool {
+    bare == "glass"
+        || bare == "tinted_glass"
+        || bare.ends_with("_stained_glass")
+        || bare == "ice"
+        || bare == "frosted_ice"
+        || bare == "slime_block"
+        || bare == "honey_block"
+}
+
+#[inline]
+fn is_translucent_custom_model_name(bare: &str) -> bool {
+    bare == "nether_portal" || bare == "glass_pane" || bare.ends_with("_stained_glass_pane")
+}
+
+#[inline]
+fn is_translucent_full_cube_state(state_id: u32) -> bool {
+    generated_blocks::block_by_state_id(state_id)
+        .map(|b| b.name.strip_prefix("minecraft:").unwrap_or(b.name))
+        .is_some_and(is_translucent_full_cube_name)
+}
+
+#[inline]
+fn is_mesh_opaque_full_cube(models: &BlockModelRegistry, state_id: u32) -> bool {
+    models.is_opaque_full_cube(state_id) && !is_translucent_full_cube_state(state_id)
+}
+
 /// Computes Vanilla 4-sample smooth lighting + corner AO for vertex `(vx, vy, vz)` on `face` of `(bx, by, bz)`.
 #[allow(clippy::too_many_arguments)]
 fn sample_smooth_vertex_ao_and_light(
@@ -318,18 +346,21 @@ fn sample_smooth_vertex_ao_and_light(
     let p_s2 = (nx + t2.0, ny + t2.1, nz + t2.2);
     let p_dg = (nx + t1.0 + t2.0, ny + t1.1 + t2.1, nz + t1.2 + t2.2);
 
-    let occ1 = models.is_opaque_full_cube(sample_column_block(
-        sec, below, above, p_s1.0, p_s1.1, p_s1.2,
-    ));
-    let occ2 = models.is_opaque_full_cube(sample_column_block(
-        sec, below, above, p_s2.0, p_s2.1, p_s2.2,
-    ));
+    let occ1 = is_mesh_opaque_full_cube(
+        models,
+        sample_column_block(sec, below, above, p_s1.0, p_s1.1, p_s1.2),
+    );
+    let occ2 = is_mesh_opaque_full_cube(
+        models,
+        sample_column_block(sec, below, above, p_s2.0, p_s2.1, p_s2.2),
+    );
     let occ_dg = if occ1 && occ2 {
         true
     } else {
-        models.is_opaque_full_cube(sample_column_block(
-            sec, below, above, p_dg.0, p_dg.1, p_dg.2,
-        ))
+        is_mesh_opaque_full_cube(
+            models,
+            sample_column_block(sec, below, above, p_dg.0, p_dg.1, p_dg.2),
+        )
     };
 
     let ao = if occ1 && occ2 {
@@ -374,11 +405,11 @@ fn should_cull_full_face(
     }
     if self_state == neighbor_state
         && (self_state == generated_blocks::default_state::WATER
-            || self_state == generated_blocks::default_state::GLASS)
+            || is_translucent_full_cube_state(self_state))
     {
         return true;
     }
-    models.is_opaque_full_cube(neighbor_state)
+    is_mesh_opaque_full_cube(models, neighbor_state)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -386,6 +417,7 @@ struct GreedyFaceKey {
     tile_id: u16,
     rgba: [u8; 4],
     corners: [CornerLightAo; 4],
+    translucent: bool,
 }
 
 #[inline]
@@ -427,8 +459,9 @@ pub fn mesh_section_with_neighbors_and_models(
     };
 
     // Precompute `512`-byte 16-wide binary opaque occupancy mask (L1-resident) for fast row culling.
-    let occ =
-        crate::lod::SectionOccupancy::from_section(section, |st| models.is_opaque_full_cube(st));
+    let occ = crate::lod::SectionOccupancy::from_section(section, |st| {
+        is_mesh_opaque_full_cube(models, st)
+    });
     // Compute the longest contiguous guaranteed-solid vertical slab for sound Hi-Z occlusion.
     let mut best_slab: Option<(u8, u8)> = None;
     let mut cur_start: Option<u8> = None;
@@ -458,7 +491,7 @@ pub fn mesh_section_with_neighbors_and_models(
         for (z, slot) in rows.iter_mut().enumerate() {
             let mut m = 0u16;
             for x in 0..SECTION_SIDE {
-                if models.is_opaque_full_cube(b.get(x, 15, z)) {
+                if is_mesh_opaque_full_cube(models, b.get(x, 15, z)) {
                     m |= 1u16 << x;
                 }
             }
@@ -471,7 +504,7 @@ pub fn mesh_section_with_neighbors_and_models(
         for (z, slot) in rows.iter_mut().enumerate() {
             let mut m = 0u16;
             for x in 0..SECTION_SIDE {
-                if models.is_opaque_full_cube(a.get(x, 0, z)) {
+                if is_mesh_opaque_full_cube(models, a.get(x, 0, z)) {
                     m |= 1u16 << x;
                 }
             }
@@ -511,7 +544,7 @@ pub fn mesh_section_with_neighbors_and_models(
                     };
 
                     // Fast binary mask skip for interior opaque full cubes along X/Y/Z.
-                    if models.is_opaque_full_cube(state) {
+                    if is_mesh_opaque_full_cube(models, state) {
                         let occluded = match face {
                             FaceDir::NegX if x > 0 => (occ.row(y, z) & (1u16 << (x - 1))) != 0,
                             FaceDir::PosX if x < 15 => (occ.row(y, z) & (1u16 << (x + 1))) != 0,
@@ -566,6 +599,7 @@ pub fn mesh_section_with_neighbors_and_models(
                         tile_id: fmat.tile_id,
                         rgba,
                         corners,
+                        translucent: is_translucent_full_cube_name(bare),
                     });
                     any_visible = true;
                 }
@@ -614,14 +648,22 @@ pub fn mesh_section_with_neighbors_and_models(
                         }
                     }
 
-                    let base = mesh.vertices.len() as u32;
+                    let (dst_verts, dst_indices) = if key.translucent {
+                        (
+                            &mut mesh.translucent_vertices,
+                            &mut mesh.translucent_indices,
+                        )
+                    } else {
+                        (&mut mesh.vertices, &mut mesh.indices)
+                    };
+                    let base = dst_verts.len() as u32;
                     let corners =
                         face.quad_corners_sized(s as u8, u as u8, v as u8, w as u8, h as u8);
                     let uvs = face.greedy_uvs_texels(w, h);
                     for i in 0..4 {
                         let (cx, cy, cz) = corners[i];
                         let cl = key.corners[i];
-                        mesh.vertices.push(PackedVoxelVertex::pack_smooth(
+                        dst_verts.push(PackedVoxelVertex::pack_smooth(
                             [cx as f32, cy as f32, cz as f32],
                             uvs[i],
                             key.tile_id,
@@ -633,7 +675,7 @@ pub fn mesh_section_with_neighbors_and_models(
                             key.rgba,
                         ));
                     }
-                    push_quad_indices_anisotropic(&mut mesh.indices, base, &key.corners);
+                    push_quad_indices_anisotropic(dst_indices, base, &key.corners);
 
                     u += w;
                 }
@@ -654,6 +696,14 @@ pub fn mesh_section_with_neighbors_and_models(
                     .unwrap_or("stone");
                 let biome_id = section.biome_id(x, y, z);
                 let emissive = block_emissive_light(state);
+                let (dst_verts, dst_indices) = if is_translucent_custom_model_name(bare) {
+                    (
+                        &mut mesh.translucent_vertices,
+                        &mut mesh.translucent_indices,
+                    )
+                } else {
+                    (&mut mesh.vertices, &mut mesh.indices)
+                };
 
                 for q in quads.iter() {
                     if let Some(cf) = q.cull_face {
@@ -666,7 +716,7 @@ pub fn mesh_section_with_neighbors_and_models(
                             y as isize + dy,
                             z as isize + dz,
                         );
-                        if models.is_opaque_full_cube(nb) {
+                        if is_mesh_opaque_full_cube(models, nb) {
                             continue;
                         }
                     }
@@ -685,7 +735,7 @@ pub fn mesh_section_with_neighbors_and_models(
                         sky_sum: 60,
                         blk_sum: 0,
                     }; 4];
-                    let base = mesh.vertices.len() as u32;
+                    let base = dst_verts.len() as u32;
                     for i in 0..4 {
                         let lp = q.positions[i];
                         let cl = sample_smooth_vertex_ao_and_light(
@@ -700,7 +750,7 @@ pub fn mesh_section_with_neighbors_and_models(
                             q.ambient_occlusion,
                         );
                         cl_arr[i] = cl;
-                        mesh.vertices.push(PackedVoxelVertex::pack_smooth(
+                        dst_verts.push(PackedVoxelVertex::pack_smooth(
                             [x as f32 + lp[0], y as f32 + lp[1], z as f32 + lp[2]],
                             q.uvs[i],
                             q.tile_id,
@@ -712,7 +762,7 @@ pub fn mesh_section_with_neighbors_and_models(
                             rgba,
                         ));
                     }
-                    push_quad_indices_anisotropic(&mut mesh.indices, base, &cl_arr);
+                    push_quad_indices_anisotropic(dst_indices, base, &cl_arr);
                 }
             }
         }
@@ -867,7 +917,7 @@ pub fn mesh_section_with_neighbors_and_models(
                 let below_st = sample_column_block(section, below, above, xi, yi - 1, zi);
                 let below_same =
                     fluid_info(models, below_st).is_some_and(|(ol, _, _)| ol == is_lava);
-                if !below_same && !models.is_opaque_full_cube(below_st) {
+                if !below_same && !is_mesh_opaque_full_cube(models, below_st) {
                     let base = dst_verts.len() as u32;
                     let bot_pts = [
                         [fx, fy, fz + 1.0],
@@ -942,7 +992,7 @@ pub fn mesh_section_with_neighbors_and_models(
                 for ((dx, dz), shade_code, pts, top_hs) in side_defs {
                     let nb_st = sample_column_block(section, below, above, xi + dx, yi, zi + dz);
                     if fluid_info(models, nb_st).is_some_and(|(ol, _, _)| ol == is_lava)
-                        || models.is_opaque_full_cube(nb_st)
+                        || is_mesh_opaque_full_cube(models, nb_st)
                     {
                         continue;
                     }
@@ -1027,7 +1077,7 @@ fn fluid_corner_height(
                     sum += h;
                     count += 1.0;
                 }
-            } else if !models.is_opaque_full_cube(nb) {
+            } else if !is_mesh_opaque_full_cube(models, nb) {
                 count += 1.0;
             }
         }
@@ -1059,7 +1109,7 @@ fn fluid_flow_vector(
                 fx += (dx as f32) * diff;
                 fz += (dz as f32) * diff;
             }
-        } else if !models.is_opaque_full_cube(nb) {
+        } else if !is_mesh_opaque_full_cube(models, nb) {
             fx += (dx as f32) * self_h * 0.5;
             fz += (dz as f32) * self_h * 0.5;
         }
@@ -1250,5 +1300,155 @@ mod tests {
             cmaps.grass_rgba(solara_data::biomes::id::DESERT),
             cmaps.grass_rgba(solara_data::biomes::id::JUNGLE)
         );
+    }
+
+    #[test]
+    fn translucent_full_cubes_and_portals_emit_into_translucent_buffer() {
+        for name in [
+            "glass",
+            "tinted_glass",
+            "white_stained_glass",
+            "red_stained_glass",
+            "ice",
+            "frosted_ice",
+            "slime_block",
+            "honey_block",
+        ] {
+            let st = generated_blocks::default_state_by_name(name)
+                .unwrap_or_else(|| panic!("missing block {name}"));
+            let mut sec = ChunkSection::new_air();
+            sec.set(4, 4, 4, st);
+            let m = mesh_section(&sec);
+            assert!(
+                m.vertices.is_empty() && m.indices.is_empty(),
+                "{name} must not emit into opaque buffer"
+            );
+            assert_eq!(
+                m.translucent_vertices.len(),
+                24,
+                "{name} should emit 24 translucent vertices"
+            );
+            assert_eq!(
+                m.translucent_indices.len(),
+                36,
+                "{name} should emit 6 translucent quads"
+            );
+        }
+
+        for name in ["nether_portal", "glass_pane", "red_stained_glass_pane"] {
+            let st = generated_blocks::default_state_by_name(name)
+                .unwrap_or_else(|| panic!("missing block {name}"));
+            let mut sec = ChunkSection::new_air();
+            sec.set(4, 4, 4, st);
+            let m = mesh_section(&sec);
+            assert!(
+                m.vertices.is_empty() && m.indices.is_empty(),
+                "{name} must not emit into opaque buffer"
+            );
+            assert!(
+                !m.translucent_indices.is_empty(),
+                "{name} should emit into translucent buffer"
+            );
+        }
+    }
+
+    #[test]
+    fn stone_next_to_translucent_keeps_face_and_identical_translucent_culls() {
+        let stone = generated_blocks::default_state::STONE;
+        for name in [
+            "glass",
+            "tinted_glass",
+            "white_stained_glass",
+            "ice",
+            "frosted_ice",
+            "slime_block",
+            "honey_block",
+        ] {
+            let trans = generated_blocks::default_state_by_name(name).unwrap();
+            let mut sec = ChunkSection::new_air();
+            sec.set(4, 4, 4, stone);
+            sec.set(5, 4, 4, trans);
+            let m = mesh_section(&sec);
+            assert_eq!(
+                m.indices.len(),
+                36,
+                "stone next to {name} must still emit all 6 opaque faces"
+            );
+            assert_eq!(
+                m.translucent_indices.len(),
+                30,
+                "{name} next to stone should emit 5 translucent faces (culled against stone)"
+            );
+
+            // Two adjacent identical translucent full cubes cull their shared internal face
+            // and greedy-merge their 4 coplanar exterior faces -> 6 quads total.
+            let mut pair = ChunkSection::new_air();
+            pair.set(4, 4, 4, trans);
+            pair.set(5, 4, 4, trans);
+            let mp = mesh_section(&pair);
+            assert!(mp.indices.is_empty());
+            assert_eq!(
+                mp.translucent_indices.len(),
+                36,
+                "two adjacent {name} blocks should cull their shared face and merge to 6 quads"
+            );
+            assert!(
+                mp.translucent_vertices
+                    .iter()
+                    .all(|v| (((v.word0 & 0xFFFF) as f32) / 1024.0 - 4.0) != 5.0),
+                "shared internal plane x=5.0 for adjacent {name} blocks must be culled"
+            );
+        }
+
+        // Different stained glass colors keep their shared internal faces.
+        let red = generated_blocks::default_state_by_name("red_stained_glass").unwrap();
+        let blue = generated_blocks::default_state_by_name("blue_stained_glass").unwrap();
+        let mut mixed = ChunkSection::new_air();
+        mixed.set(4, 4, 4, red);
+        mixed.set(5, 4, 4, blue);
+        let mm = mesh_section(&mixed);
+        assert_eq!(
+            mm.translucent_indices.len(),
+            72,
+            "different stained glass colors must not cull each other's shared face"
+        );
+    }
+
+    #[test]
+    fn solid_y_range_ignores_translucent_full_cube_layers() {
+        let stone = generated_blocks::default_state::STONE;
+        for name in [
+            "glass",
+            "tinted_glass",
+            "white_stained_glass",
+            "ice",
+            "frosted_ice",
+            "slime_block",
+            "honey_block",
+        ] {
+            let trans = generated_blocks::default_state_by_name(name).unwrap();
+            let mut sec = ChunkSection::new_air();
+            for z in 0..SECTION_SIDE {
+                for x in 0..SECTION_SIDE {
+                    sec.set(x, 3, z, trans);
+                }
+            }
+            assert_eq!(
+                mesh_section(&sec).solid_y_range,
+                None,
+                "full {name} layer must not count as a solid Hi-Z occluder"
+            );
+
+            for z in 0..SECTION_SIDE {
+                for x in 0..SECTION_SIDE {
+                    sec.set(x, 2, z, stone);
+                }
+            }
+            assert_eq!(
+                mesh_section(&sec).solid_y_range,
+                Some((2, 2)),
+                "full {name} layer above stone must not extend solid_y_range"
+            );
+        }
     }
 }

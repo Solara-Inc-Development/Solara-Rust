@@ -4900,7 +4900,7 @@ impl VoxelRenderer {
                 entry_point: Some("fs_main"),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: config.format,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    blend: None,
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
@@ -4924,7 +4924,7 @@ impl VoxelRenderer {
         });
 
         let translucent_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("translucent-fluid-pipeline"),
+            label: Some("translucent-voxel-pipeline"),
             layout: Some(&voxel_layout),
             vertex: wgpu::VertexState {
                 module: &voxel_shader,
@@ -4934,7 +4934,7 @@ impl VoxelRenderer {
             },
             fragment: Some(wgpu::FragmentState {
                 module: &voxel_shader,
-                entry_point: Some("fs_main"),
+                entry_point: Some("fs_translucent"),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: config.format,
                     blend: Some(wgpu::BlendState::ALPHA_BLENDING),

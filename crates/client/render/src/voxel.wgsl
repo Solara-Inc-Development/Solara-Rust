@@ -94,8 +94,7 @@ fn vs_main(
     return out;
 }
 
-@fragment
-fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
+fn shade_voxel_fragment(in: VertexOutput, alpha_cutoff: f32, force_opaque_alpha: bool) -> vec4<f32> {
     let tile_id = in.tile_meta & 0x7FFFu;
     let greedy_wrap = (in.tile_meta >> 15u) & 1u;
 
@@ -109,11 +108,22 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     let texel = textureLoad(t_blocks, vec2<i32>(tile_ox + tx, tile_oy + ty), 0);
     let out_alpha = texel.a * in.color.a;
-    if (out_alpha < 0.05) {
+    if (out_alpha < alpha_cutoff) {
         discard;
     }
     let sky_fog = u_camera.sky_fog_sun.rgb;
     let lit = texel.rgb * in.color.rgb;
     let final_rgb = mix(lit, sky_fog, in.fog_factor);
-    return vec4<f32>(final_rgb, out_alpha);
+    let final_alpha = select(out_alpha, 1.0, force_opaque_alpha);
+    return vec4<f32>(final_rgb, final_alpha);
+}
+
+@fragment
+fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
+    return shade_voxel_fragment(in, 0.5, true);
+}
+
+@fragment
+fn fs_translucent(in: VertexOutput) -> @location(0) vec4<f32> {
+    return shade_voxel_fragment(in, 0.05, false);
 }
