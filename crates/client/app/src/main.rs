@@ -4731,6 +4731,77 @@ async fn main() -> Result<()> {
 
         let chunk_count = world_map.chunk_count();
         if cli.headless_smoke {
+            // Servers like Vanilla 26.4.1 stream chunks after PlayerPosition; wait briefly if none arrived yet.
+            let mut extra_chunk_packets = Vec::new();
+            let mut extra_entities = 0usize;
+            if chunk_count == 0 {
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(6);
+                while std::time::Instant::now() < deadline {
+                    let rem = if extra_chunk_packets.is_empty() {
+                        deadline.saturating_duration_since(std::time::Instant::now())
+                    } else {
+                        std::time::Duration::from_millis(800)
+                    };
+                    match tokio::time::timeout(rem, conn.read_packet()).await {
+                        Ok(Ok((pkt_id, payload))) => {
+                            let plen = payload.len();
+                            match handle_play_packet(&mut conn, pkt_id, payload).await {
+                                Ok(PlayServerEvent::LevelChunkWithLight(bytes)) => {
+                                    extra_chunk_packets.push(bytes);
+                                    if extra_chunk_packets.len() >= 49 {
+                                        break;
+                                    }
+                                }
+                                Ok(PlayServerEvent::AddEntity(_)) => extra_entities += 1,
+                                Ok(_) => {}
+                                Err(e) => {
+                                    tracing::warn!(
+                                        pkt_id = format_args!("0x{pkt_id:02X}"),
+                                        plen,
+                                        error = %e,
+                                        "headless smoke play packet decode error"
+                                    );
+                                }
+                            }
+                        }
+                        Ok(Err(e)) => {
+                            tracing::warn!(error = %e, "headless smoke read error");
+                            break;
+                        }
+                        Err(_) => break,
+                    }
+                }
+            }
+            if !extra_chunk_packets.is_empty() {
+                let models_for_smoke = model_registry.clone();
+                let extra_cols = tokio::task::spawn_blocking(move || {
+                    decode_and_mesh_chunks_parallel_with_models(
+                        &extra_chunk_packets,
+                        layout,
+                        &models_for_smoke,
+                    )
+                })
+                .await
+                .context("join headless smoke chunk decode & greedy mesh")??;
+                for col in extra_cols {
+                    for (sec_idx, mesh) in col.meshes.into_iter().enumerate() {
+                        if !mesh.is_empty() {
+                            total_quads += mesh.quad_count();
+                            let world_y = world_map.layout().min_y() + (sec_idx as i32) * 16;
+                            world_sections.push(WorldSectionMesh {
+                                origin: Vec3::new(
+                                    col.pos.x as f32 * 16.0,
+                                    world_y as f32,
+                                    col.pos.z as f32 * 16.0,
+                                ),
+                                mesh,
+                            });
+                        }
+                    }
+                    world_map.insert_chunk(col.pos, col.sections);
+                }
+            }
+            let chunk_count = world_map.chunk_count();
             let frustum = Frustum::from_view_proj(cam.view_proj_matrix());
             let mega = pack_mega_mesh_batch(&world_sections);
             let mut indirect_cmds = Vec::new();
@@ -4742,7 +4813,7 @@ async fn main() -> Result<()> {
                 mega.slots.len(),
                 indirect_cmds.len(),
                 total_quads,
-                initial_entities.len()
+                initial_entities.len() + extra_entities
             );
             return Ok(());
         }
