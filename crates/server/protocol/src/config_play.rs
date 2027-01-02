@@ -198,12 +198,11 @@ pub struct PlayerSpawnInfo<'a> {
 
 impl PlayerSpawnInfo<'_> {
     pub(crate) fn encode_into(&self, w: &mut PacketWriter) {
+        // MC 26.4.1 CommonPlayerSpawnInfo (8 fields; hashed_seed & is_debug removed).
         w.write_varint(self.dimension_type_id);
         w.write_string(self.dimension_name);
-        w.write_i64(self.hashed_seed);
         w.write_u8(self.game_mode as u8);
         w.write_i8(-1); // previous game mode
-        w.write_bool(self.is_debug);
         w.write_bool(self.is_flat);
         w.write_bool(false); // no last death location
         w.write_varint(self.portal_cooldown);
@@ -470,8 +469,7 @@ mod tests {
         let mut r = PacketReader::new(&respawn);
         assert_eq!(r.read_varint().unwrap(), 7);
         assert_eq!(r.read_string(32767).unwrap(), "solara:test");
-        assert_eq!(r.read_i64().unwrap(), 743);
-        assert_eq!(r.read_exact(5).unwrap(), [2, 255, 0, 1, 0]);
+        assert_eq!(r.read_exact(4).unwrap(), [2, 255, 1, 0]);
         assert_eq!(r.read_varint().unwrap(), 15);
         assert_eq!(r.read_varint().unwrap(), 96);
         assert_eq!(r.read_u8().unwrap(), 1);
