@@ -466,6 +466,32 @@ impl ItemStack {
         }
     }
 
+    /// Vanilla armor toughness granted by this piece (`diamond = 2.0`, `netherite = 3.0`).
+    pub fn armor_toughness(&self) -> f32 {
+        let Some(k) = self.key() else {
+            return 0.0;
+        };
+        let short = k.strip_prefix("minecraft:").unwrap_or(k);
+        if short.starts_with("netherite_")
+            && matches!(
+                short,
+                "netherite_helmet"
+                    | "netherite_chestplate"
+                    | "netherite_leggings"
+                    | "netherite_boots"
+            )
+        {
+            3.0
+        } else if matches!(
+            short,
+            "diamond_helmet" | "diamond_chestplate" | "diamond_leggings" | "diamond_boots"
+        ) {
+            2.0
+        } else {
+            0.0
+        }
+    }
+
     /// Resolves `(ToolCategory, ToolTier)` for Survival block harvest gating and mining speed.
     pub fn tool_category_and_tier(&self) -> (ToolCategory, ToolTier) {
         let Some(k) = self.key() else {
