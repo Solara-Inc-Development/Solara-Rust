@@ -299,7 +299,7 @@ impl ChunkSection {
             non_air_blocks: 0,
             fluid_blocks: 0,
             blocks: PalettedBlocks::filled(generated_blocks::default_state::AIR),
-            biome_id: 41, // 41 = minecraft:plains
+            biome_id: solara_data::biomes::id::PLAINS,
             biome_cells: None,
         }
     }
@@ -382,7 +382,7 @@ impl ChunkSection {
         w.write_i16(self.non_air_blocks as i16);
         w.write_i16(self.fluid_blocks as i16);
         self.blocks.write_network(w, write_long_len_prefix);
-        // PalettedContainerRO biomes (4x4x4 cells, max_indirect_bits = 3)
+        // PalettedContainerRO biomes (MC 26.4.1: 16x16x16 = 4096 cells, max_indirect_bits = 8)
         if let Some(cells) = &self.biome_cells {
             let mut palette: Vec<u32> = Vec::new();
             for &b in cells.iter() {
@@ -396,37 +396,27 @@ impl ChunkSection {
                 if write_long_len_prefix {
                     w.write_varint(0);
                 }
-            } else if palette.len() <= 8 {
-                let bits: u8 = if palette.len() <= 2 {
-                    1
-                } else if palette.len() <= 4 {
-                    2
-                } else {
-                    3
-                };
-                let mut storage = BitStorage::new(bits, 64);
-                for (i, &b) in cells.iter().enumerate() {
-                    let p_idx = palette.iter().position(|&x| x == b).unwrap_or(0) as u32;
-                    storage.set(i, p_idx);
+            } else {
+                // Up to 68 biomes fits comfortably inside 7-bit indirect (<= 8 max_indirect_bits).
+                let bits = (usize::BITS - (palette.len() - 1).leading_zeros()).clamp(1, 8) as u8;
+                let mut storage = BitStorage::new(bits, SECTION_VOLUME);
+                for y in 0..16usize {
+                    let by = y >> 2;
+                    for z in 0..16usize {
+                        let bz = z >> 2;
+                        for x in 0..16usize {
+                            let bx = x >> 2;
+                            let b = cells[(by << 4) | (bz << 2) | bx];
+                            let p_idx = palette.iter().position(|&v| v == b).unwrap_or(0) as u32;
+                            storage.set((y << 8) | (z << 4) | x, p_idx);
+                        }
+                    }
                 }
                 w.write_u8(bits);
                 w.write_varint(palette.len() as i32);
                 for &entry in &palette {
                     w.write_varint(entry as i32);
                 }
-                if write_long_len_prefix {
-                    w.write_varint(storage.longs().len() as i32);
-                }
-                for &word in storage.longs() {
-                    w.write_i64(word as i64);
-                }
-            } else {
-                // Direct encoding (7 bits covers 0..=127 > 67 biomes)
-                let mut storage = BitStorage::new(7, 64);
-                for (i, &b) in cells.iter().enumerate() {
-                    storage.set(i, b);
-                }
-                w.write_u8(7);
                 if write_long_len_prefix {
                     w.write_varint(storage.longs().len() as i32);
                 }
