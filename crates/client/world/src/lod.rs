@@ -242,18 +242,20 @@ impl CompactDistantChunk {
         std::mem::size_of::<[u32; 256]>()
     }
 
-    /// Builds a simplified distant top-surface mesh (grouped into `4x4` macro-quads: max `16` quads/chunk!).
+    /// Builds a simplified distant surface mesh (grouped into `4x4` macro-quads with vertical
+    /// skirts between differing neighbors so sloped hills never show floating cracks).
     pub fn build_lod_mesh(&self, section_base_y: i32) -> SectionMesh {
         let mut mesh = SectionMesh {
-            vertices: Vec::with_capacity(64),
-            indices: Vec::with_capacity(96),
+            vertices: Vec::with_capacity(160),
+            indices: Vec::with_capacity(240),
             translucent_vertices: Vec::new(),
             translucent_indices: Vec::new(),
             solid_y_range: None,
         };
 
-        for mz in 0..4usize {
-            for mx in 0..4usize {
+        let mut grid_top = [[None::<(f32, [u8; 4], u8)>; 4]; 4];
+        for (mz, row) in grid_top.iter_mut().enumerate() {
+            for (mx, slot) in row.iter_mut().enumerate() {
                 let mut max_y = 0u16;
                 let mut has_any = false;
                 let mut r_sum = 0u32;
@@ -280,8 +282,6 @@ impl CompactDistantChunk {
                 if !has_any {
                     continue;
                 }
-                let x0 = (mx * 4) as f32;
-                let z0 = (mz * 4) as f32;
                 let y_top = (self.min_y + i32::from(max_y) + 1 - section_base_y) as f32;
                 let y_clamped = y_top.clamp(-3.5, 59.0);
                 let rgba = [
@@ -291,35 +291,110 @@ impl CompactDistantChunk {
                     255,
                 ];
                 let sky_sum = sky_max.saturating_mul(4).min(60);
-                let base = mesh.vertices.len() as u32;
-                let pts = [
-                    [x0, y_clamped, z0],
-                    [x0, y_clamped, z0 + 4.0],
-                    [x0 + 4.0, y_clamped, z0 + 4.0],
-                    [x0 + 4.0, y_clamped, z0],
-                ];
-                let uvs = [[0.0, 0.0], [0.0, 16.0], [16.0, 16.0], [16.0, 0.0]];
-                for i in 0..4 {
-                    mesh.vertices.push(PackedVoxelVertex::pack_smooth(
-                        pts[i],
-                        uvs[i],
-                        u16::from(crate::assets::LAYER_TINTED_SOLID),
-                        false,
-                        3,
-                        0,
+                *slot = Some((y_clamped, rgba, sky_sum));
+            }
+        }
+
+        let tile = u16::from(crate::assets::LAYER_TINTED_SOLID);
+        let uvs = [[0.0, 0.0], [0.0, 16.0], [16.0, 16.0], [16.0, 0.0]];
+        let mut push_quad = |pts: [[f32; 3]; 4], shade: u8, sky_sum: u8, rgba: [u8; 4]| {
+            let base = mesh.vertices.len() as u32;
+            for i in 0..4 {
+                mesh.vertices.push(PackedVoxelVertex::pack_smooth(
+                    pts[i], uvs[i], tile, false, 3, shade, sky_sum, 0, rgba,
+                ));
+            }
+            mesh.indices
+                .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+        };
+
+        for (mz, row) in grid_top.iter().enumerate() {
+            for (mx, cell) in row.iter().enumerate() {
+                let Some((y_top, rgba, sky_sum)) = *cell else {
+                    continue;
+                };
+                let x0 = (mx * 4) as f32;
+                let z0 = (mz * 4) as f32;
+                // Top macro-quad
+                push_quad(
+                    [
+                        [x0, y_top, z0],
+                        [x0, y_top, z0 + 4.0],
+                        [x0 + 4.0, y_top, z0 + 4.0],
+                        [x0 + 4.0, y_top, z0],
+                    ],
+                    0,
+                    sky_sum,
+                    rgba,
+                );
+                // Emit vertical skirts downward along stepped edges (4x4 macro neighbors or chunk drop).
+                let neighbor_y = |nx: isize, nz: isize| -> f32 {
+                    if (0..4).contains(&nx) && (0..4).contains(&nz) {
+                        grid_top[nz as usize][nx as usize]
+                            .map(|(y, _, _)| y)
+                            .unwrap_or(-3.5)
+                    } else {
+                        (y_top - 4.0).max(-3.5)
+                    }
+                };
+                let mxi = mx as isize;
+                let mzi = mz as isize;
+                let y_w = neighbor_y(mxi - 1, mzi);
+                if y_w < y_top {
+                    push_quad(
+                        [
+                            [x0, y_w, z0],
+                            [x0, y_w, z0 + 4.0],
+                            [x0, y_top, z0 + 4.0],
+                            [x0, y_top, z0],
+                        ],
+                        2,
                         sky_sum,
-                        0,
                         rgba,
-                    ));
+                    );
                 }
-                mesh.indices.extend_from_slice(&[
-                    base,
-                    base + 1,
-                    base + 2,
-                    base,
-                    base + 2,
-                    base + 3,
-                ]);
+                let y_e = neighbor_y(mxi + 1, mzi);
+                if y_e < y_top {
+                    push_quad(
+                        [
+                            [x0 + 4.0, y_e, z0 + 4.0],
+                            [x0 + 4.0, y_e, z0],
+                            [x0 + 4.0, y_top, z0],
+                            [x0 + 4.0, y_top, z0 + 4.0],
+                        ],
+                        2,
+                        sky_sum,
+                        rgba,
+                    );
+                }
+                let y_n = neighbor_y(mxi, mzi - 1);
+                if y_n < y_top {
+                    push_quad(
+                        [
+                            [x0 + 4.0, y_n, z0],
+                            [x0, y_n, z0],
+                            [x0, y_top, z0],
+                            [x0 + 4.0, y_top, z0],
+                        ],
+                        1,
+                        sky_sum,
+                        rgba,
+                    );
+                }
+                let y_s = neighbor_y(mxi, mzi + 1);
+                if y_s < y_top {
+                    push_quad(
+                        [
+                            [x0, y_s, z0 + 4.0],
+                            [x0 + 4.0, y_s, z0 + 4.0],
+                            [x0 + 4.0, y_top, z0 + 4.0],
+                            [x0, y_top, z0 + 4.0],
+                        ],
+                        1,
+                        sky_sum,
+                        rgba,
+                    );
+                }
             }
         }
         mesh
@@ -358,8 +433,23 @@ mod tests {
         });
         assert_eq!(lod.grid_bytes(), 1024);
         let mesh = lod.build_lod_mesh(-64);
-        assert_eq!(mesh.quad_count(), 16);
-        assert_eq!(mesh.vertices.len(), 64);
+        // 16 top 4x4 macro-quads + 16 outer perimeter skirt quads (0 internal skirts on flat chunk).
+        assert_eq!(mesh.quad_count(), 32);
+        assert_eq!(mesh.vertices.len(), 128);
+
+        // Stepped chunk emits internal cliff skirts between higher and lower macro-cells.
+        let mut stepped = ChunkSection::new_air();
+        for z in 0..16 {
+            for x in 0..16 {
+                let h = if x < 4 { 7 } else { 3 };
+                stepped.set(x, h, z, grass);
+            }
+        }
+        let stepped_lod =
+            CompactDistantChunk::from_sections(ChunkPos { x: 0, z: 0 }, -64, &[stepped], |_| {
+                [92, 168, 72]
+            });
+        assert!(stepped_lod.build_lod_mesh(-64).quad_count() > 32);
     }
 
     #[test]
