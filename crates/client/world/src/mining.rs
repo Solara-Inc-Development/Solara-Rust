@@ -44,16 +44,21 @@ pub fn block_hardness(state_id: u32) -> Option<f32> {
         }
         "oak_leaves" | "spruce_leaves" | "birch_leaves" | "red_bed" | "white_bed" => Some(0.2),
         "glass" | "glowstone" => Some(0.3),
-        "ladder" | "cactus" => Some(0.4),
-        "dirt" | "sand" | "red_sand" | "snow_block" | "coarse_dirt" => Some(0.5),
+        "ladder" | "cactus" | "netherrack" => Some(0.4),
+        "dirt" | "sand" | "red_sand" | "snow_block" | "coarse_dirt" | "ice" | "packed_ice" => {
+            Some(0.5)
+        }
         "grass_block" | "gravel" | "clay" | "farmland" => Some(0.6),
         "white_wool" | "red_wool" | "sandstone" => Some(0.8),
-        "stone" | "granite" | "diorite" | "andesite" | "bookshelf" => Some(1.5),
+        "basalt" | "polished_basalt" | "smooth_basalt" | "terracotta" => Some(1.25),
+        "stone" | "granite" | "diorite" | "andesite" | "bookshelf" | "blackstone" => Some(1.5),
         "cobblestone" | "mossy_cobblestone" | "oak_planks" | "spruce_planks" | "birch_planks"
         | "oak_log" | "spruce_log" | "birch_log" | "oak_fence" | "grindstone" => Some(2.0),
         "crafting_table" | "chest" => Some(2.5),
+        "blue_ice" => Some(2.8),
         "deepslate" | "coal_ore" | "iron_ore" | "gold_ore" | "diamond_ore" | "lapis_ore"
-        | "redstone_ore" | "emerald_ore" | "copper_ore" | "oak_door" => Some(3.0),
+        | "redstone_ore" | "emerald_ore" | "copper_ore" | "oak_door" | "end_stone"
+        | "copper_block" => Some(3.0),
         "furnace" | "blast_furnace" | "smoker" => Some(3.5),
         "deepslate_coal_ore"
         | "deepslate_iron_ore"
@@ -65,7 +70,9 @@ pub fn block_hardness(state_id: u32) -> Option<f32> {
         | "deepslate_copper_ore" => Some(4.5),
         "iron_block" | "diamond_block" | "raw_iron_block" | "raw_gold_block"
         | "enchanting_table" | "anvil" | "chipped_anvil" | "damaged_anvil" => Some(5.0),
-        "obsidian" | "crying_obsidian" | "netherite_block" => Some(50.0),
+        "ender_chest" => Some(22.5),
+        "ancient_debris" => Some(30.0),
+        "obsidian" | "crying_obsidian" | "netherite_block" | "respawn_anchor" => Some(50.0),
         _ => {
             if short.contains("deepslate_") && short.ends_with("_ore") {
                 Some(4.5)
@@ -73,7 +80,18 @@ pub fn block_hardness(state_id: u32) -> Option<f32> {
                 Some(3.0)
             } else if short.ends_with("_leaves") || short.ends_with("_bed") {
                 Some(0.2)
-            } else if short.ends_with("_log") || short.ends_with("_planks") {
+            } else if short.ends_with("shulker_box") {
+                Some(2.0)
+            } else if short.ends_with("terracotta") {
+                Some(1.25)
+            } else if short.ends_with("concrete") {
+                Some(1.8)
+            } else if short.ends_with("_log")
+                || short.ends_with("_planks")
+                || short.ends_with("_wood")
+                || short.ends_with("_stem")
+                || short.ends_with("_hyphae")
+            {
                 Some(2.0)
             } else {
                 Some(1.5)
@@ -199,12 +217,30 @@ pub fn mining_progress_per_tick(
     on_ground: bool,
     in_water: bool,
 ) -> Option<f32> {
+    mining_progress_per_tick_with_enchants(
+        state_id, held_tool, held_tier, tool_speed, on_ground, in_water, 0, false,
+    )
+}
+
+/// Computes Vanilla per-tick mining progress with Efficiency (`level^2 + 1`) and Aqua Affinity.
+#[allow(clippy::too_many_arguments)]
+pub fn mining_progress_per_tick_with_enchants(
+    state_id: u32,
+    held_tool: MiningTool,
+    held_tier: MiningTier,
+    tool_speed: f32,
+    on_ground: bool,
+    head_in_water: bool,
+    efficiency_level: u8,
+    has_aqua_affinity: bool,
+) -> Option<f32> {
     let hardness = block_hardness(state_id)?;
     if hardness <= 0.0 {
         return Some(1.0);
     }
     let spec = block_mining_spec(state_id);
-    let mut speed = if spec.preferred_tool != MiningTool::None && held_tool == spec.preferred_tool {
+    let matches_tool = spec.preferred_tool != MiningTool::None && held_tool == spec.preferred_tool;
+    let mut speed = if matches_tool {
         tool_speed.max(1.0)
     } else if held_tool == MiningTool::Sword
         && generated_blocks::block_by_state_id(state_id)
@@ -214,7 +250,11 @@ pub fn mining_progress_per_tick(
     } else {
         1.0
     };
-    if in_water {
+    if matches_tool && efficiency_level > 0 {
+        let lvl = f32::from(efficiency_level);
+        speed += lvl * lvl + 1.0;
+    }
+    if head_in_water && !has_aqua_affinity {
         speed *= 0.2;
     }
     if !on_ground {
