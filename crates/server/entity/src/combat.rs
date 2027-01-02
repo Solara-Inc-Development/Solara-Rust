@@ -5,10 +5,11 @@ pub fn compute_melee_knockback(
     victim_pos: [f64; 3],
     strength: f64,
 ) -> ([f64; 3], f32) {
+    let strength = if strength.is_finite() { strength } else { 0.0 };
     let dx = victim_pos[0] - attacker_pos[0];
     let dz = victim_pos[2] - attacker_pos[2];
-    let len = (dx * dx + dz * dz).sqrt();
-    if len < 1e-6 {
+    let len = dx.hypot(dz);
+    if !len.is_finite() || len < 1e-6 {
         return ([0.0, 0.36, strength], 0.0);
     }
     let nx = dx / len;

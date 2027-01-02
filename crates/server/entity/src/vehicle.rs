@@ -174,17 +174,26 @@ impl WorldVehicle {
         rail_lookup: impl Fn(i32, i32, i32) -> Option<(&'static str, &'static str, bool)>,
     ) -> VehicleStepOutcome {
         let mut outcome = VehicleStepOutcome::default();
+        if !self.position.iter().all(|v| v.is_finite()) {
+            self.velocity = [0.0, 0.0, 0.0];
+            return outcome;
+        }
+        for v in &mut self.velocity {
+            if !v.is_finite() {
+                *v = 0.0;
+            }
+        }
         let prev_pos = self.position;
 
         if self.kind.is_boat() {
             let bx = self.position[0].floor() as i32;
             let by = self.position[1].floor() as i32;
             let bz = self.position[2].floor() as i32;
-            let in_water = is_water_at(bx, by, bz) || is_water_at(bx, by - 1, bz);
+            let in_water = is_water_at(bx, by, bz) || is_water_at(bx, by.saturating_sub(1), bz);
             if in_water {
                 self.velocity[1] = 0.0;
                 // Snap cleanly onto water surface height if slightly submerged
-                if is_water_at(bx, by, bz) && !is_water_at(bx, by + 1, bz) {
+                if is_water_at(bx, by, bz) && !is_water_at(bx, by.saturating_add(1), bz) {
                     let target_y = f64::from(by) + 0.45;
                     self.position[1] += (target_y - self.position[1]) * 0.35;
                 }
@@ -200,7 +209,7 @@ impl WorldVehicle {
                 self.velocity[0] += fwd[0] * 0.04;
                 self.velocity[2] += fwd[1] * 0.04;
             } else if self.paddle_left {
-                self.yaw_deg = (self.yaw_deg + 4.0) % 360.0;
+                self.yaw_deg = (self.yaw_deg + 4.0).rem_euclid(360.0);
                 self.velocity[0] += fwd[0] * 0.025;
                 self.velocity[2] += fwd[1] * 0.025;
             } else if self.paddle_right {
@@ -220,8 +229,11 @@ impl WorldVehicle {
             let mut by = self.position[1].floor() as i32;
             let bz = self.position[2].floor() as i32;
             let rail = rail_lookup(bx, by, bz).or_else(|| {
-                if let Some(r) = rail_lookup(bx, by - 1, bz) {
-                    by -= 1;
+                let below = by.saturating_sub(1);
+                if below != by
+                    && let Some(r) = rail_lookup(bx, below, bz)
+                {
+                    by = below;
                     Some(r)
                 } else {
                     None
@@ -247,22 +259,101 @@ impl WorldVehicle {
                     outcome.eject_riders = true;
                 }
 
-                // Track axis alignment
+                // Track axis alignment & corner-rail redirection
+                let cur_fx = self.position[0] - f64::from(bx);
+                let cur_fz = self.position[2] - f64::from(bz);
+                let spd = self.velocity[0].hypot(self.velocity[2]);
                 let (ax, az) = match shape {
-                    "east_west" | "ascending_east" | "ascending_west" => (1.0, 0.0),
-                    "north_south" | "ascending_north" | "ascending_south" => (0.0, 1.0),
-                    "north_east" | "south_west" => {
-                        if self.velocity[0].abs() >= self.velocity[2].abs() {
-                            (0.0, if shape == "north_east" { -1.0 } else { 1.0 })
+                    "east_west" | "ascending_east" | "ascending_west" => {
+                        self.velocity[2] = 0.0;
+                        (1.0, 0.0)
+                    }
+                    "north_south" | "ascending_north" | "ascending_south" => {
+                        self.velocity[0] = 0.0;
+                        (0.0, 1.0)
+                    }
+                    "north_east" => {
+                        if self.velocity[0] < 0.0
+                            && self.velocity[0].abs() >= self.velocity[2].abs()
+                            && cur_fx <= 0.55
+                        {
+                            self.velocity[0] = 0.0;
+                            self.velocity[2] = -spd;
+                            (0.0, -1.0)
+                        } else if self.velocity[2] > 0.0
+                            && self.velocity[2].abs() > self.velocity[0].abs()
+                            && cur_fz >= 0.45
+                        {
+                            self.velocity[0] = spd;
+                            self.velocity[2] = 0.0;
+                            (1.0, 0.0)
+                        } else if self.velocity[0].abs() >= self.velocity[2].abs() {
+                            (1.0, 0.0)
                         } else {
-                            (if shape == "north_east" { 1.0 } else { -1.0 }, 0.0)
+                            (0.0, 1.0)
                         }
                     }
-                    "north_west" | "south_east" => {
-                        if self.velocity[0].abs() >= self.velocity[2].abs() {
-                            (0.0, if shape == "north_west" { -1.0 } else { 1.0 })
+                    "south_west" => {
+                        if self.velocity[0] > 0.0
+                            && self.velocity[0].abs() >= self.velocity[2].abs()
+                            && cur_fx >= 0.45
+                        {
+                            self.velocity[0] = 0.0;
+                            self.velocity[2] = spd;
+                            (0.0, 1.0)
+                        } else if self.velocity[2] < 0.0
+                            && self.velocity[2].abs() > self.velocity[0].abs()
+                            && cur_fz <= 0.55
+                        {
+                            self.velocity[0] = -spd;
+                            self.velocity[2] = 0.0;
+                            (-1.0, 0.0)
+                        } else if self.velocity[0].abs() >= self.velocity[2].abs() {
+                            (1.0, 0.0)
                         } else {
-                            (if shape == "north_west" { -1.0 } else { 1.0 }, 0.0)
+                            (0.0, 1.0)
+                        }
+                    }
+                    "north_west" => {
+                        if self.velocity[0] > 0.0
+                            && self.velocity[0].abs() >= self.velocity[2].abs()
+                            && cur_fx >= 0.45
+                        {
+                            self.velocity[0] = 0.0;
+                            self.velocity[2] = -spd;
+                            (0.0, -1.0)
+                        } else if self.velocity[2] > 0.0
+                            && self.velocity[2].abs() > self.velocity[0].abs()
+                            && cur_fz >= 0.45
+                        {
+                            self.velocity[0] = -spd;
+                            self.velocity[2] = 0.0;
+                            (-1.0, 0.0)
+                        } else if self.velocity[0].abs() >= self.velocity[2].abs() {
+                            (1.0, 0.0)
+                        } else {
+                            (0.0, 1.0)
+                        }
+                    }
+                    "south_east" => {
+                        if self.velocity[0] < 0.0
+                            && self.velocity[0].abs() >= self.velocity[2].abs()
+                            && cur_fx <= 0.55
+                        {
+                            self.velocity[0] = 0.0;
+                            self.velocity[2] = spd;
+                            (0.0, 1.0)
+                        } else if self.velocity[2] < 0.0
+                            && self.velocity[2].abs() > self.velocity[0].abs()
+                            && cur_fz <= 0.55
+                        {
+                            self.velocity[0] = spd;
+                            self.velocity[2] = 0.0;
+                            (1.0, 0.0)
+                        } else if self.velocity[0].abs() >= self.velocity[2].abs() {
+                            (1.0, 0.0)
+                        } else {
+                            (0.0, 1.0)
                         }
                     }
                     _ => (0.0, 1.0),

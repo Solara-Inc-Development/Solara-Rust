@@ -40,7 +40,10 @@ impl WorldXpOrb {
         let dy = (target_pos[1] + 0.6) - self.position[1];
         let dz = target_pos[2] - self.position[2];
         let dist_sq = dx * dx + dy * dy + dz * dz;
-        if dist_sq <= 1e-6 || dist_sq > Self::ATTRACT_RADIUS * Self::ATTRACT_RADIUS {
+        if !dist_sq.is_finite()
+            || dist_sq <= 1e-6
+            || dist_sq > Self::ATTRACT_RADIUS * Self::ATTRACT_RADIUS
+        {
             return false;
         }
         let dist = dist_sq.sqrt();

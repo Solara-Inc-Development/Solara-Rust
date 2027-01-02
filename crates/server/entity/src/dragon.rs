@@ -124,14 +124,18 @@ impl EnderDragonFight {
     }
 
     pub fn health_fraction(&self) -> f32 {
-        (self.health / DRAGON_MAX_HEALTH).clamp(0.0, 1.0)
+        if self.health.is_finite() {
+            (self.health / DRAGON_MAX_HEALTH).clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
     }
 
     /// Applies damage to the Ender Dragon.
     /// Arrows deal 0 damage while perched on the exit portal (Vanilla behavior).
     /// Returns `Some((applied_damage, entered_dying_phase))` when the dragon is alive and targetable.
     pub fn damage_dragon(&mut self, amount: f32, is_arrow: bool) -> Option<(f32, bool)> {
-        if !self.alive || self.phase == DragonPhase::Dying || amount <= 0.0 {
+        if !self.alive || self.phase == DragonPhase::Dying || !amount.is_finite() || amount <= 0.0 {
             return None;
         }
         if is_arrow && self.phase == DragonPhase::Perching {
@@ -242,11 +246,15 @@ impl EnderDragonFight {
             }
         }
 
-        let nearest_player = survival_targets.iter().copied().min_by(|(_, a), (_, b)| {
-            let da = (a[0] - dragon_pos[0]).powi(2) + (a[2] - dragon_pos[2]).powi(2);
-            let db = (b[0] - dragon_pos[0]).powi(2) + (b[2] - dragon_pos[2]).powi(2);
-            da.total_cmp(&db)
-        });
+        let nearest_player = survival_targets
+            .iter()
+            .copied()
+            .filter(|(_, p)| p[0].is_finite() && p[1].is_finite() && p[2].is_finite())
+            .min_by(|(_, a), (_, b)| {
+                let da = (a[0] - dragon_pos[0]).powi(2) + (a[2] - dragon_pos[2]).powi(2);
+                let db = (b[0] - dragon_pos[0]).powi(2) + (b[2] - dragon_pos[2]).powi(2);
+                da.total_cmp(&db)
+            });
 
         match self.phase {
             DragonPhase::Circling => {
@@ -305,15 +313,18 @@ impl EnderDragonFight {
                     let dx = ppos[0] - self.position[0];
                     let dy = (ppos[1] + 2.0) - self.position[1];
                     let dz = ppos[2] - self.position[2];
-                    let len = (dx * dx + dy * dy + dz * dz).sqrt().max(1e-4);
-                    let step = 0.9;
-                    self.position[0] += (dx / len) * step;
-                    self.position[1] += (dy / len) * step;
-                    self.position[2] += (dz / len) * step;
-                    self.yaw_deg = (dz.atan2(dx).to_degrees() as f32) - 90.0;
-                    out.moved = true;
-                    if len < 4.0 && self.phase_ticks.is_multiple_of(12) {
-                        out.damage_players.push((pid, 10.0));
+                    let len = dx.hypot(dy).hypot(dz);
+                    if len.is_finite() {
+                        let len = len.max(1e-4);
+                        let step = 0.9;
+                        self.position[0] += (dx / len) * step;
+                        self.position[1] += (dy / len) * step;
+                        self.position[2] += (dz / len) * step;
+                        self.yaw_deg = (dz.atan2(dx).to_degrees() as f32) - 90.0;
+                        out.moved = true;
+                        if len < 4.0 && self.phase_ticks.is_multiple_of(12) {
+                            out.damage_players.push((pid, 10.0));
+                        }
                     }
                 }
                 if self.phase_ticks >= 70 || nearest_player.is_none() {
@@ -326,8 +337,8 @@ impl EnderDragonFight {
                 let dx = perch[0] - self.position[0];
                 let dy = perch[1] - self.position[1];
                 let dz = perch[2] - self.position[2];
-                let dist = (dx * dx + dy * dy + dz * dz).sqrt();
-                if dist > 0.6 {
+                let dist = dx.hypot(dy).hypot(dz);
+                if dist.is_finite() && dist > 0.6 {
                     let step = dist.min(0.65);
                     self.position[0] += (dx / dist) * step;
                     self.position[1] += (dy / dist) * step;

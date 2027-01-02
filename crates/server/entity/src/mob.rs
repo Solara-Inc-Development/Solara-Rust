@@ -471,7 +471,7 @@ impl WorldMob {
             regrow_wool_ticks: 0,
             tamed: false,
             temper: 0,
-            horse_variant: entity_id.abs() % 7,
+            horse_variant: (entity_id.unsigned_abs() % 7) as i32,
             has_chest: false,
             saddle_equipped: false,
             horse_armor_item: 0,
@@ -589,7 +589,10 @@ impl WorldMob {
         let dx = holder_pos[0] - self.position[0];
         let dy = holder_pos[1] - self.position[1];
         let dz = holder_pos[2] - self.position[2];
-        let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+        let dist = dx.hypot(dy).hypot(dz);
+        if !dist.is_finite() {
+            return (false, false);
+        }
         if dist > 10.0 {
             self.leash_holder_eid = None;
             return (false, true);
@@ -665,7 +668,7 @@ impl WorldMob {
         if self.breed_cooldown > 0 {
             self.breed_cooldown -= 1;
         }
-        if self.sheared {
+        if self.kind == MobKind::Sheep && self.sheared {
             self.regrow_wool_ticks = self.regrow_wool_ticks.saturating_sub(1);
             if self.regrow_wool_ticks == 0 {
                 self.sheared = false;
@@ -682,6 +685,8 @@ impl WorldMob {
         nearest_survival_player: Option<[f64; 3]>,
         surface_y_fn: impl Fn(i32, i32) -> i32,
     ) -> bool {
+        let nearest_survival_player = nearest_survival_player
+            .filter(|p| p[0].is_finite() && p[1].is_finite() && p[2].is_finite());
         let mut target_dir: Option<(f64, f64, f64)> = None;
 
         if self.kind.is_hostile()
@@ -689,18 +694,19 @@ impl WorldMob {
         {
             let dx = ppos[0] - self.position[0];
             let dz = ppos[2] - self.position[2];
-            let dist = (dx * dx + dz * dz).sqrt();
+            let dist = dx.hypot(dz);
             if (1.1..22.0).contains(&dist) {
                 target_dir = Some((dx / dist, dz / dist, self.kind.chase_speed()));
             }
         }
 
         if target_dir.is_none() {
-            let phase = (tick_number.wrapping_add(self.entity_id as u64 * 37)) % 120;
+            let eid = self.entity_id as u64;
+            let phase = tick_number.wrapping_add(eid.wrapping_mul(37)) % 120;
             if phase < 50 {
                 let angle_rad = (((tick_number / 120)
                     .wrapping_mul(2654435761)
-                    .wrapping_add(self.entity_id as u64 * 97))
+                    .wrapping_add(eid.wrapping_mul(97)))
                     % 360) as f64
                     * std::f64::consts::PI
                     / 180.0;
@@ -729,7 +735,7 @@ impl WorldMob {
             self.yaw_deg = (vz.atan2(vx).to_degrees() as f32) - 90.0;
             return true;
         }
-        let ground_y = surface_y_fn(nx.floor() as i32, nz.floor() as i32) + 1;
+        let ground_y = surface_y_fn(nx.floor() as i32, nz.floor() as i32).saturating_add(1);
         if (ground_y as f64 - self.position[1]).abs() > 1.25 {
             return false;
         }
@@ -762,16 +768,30 @@ where
     // Try both X-aligned and Z-aligned T-shapes, with placed skull at left, center, or right top position.
     for &(dx, dz) in &[(1i32, 0i32), (0i32, 1i32)] {
         for offset in -1i32..=1i32 {
-            let cx = sx - dx * offset;
-            let cz = sz - dz * offset;
+            let (Some(cx), Some(cz), Some(sy1), Some(sy2)) = (
+                sx.checked_sub(dx * offset),
+                sz.checked_sub(dz * offset),
+                sy.checked_sub(1),
+                sy.checked_sub(2),
+            ) else {
+                continue;
+            };
+            let (Some(lx), Some(lz), Some(rx), Some(rz)) = (
+                cx.checked_sub(dx),
+                cz.checked_sub(dz),
+                cx.checked_add(dx),
+                cz.checked_add(dz),
+            ) else {
+                continue;
+            };
             let coords = [
-                (cx - dx, sy, cz - dz),
+                (lx, sy, lz),
                 (cx, sy, cz),
-                (cx + dx, sy, cz + dz),
-                (cx - dx, sy - 1, cz - dz),
-                (cx, sy - 1, cz),
-                (cx + dx, sy - 1, cz + dz),
-                (cx, sy - 2, cz),
+                (rx, sy, rz),
+                (lx, sy1, lz),
+                (cx, sy1, cz),
+                (rx, sy1, rz),
+                (cx, sy2, cz),
             ];
             let skulls_ok = is_skull(get_block_key(coords[0].0, coords[0].1, coords[0].2))
                 && is_skull(get_block_key(coords[1].0, coords[1].1, coords[1].2))

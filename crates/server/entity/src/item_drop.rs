@@ -41,11 +41,15 @@ pub fn block_survival_drop(block_key: &str) -> Option<(u32, u8)> {
         "minecraft:air" | "minecraft:cave_air" | "minecraft:void_air" | "minecraft:water"
         | "minecraft:lava" | "minecraft:bedrock" | "minecraft:glass" => None,
         "minecraft:stone" => Some((item_id::COBBLESTONE, 1)),
+        "minecraft:deepslate" => Some((item_id::COBBLED_DEEPSLATE, 1)),
         "minecraft:grass_block" => Some((item_id::DIRT, 1)),
         "minecraft:coal_ore" | "minecraft:deepslate_coal_ore" => Some((item_id::COAL, 1)),
         "minecraft:iron_ore" | "minecraft:deepslate_iron_ore" => Some((item_id::RAW_IRON, 1)),
-        "minecraft:gold_ore" | "minecraft:deepslate_gold_ore" => Some((item_id::GOLD_INGOT, 1)),
+        "minecraft:copper_ore" | "minecraft:deepslate_copper_ore" => Some((item_id::RAW_COPPER, 2)),
+        "minecraft:gold_ore" | "minecraft:deepslate_gold_ore" => Some((item_id::RAW_GOLD, 1)),
         "minecraft:diamond_ore" | "minecraft:deepslate_diamond_ore" => Some((item_id::DIAMOND, 1)),
+        "minecraft:emerald_ore" | "minecraft:deepslate_emerald_ore" => Some((item_id::EMERALD, 1)),
+        "minecraft:lapis_ore" | "minecraft:deepslate_lapis_ore" => Some((item_id::LAPIS_LAZULI, 4)),
         "minecraft:redstone_ore" | "minecraft:deepslate_redstone_ore" => {
             Some((item_id::REDSTONE, 4))
         }

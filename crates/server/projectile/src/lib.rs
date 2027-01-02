@@ -2,6 +2,16 @@
 
 use uuid::Uuid;
 
+#[inline]
+fn finite_f32(v: f32) -> f32 {
+    if v.is_finite() { v } else { 0.0 }
+}
+
+#[inline]
+fn is_finite_vec3(v: [f64; 3]) -> bool {
+    v[0].is_finite() && v[1].is_finite() && v[2].is_finite()
+}
+
 /// Active 3D arrow projectile flying through the Overworld (`minecraft:arrow`).
 #[derive(Debug, Clone)]
 pub struct WorldArrow {
@@ -45,8 +55,8 @@ impl WorldThrownPotion {
         is_lingering: bool,
         potion_id: u8,
     ) -> Self {
-        let yaw_rad = f64::from(yaw_deg).to_radians();
-        let pitch_rad = f64::from(pitch_deg.clamp(-89.9, 89.9)).to_radians();
+        let yaw_rad = f64::from(finite_f32(yaw_deg)).to_radians();
+        let pitch_rad = f64::from(finite_f32(pitch_deg).clamp(-89.9, 89.9)).to_radians();
         let cp = pitch_rad.cos();
         let dir = [
             -yaw_rad.sin() * cp,
@@ -126,7 +136,7 @@ impl WorldAreaEffectCloud {
 
     /// Advances cloud lifetime by 1 tick (`50 ms`); returns `true` when this tick can apply effects.
     pub fn step_tick(&mut self) -> bool {
-        self.ticks_alive += 1;
+        self.ticks_alive = self.ticks_alive.saturating_add(1);
         // Shrinks smoothly over 600 ticks (Vanilla radiusPerTick = -3.0 / 600.0 = -0.005)
         self.radius = (self.radius - 0.005).max(0.0);
         self.ticks_alive > self.wait_ticks && self.ticks_alive % 5 == 0
@@ -137,7 +147,9 @@ impl WorldAreaEffectCloud {
     }
 
     pub fn is_expired(&self) -> bool {
-        self.ticks_alive >= self.max_duration_ticks || self.radius < self.min_radius
+        self.ticks_alive >= self.max_duration_ticks
+            || !self.radius.is_finite()
+            || self.radius < self.min_radius
     }
 }
 
@@ -166,6 +178,8 @@ impl WorldArrow {
         pitch_deg: f32,
         power_level: u8,
     ) -> Self {
+        let yaw_deg = finite_f32(yaw_deg);
+        let pitch_deg = finite_f32(pitch_deg);
         let yaw_rad = f64::from(yaw_deg).to_radians();
         let pitch_rad = f64::from(pitch_deg).to_radians();
         let cp = pitch_rad.cos();
@@ -177,7 +191,7 @@ impl WorldArrow {
             eye_pos[2] + dir[2] * 0.45,
         ];
         let damage = if power_level > 0 {
-            Self::BASE_DAMAGE * (1.0 + 0.25 * f32::from(power_level + 1))
+            Self::BASE_DAMAGE * (1.0 + 0.25 * (f32::from(power_level) + 1.0))
         } else {
             Self::BASE_DAMAGE
         };
@@ -210,10 +224,10 @@ impl WorldArrow {
         self.velocity[0] *= 0.99;
         self.velocity[1] = self.velocity[1] * 0.99 - 0.05;
         self.velocity[2] *= 0.99;
-        let horiz = (self.velocity[0] * self.velocity[0] + self.velocity[2] * self.velocity[2])
-            .sqrt()
-            .max(1e-6);
-        self.pitch_deg = (-self.velocity[1].atan2(horiz).to_degrees()) as f32;
+        let horiz = self.velocity[0].hypot(self.velocity[2]);
+        if horiz.is_finite() && self.velocity[1].is_finite() {
+            self.pitch_deg = (-self.velocity[1].atan2(horiz.max(1e-6)).to_degrees()) as f32;
+        }
         self.ticks_alive = self.ticks_alive.saturating_add(1);
     }
 
@@ -223,6 +237,16 @@ impl WorldArrow {
 
     /// Checks swept segment `[prev_position -> position]` against an expanded entity AABB.
     pub fn intersects_target(&self, feet_pos: [f64; 3], half_w: f64, height: f64) -> bool {
+        if !is_finite_vec3(self.prev_position)
+            || !is_finite_vec3(self.position)
+            || !is_finite_vec3(feet_pos)
+            || !half_w.is_finite()
+            || !height.is_finite()
+            || half_w < 0.0
+            || height < 0.0
+        {
+            return false;
+        }
         let pad = 0.25;
         let min_b = [
             feet_pos[0] - half_w - pad,
@@ -293,6 +317,8 @@ impl WorldFishingHook {
         pitch_deg: f32,
         bite_ticks: i32,
     ) -> Self {
+        let yaw_deg = finite_f32(yaw_deg);
+        let pitch_deg = finite_f32(pitch_deg);
         let yaw_r = f64::from(yaw_deg).to_radians();
         let pitch_r = f64::from(pitch_deg).to_radians();
         let dir = [
@@ -326,11 +352,15 @@ impl WorldFishingHook {
     /// Advances the fishing bobber one tick (`50 ms`). Returns `true` if `DATA_BITING` toggled.
     pub fn step_tick(&mut self, is_water: impl Fn(i32, i32, i32) -> bool) -> bool {
         self.ticks_alive = self.ticks_alive.saturating_add(1);
+        if !is_finite_vec3(self.position) || !is_finite_vec3(self.velocity) {
+            return false;
+        }
         let was_biting = self.is_biting();
         let bx = self.position[0].floor() as i32;
         let by = self.position[1].floor() as i32;
+        let by_below = by.saturating_sub(1);
         let bz = self.position[2].floor() as i32;
-        let now_water = is_water(bx, by, bz) || is_water(bx, by - 1, bz);
+        let now_water = is_water(bx, by, bz) || (by_below != by && is_water(bx, by_below, bz));
         if now_water {
             self.in_water = true;
             self.velocity[0] *= 0.6;
@@ -339,7 +369,7 @@ impl WorldFishingHook {
             let target_y = if is_water(bx, by, bz) {
                 f64::from(by) + 0.85
             } else {
-                f64::from(by - 1) + 0.85
+                f64::from(by_below) + 0.85
             };
             self.velocity[1] = (target_y - self.position[1]).clamp(-0.12, 0.12);
             self.position[0] += self.velocity[0];
@@ -351,10 +381,15 @@ impl WorldFishingHook {
                     // Splash dip impulse on fish bite
                     self.position[1] -= 0.18;
                 }
-            } else if self.bite_countdown > -40 {
+            } else {
                 self.bite_countdown -= 1;
+                if self.bite_countdown <= -40 {
+                    // Bite window (2s) expired; clear biting and schedule next bite.
+                    self.bite_countdown = 120;
+                }
             }
         } else {
+            self.in_water = false;
             self.velocity[1] -= 0.04;
             self.velocity[0] *= 0.94;
             self.velocity[2] *= 0.94;
@@ -457,15 +492,21 @@ impl WorldFireball {
         let dx = target[0] - origin[0];
         let dy = target[1] - origin[1];
         let dz = target[2] - origin[2];
-        let len = (dx * dx + dy * dy + dz * dz).sqrt().max(1e-5);
+        let len = dx.hypot(dy).hypot(dz);
         let spd = kind.speed();
+        let velocity = if len.is_finite() {
+            let len = len.max(1e-5);
+            [(dx / len) * spd, (dy / len) * spd, (dz / len) * spd]
+        } else {
+            [0.0, 0.0, 0.0]
+        };
         Self {
             entity_id,
             uuid: Uuid::new_v4(),
             shooter_entity_id,
             kind,
             position: origin,
-            velocity: [(dx / len) * spd, (dy / len) * spd, (dz / len) * spd],
+            velocity,
             ticks_alive: 0,
         }
     }
@@ -482,6 +523,9 @@ impl WorldFireball {
     }
 
     pub fn intersects_point(&self, target: [f64; 3], radius: f64) -> bool {
+        if !radius.is_finite() || radius < 0.0 {
+            return false;
+        }
         let dx = self.position[0] - target[0];
         let dy = self.position[1] - target[1];
         let dz = self.position[2] - target[2];
@@ -521,6 +565,9 @@ impl WorldEyeOfEnder {
         let dx = self.target[0] - self.position[0];
         let dz = self.target[2] - self.position[2];
         let horiz = dx.hypot(dz);
+        if !horiz.is_finite() || !self.position[1].is_finite() || !self.target[1].is_finite() {
+            return self.ticks_alive >= Self::MAX_LIFETIME_TICKS;
+        }
         if horiz > 1.0 {
             let step = horiz.min(0.45);
             self.position[0] += (dx / horiz) * step;
@@ -559,8 +606,8 @@ impl WorldEnderPearl {
         yaw_deg: f32,
         pitch_deg: f32,
     ) -> Self {
-        let yaw_r = f64::from(yaw_deg).to_radians();
-        let pitch_r = f64::from(pitch_deg.clamp(-89.0, 89.0)).to_radians();
+        let yaw_r = f64::from(finite_f32(yaw_deg)).to_radians();
+        let pitch_r = f64::from(finite_f32(pitch_deg).clamp(-89.0, 89.0)).to_radians();
         let cp = pitch_r.cos();
         let dir = [-yaw_r.sin() * cp, -pitch_r.sin(), yaw_r.cos() * cp];
         let speed = 1.35;
@@ -624,7 +671,11 @@ impl WorldShulkerBullet {
         let dx = target_pos[0] - self.position[0];
         let dy = (target_pos[1] + 1.0) - self.position[1];
         let dz = target_pos[2] - self.position[2];
-        let dist = (dx * dx + dy * dy + dz * dz).sqrt().max(1e-4);
+        let dist = dx.hypot(dy).hypot(dz);
+        if !dist.is_finite() {
+            return false;
+        }
+        let dist = dist.max(1e-4);
         let speed = 0.24;
         self.velocity[0] = self.velocity[0] * 0.72 + (dx / dist) * speed * 0.28;
         self.velocity[1] = self.velocity[1] * 0.72 + (dy / dist) * speed * 0.28;
@@ -668,8 +719,8 @@ impl WorldThrownTrident {
         loyalty_level: u8,
         channeling: bool,
     ) -> Self {
-        let yaw = yaw_deg.to_radians() as f64;
-        let pitch = pitch_deg.to_radians() as f64;
+        let yaw = f64::from(finite_f32(yaw_deg)).to_radians();
+        let pitch = f64::from(finite_f32(pitch_deg)).to_radians();
         let speed = 2.5;
         Self {
             entity_id,
@@ -691,8 +742,8 @@ impl WorldThrownTrident {
 
     /// Computes Riptide launch velocity impulse (`level = 1..=3`) when thrown in water or rain.
     pub fn riptide_impulse(yaw_deg: f32, pitch_deg: f32, level: u8) -> [f64; 3] {
-        let yaw = yaw_deg.to_radians() as f64;
-        let pitch = pitch_deg.to_radians() as f64;
+        let yaw = f64::from(finite_f32(yaw_deg)).to_radians();
+        let pitch = f64::from(finite_f32(pitch_deg)).to_radians();
         let mult = 1.0 + 0.5 * f64::from(level.clamp(1, 3));
         [
             -yaw.sin() * pitch.cos() * mult,
@@ -708,7 +759,10 @@ impl WorldThrownTrident {
             let dx = owner_pos[0] - self.position[0];
             let dy = owner_pos[1] + 1.0 - self.position[1];
             let dz = owner_pos[2] - self.position[2];
-            let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+            let dist = dx.hypot(dy).hypot(dz);
+            if !dist.is_finite() {
+                return false;
+            }
             if dist <= 1.25 {
                 return true;
             }
@@ -722,10 +776,12 @@ impl WorldThrownTrident {
             self.position[0] += self.velocity[0];
             self.position[1] += self.velocity[1];
             self.position[2] += self.velocity[2];
-            self.velocity[1] -= 0.05;
-            if self.ticks_alive >= 60 && self.loyalty_level > 0 {
-                self.returning = true;
-            }
+            self.velocity[0] *= 0.99;
+            self.velocity[1] = self.velocity[1] * 0.99 - 0.05;
+            self.velocity[2] *= 0.99;
+        }
+        if self.ticks_alive >= 60 && self.loyalty_level > 0 {
+            self.returning = true;
         }
         false
     }
@@ -757,8 +813,8 @@ impl WorldWindCharge {
         pitch_deg: f32,
         is_breeze: bool,
     ) -> Self {
-        let yaw = f64::from(yaw_deg).to_radians();
-        let pitch = f64::from(pitch_deg.clamp(-89.9, 89.9)).to_radians();
+        let yaw = f64::from(finite_f32(yaw_deg)).to_radians();
+        let pitch = f64::from(finite_f32(pitch_deg).clamp(-89.9, 89.9)).to_radians();
         let speed = if is_breeze { 0.9 } else { 1.5 };
         Self {
             entity_id,
@@ -785,19 +841,25 @@ impl WorldWindCharge {
         let dx = target[0] - origin[0];
         let dy = target[1] - origin[1];
         let dz = target[2] - origin[2];
-        let dist = (dx * dx + dy * dy + dz * dz).sqrt().max(1e-4);
+        let dist = dx.hypot(dy).hypot(dz);
         let speed = if is_breeze { 0.9 } else { 1.5 };
+        let velocity = if dist.is_finite() {
+            let dist = dist.max(1e-4);
+            [
+                (dx / dist) * speed,
+                (dy / dist) * speed,
+                (dz / dist) * speed,
+            ]
+        } else {
+            [0.0, 0.0, 0.0]
+        };
         Self {
             entity_id,
             uuid: Uuid::new_v4(),
             shooter_entity_id,
             is_breeze,
             position: origin,
-            velocity: [
-                (dx / dist) * speed,
-                (dy / dist) * speed,
-                (dz / dist) * speed,
-            ],
+            velocity,
             ticks_alive: 0,
         }
     }
@@ -831,9 +893,9 @@ impl WorldWindCharge {
         let dx = entity_pos[0] - self.position[0];
         let dy = entity_pos[1] - self.position[1];
         let dz = entity_pos[2] - self.position[2];
-        let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+        let dist = dx.hypot(dy).hypot(dz);
         let radius = self.burst_radius();
-        if dist > radius {
+        if !dist.is_finite() || dist > radius {
             return None;
         }
         let strength = if self.is_breeze { 1.0 } else { 1.2 } * (1.0 - dist / (radius + 0.5));
@@ -948,5 +1010,88 @@ mod tests {
         assert!(!WorldWindCharge::can_toggle_redstone_block(
             "minecraft:iron_door"
         ));
+    }
+
+    #[test]
+    fn projectile_safety_and_parity_fixes_work() {
+        // Power level u8::MAX must not overflow
+        let max_pow = WorldArrow::from_aim_with_power(
+            1,
+            2,
+            [0.0, 64.0, 0.0],
+            f32::NAN,
+            f32::INFINITY,
+            u8::MAX,
+        );
+        assert!(max_pow.damage.is_finite() && max_pow.position.iter().all(|v| v.is_finite()));
+
+        // Arrow AABB intersection rejects NaN and negative dims
+        assert!(!max_pow.intersects_target([f64::NAN, 64.0, 0.0], 0.5, 1.8));
+        assert!(!max_pow.intersects_target([0.0, 64.0, 0.0], -1.0, 1.8));
+
+        // Thrown potion / pearl / wind charge sanitize NaN angles
+        let pot = WorldThrownPotion::from_aim(2, 1, [0.0, 64.0, 0.0], f32::NAN, f32::NAN, false, 1);
+        assert!(pot.velocity.iter().all(|v| v.is_finite()));
+        let pearl = WorldEnderPearl::from_aim(3, 1, [0.0, 64.0, 0.0], f32::INFINITY, f32::NAN);
+        assert!(pearl.velocity.iter().all(|v| v.is_finite()));
+        let wc =
+            WorldWindCharge::from_direction(4, 1, [0.0, 64.0, 0.0], [f64::NAN, 64.0, 0.0], false);
+        assert_eq!(wc.velocity, [0.0, 0.0, 0.0]);
+        assert!(wc.burst_knockback([f64::NAN, 64.0, 0.0]).is_none());
+
+        // AreaEffectCloud expires cleanly when radius is NaN
+        let mut cloud = WorldAreaEffectCloud::new(5, [0.0, 64.0, 0.0], 1, 0);
+        cloud.radius = f32::NAN;
+        assert!(cloud.is_expired());
+
+        // Fireball rejects negative radius and non-finite targets
+        let fb = WorldFireball::toward_target(
+            6,
+            1,
+            FireballKind::GhastFireball,
+            [0.0, 64.0, 0.0],
+            [f64::NAN, 64.0, 0.0],
+        );
+        assert_eq!(fb.velocity, [0.0, 0.0, 0.0]);
+        assert!(!fb.intersects_point([0.0, 64.0, 0.0], -5.0));
+
+        // Shulker bullet rejects NaN target without poisoning position
+        let mut bullet = WorldShulkerBullet::new(7, 1, [0.0, 64.0, 0.0]);
+        assert!(!bullet.step_homing([f64::NAN, 64.0, 0.0]));
+        assert!(bullet.position.iter().all(|v| v.is_finite()));
+
+        // Fishing hook clears biting after 40-tick bite window & exits water cleanly & handles i32::MIN
+        let mut hook = WorldFishingHook::from_cast(8, 1, [0.0, 64.8, 0.0], 0.0, 0.0, 10);
+        let mut saw_bite = false;
+        let mut saw_expire = false;
+        for _ in 0..55 {
+            if hook.step_tick(|_, y, _| y == 64) {
+                if hook.is_biting() {
+                    saw_bite = true;
+                } else if saw_bite {
+                    saw_expire = true;
+                }
+            }
+        }
+        assert!(saw_bite && saw_expire && !hook.is_biting());
+        hook.step_tick(|_, _, _| false);
+        assert!(!hook.in_water);
+        hook.position[1] = f64::from(i32::MIN);
+        let _ = hook.step_tick(|_, _, _| false);
+
+        // Stuck Loyalty trident still transitions to returning after 60 ticks and applies air drag in flight
+        let mut stuck_trident =
+            WorldThrownTrident::from_aim(9, 1, [0.0, 64.0, 10.0], 0.0, 0.0, 3, false);
+        stuck_trident.stuck = true;
+        for _ in 0..60 {
+            let _ = stuck_trident.step_with_owner([0.0, 64.0, 0.0]);
+        }
+        assert!(stuck_trident.returning);
+        assert!(!stuck_trident.step_with_owner([f64::NAN, 64.0, 0.0]));
+
+        let mut flying = WorldThrownTrident::from_aim(10, 1, [0.0, 64.0, 0.0], 0.0, 0.0, 0, false);
+        let v0 = flying.velocity[2];
+        let _ = flying.step_with_owner([0.0, 64.0, 0.0]);
+        assert!(flying.velocity[2] < v0);
     }
 }

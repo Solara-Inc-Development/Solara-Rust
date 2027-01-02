@@ -40,13 +40,31 @@ impl Default for PlayerVitals {
 }
 
 pub const fn xp_needed_for_next_level(level: i32) -> i32 {
-    if level < 16 {
-        2 * level + 7
-    } else if level < 31 {
-        5 * level - 38
+    let lvl = if level < 0 { 0 } else { level };
+    if lvl < 16 {
+        2 * lvl + 7
+    } else if lvl < 31 {
+        5 * lvl - 38
     } else {
-        9 * level - 158
+        let n = lvl.saturating_mul(9).saturating_sub(158);
+        if n < 1 { 1 } else { n }
     }
+}
+
+/// Closed-form Vanilla cumulative XP required to reach `level`, computed in `i128` (`O(1)`, no overflow).
+fn total_xp_for_level(level: i32) -> i32 {
+    if level <= 0 {
+        return 0;
+    }
+    let l = i128::from(level);
+    let total = if level <= 16 {
+        l * l + 6 * l
+    } else if level <= 31 {
+        (5 * l * l - 81 * l + 720) / 2
+    } else {
+        (9 * l * l - 325 * l + 4440) / 2
+    };
+    total.clamp(0, i128::from(i32::MAX)) as i32
 }
 
 impl PlayerVitals {
@@ -72,7 +90,7 @@ impl PlayerVitals {
     }
 
     pub fn is_dead(&self) -> bool {
-        self.health <= 0.0
+        !self.health.is_finite() || self.health <= 0.0
     }
 
     pub fn respawn_reset(&mut self, spawn_y: f64) {
@@ -84,7 +102,7 @@ impl PlayerVitals {
     }
 
     pub fn heal_amount(&mut self, hp: f32) -> bool {
-        if self.is_dead() || hp <= 0.0 || self.health >= self.max_health {
+        if self.is_dead() || !hp.is_finite() || hp <= 0.0 || self.health >= self.max_health {
             return false;
         }
         let before = self.health;
@@ -102,8 +120,18 @@ impl PlayerVitals {
         if self.is_dead() || self.food >= MAX_FOOD {
             return false;
         }
-        self.food = (self.food + food_points).clamp(0, MAX_FOOD);
-        self.saturation = (self.saturation + saturation_bonus).min(self.food as f32);
+        let bonus = if saturation_bonus.is_finite() {
+            saturation_bonus.max(0.0)
+        } else {
+            0.0
+        };
+        let cur_sat = if self.saturation.is_finite() {
+            self.saturation.max(0.0)
+        } else {
+            0.0
+        };
+        self.food = self.food.saturating_add(food_points).clamp(0, MAX_FOOD);
+        self.saturation = (cur_sat + bonus).min(self.food as f32);
         true
     }
 
@@ -124,14 +152,21 @@ impl PlayerVitals {
         armor_points: u8,
         epf: u8,
     ) -> f32 {
-        if amount <= 0.0 || self.hurt_invuln_ticks > 0 || self.is_dead() {
+        if !amount.is_finite() || amount <= 0.0 || self.hurt_invuln_ticks > 0 || self.is_dead() {
             return 0.0;
         }
         let armor_red = (f32::from(armor_points.min(20)) * 0.04).clamp(0.0, 0.80);
         let epf_red = (f32::from(epf.min(20)) * 0.04).clamp(0.0, 0.80);
-        let mitigated = (amount * (1.0 - armor_red) * (1.0 - epf_red)).max(0.25);
-        let abs_used = mitigated.min(self.absorption.max(0.0));
-        self.absorption = (self.absorption - abs_used).max(0.0);
+        let mitigated = (amount * (1.0 - armor_red) * (1.0 - epf_red))
+            .max(0.25)
+            .min(amount);
+        let cur_abs = if self.absorption.is_finite() {
+            self.absorption.max(0.0)
+        } else {
+            0.0
+        };
+        let abs_used = mitigated.min(cur_abs);
+        self.absorption = (cur_abs - abs_used).max(0.0);
         let rem = mitigated - abs_used;
         let dealt = rem.min(self.health);
         self.health = (self.health - rem).max(0.0);
@@ -148,13 +183,13 @@ impl PlayerVitals {
             return false;
         }
         self.xp_level -= levels;
-        let mut total = 0i32;
-        for lvl in 0..self.xp_level {
-            total = total.saturating_add(xp_needed_for_next_level(lvl));
-        }
-        let cur_bar = ((self.xp_progress.clamp(0.0, 0.999))
-            * (xp_needed_for_next_level(self.xp_level) as f32))
-            .floor() as i32;
+        let total = total_xp_for_level(self.xp_level);
+        let prog = if self.xp_progress.is_finite() {
+            self.xp_progress.clamp(0.0, 0.999)
+        } else {
+            0.0
+        };
+        let cur_bar = (prog * (xp_needed_for_next_level(self.xp_level) as f32)).floor() as i32;
         self.total_xp = total.saturating_add(cur_bar);
         true
     }
@@ -167,7 +202,7 @@ impl PlayerVitals {
         }
         let prev_level = self.xp_level;
         self.total_xp = self.total_xp.saturating_add(amount);
-        let mut rem = self.total_xp;
+        let mut rem = self.total_xp.max(0);
         let mut lvl = 0i32;
         loop {
             let need = xp_needed_for_next_level(lvl).max(1);
@@ -207,6 +242,16 @@ impl PlayerVitals {
         jump_boost_reduction: f32,
         slow_falling: bool,
     ) -> f32 {
+        if !new_y.is_finite() {
+            self.fall_distance = 0.0;
+            return 0.0;
+        }
+        if !self.last_y.is_finite() {
+            self.last_y = new_y;
+        }
+        if !self.fall_distance.is_finite() {
+            self.fall_distance = 0.0;
+        }
         let dy = new_y - self.last_y;
         self.last_y = new_y;
 
@@ -220,7 +265,12 @@ impl PlayerVitals {
         }
 
         if on_ground {
-            let dist = (self.fall_distance - jump_boost_reduction.max(0.0)).max(0.0);
+            let jb = if jump_boost_reduction.is_finite() {
+                jump_boost_reduction.max(0.0)
+            } else {
+                0.0
+            };
+            let dist = (self.fall_distance - jb).max(0.0);
             self.fall_distance = 0.0;
             if dist > 3.25 {
                 let raw_dmg = (dist - 3.0).ceil();
@@ -236,8 +286,11 @@ impl PlayerVitals {
     /// Accumulates Vanilla hunger exhaustion (`4.0` exhaustion drains `1.0` saturation or `1` food).
     /// Returns `true` if `food` or `saturation` changed and should be synced via `SET_HEALTH`.
     pub fn add_exhaustion(&mut self, amount: f32) -> bool {
-        if amount <= 0.0 || self.is_dead() {
+        if !amount.is_finite() || amount <= 0.0 || self.is_dead() {
             return false;
+        }
+        if !self.exhaustion.is_finite() {
+            self.exhaustion = 0.0;
         }
         self.exhaustion = (self.exhaustion + amount).min(40.0);
         let mut changed = false;
@@ -254,17 +307,26 @@ impl PlayerVitals {
         changed
     }
 
-    /// Advances invulnerability timer and natural survival health regeneration (`food >= 18`).
+    /// Advances invulnerability timer and natural survival health regeneration
+    /// (Vanilla fast saturation regen at `food == 20` every `10` ticks, slow regen at `food >= 18` every `80` ticks).
     /// Returns `true` if health/food changed and should be synced via `SetHealth`.
     pub fn tick_natural(&mut self, tick_number: u64) -> bool {
         if self.hurt_invuln_ticks > 0 {
             self.hurt_invuln_ticks -= 1;
         }
-        if !self.is_dead()
-            && self.food >= 18
-            && self.health < self.max_health
-            && tick_number.is_multiple_of(80)
-        {
+        if !self.saturation.is_finite() {
+            self.saturation = 0.0;
+        }
+        if self.is_dead() || self.health >= self.max_health {
+            return false;
+        }
+        if self.food >= MAX_FOOD && self.saturation > 0.0 && tick_number.is_multiple_of(10) {
+            let boost = self.saturation.min(6.0);
+            self.health = (self.health + boost / 6.0).min(self.max_health);
+            self.add_exhaustion(boost);
+            return true;
+        }
+        if self.food >= 18 && tick_number.is_multiple_of(80) {
             self.health = (self.health + 1.0).min(self.max_health);
             if self.saturation > 0.0 {
                 self.saturation = (self.saturation - 1.0).max(0.0);
@@ -305,6 +367,7 @@ impl PlayerVitals {
         // 1. Air supply & drowning
         let prev_air = self.air_supply;
         if head_in_water {
+            self.fall_distance = 0.0;
             self.air_supply -= 1;
             if self.air_supply <= -20 {
                 self.air_supply = 0;

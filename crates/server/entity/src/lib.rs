@@ -401,4 +401,202 @@ mod tests {
         assert!(spec_for_key("minecraft:copper_golem").is_some());
         assert!(spec_for_key("minecraft:happy_ghast").is_some());
     }
+
+    #[test]
+    fn entity_safety_nan_inf_and_overflow_guards_work() {
+        // Knockback handles NaN/Inf and extreme finite coordinates cleanly
+        let (kb_nan, yaw_nan) = compute_melee_knockback([f64::NAN, 0.0, 0.0], [1.0, 0.0, 0.0], 0.5);
+        assert!(kb_nan.iter().all(|v| v.is_finite()) && yaw_nan.is_finite());
+        let (kb_inf_s, _) =
+            compute_melee_knockback([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], f64::INFINITY);
+        assert_eq!(kb_inf_s[0], 0.0);
+        let (kb_big, _) = compute_melee_knockback([0.0, 0.0, 0.0], [1e200, 0.0, 0.0], 0.5);
+        assert!((kb_big[0] - 0.5).abs() < 1e-6);
+
+        // Vitals reject NaN/Inf damage, healing, exhaustion, fall Y, and saturation
+        let mut v = PlayerVitals::new_full(64.0);
+        v.health = 10.0;
+        assert!(!v.heal_amount(f32::NAN));
+        assert!(!v.heal_amount(f32::INFINITY));
+        assert_eq!(v.health, 10.0);
+        assert_eq!(v.apply_damage(f32::NAN), 0.0);
+        assert_eq!(v.apply_damage(f32::INFINITY), 0.0);
+        assert_eq!(v.health, 10.0);
+        assert!(!v.add_exhaustion(f32::NAN));
+        assert_eq!(v.exhaustion, 0.0);
+        assert_eq!(v.update_movement(f64::NAN, true, true), 0.0);
+        assert_eq!(v.last_y, 64.0);
+        // Tiny sub-0.25 damage is never inflated above incoming damage
+        assert!((v.apply_damage(0.1) - 0.1).abs() < 1e-6);
+        v.hurt_invuln_ticks = 0;
+        v.food = 10;
+        v.saturation = 0.0;
+        assert!(v.eat_food(i32::MAX, f32::NAN));
+        assert_eq!(v.food, MAX_FOOD);
+        assert_eq!(v.saturation, 0.0);
+
+        // O(1) level deduction matches exact cumulative XP across all 3 brackets
+        let mut v_xp = PlayerVitals::new_full(64.0);
+        v_xp.add_experience(2_000);
+        let orig_lvl = v_xp.xp_level;
+        assert!(orig_lvl > 32);
+        assert!(v_xp.deduct_levels(1));
+        assert_eq!(v_xp.xp_level, orig_lvl - 1);
+        v_xp.xp_level = 50_000;
+        v_xp.xp_progress = f32::NAN;
+        assert!(v_xp.deduct_levels(10));
+        assert_eq!(v_xp.xp_level, 49_990);
+        assert!(vitals::xp_needed_for_next_level(i32::MAX) > 0);
+        assert_eq!(vitals::xp_needed_for_next_level(-5), 7);
+
+        // XP orb ignores NaN target positions
+        let mut orb = WorldXpOrb::new(100, [1.0, 64.0, 0.0], 5, 0);
+        assert!(!orb.step_toward_player([f64::NAN, 64.0, 0.0]));
+        assert!(orb.position.iter().all(|c| c.is_finite()));
+
+        // Dragon ignores NaN/Inf damage and NaN targets
+        let mut fight = EnderDragonFight::new(50_100, vec![]);
+        assert_eq!(fight.damage_dragon(f32::NAN, false), None);
+        assert_eq!(fight.damage_dragon(f32::INFINITY, false), None);
+        assert_eq!(fight.health, DRAGON_MAX_HEALTH);
+        fight.phase = DragonPhase::Strafing;
+        let d_out = fight.step_tick(1, &[(1, [f64::NAN, 64.0, 0.0])]);
+        assert!(!d_out.moved);
+        assert!(fight.position.iter().all(|c| c.is_finite()));
+
+        // Mob handles i32::MIN entity_id, negative entity_id AI math, NaN target/leash, and extreme wither coords
+        let mut horse = WorldMob::new(i32::MIN, MobKind::Horse, [0.0, 64.0, 0.0]);
+        assert!((0..7).contains(&horse.horse_variant));
+        assert!(
+            !horse.step_ai(10, Some([f64::NAN, 64.0, 0.0]), |_, _| i32::MAX)
+                || horse.position.iter().all(|c| c.is_finite())
+        );
+        horse.leash_holder_eid = Some(1);
+        assert_eq!(horse.step_leash_pull([f64::NAN, 64.0, 0.0]), (false, false));
+        assert!(horse.leash_holder_eid.is_some());
+        assert_eq!(
+            check_wither_summon_pattern((i32::MIN, i32::MIN, 0), |_, _, _| "minecraft:soul_sand"),
+            None
+        );
+
+        // Mace smash rejects NaN/Inf fall distance and base damage
+        let mace_nan = compute_mace_smash_damage(f32::NAN, f32::NAN, 5, 4, 3);
+        assert!(!mace_nan.is_smash && mace_nan.total_damage == 0.0);
+        let mace_inf = compute_mace_smash_damage(6.0, f32::INFINITY, 5, 0, 0);
+        assert!(!mace_inf.is_smash && mace_inf.total_damage == 6.0);
+
+        // Breeze ignores NaN target coordinates
+        let mut breeze = BreezeBrain::default();
+        let b_out = breeze.tick([0.0, 0.0, 0.0], &[(1, [f64::NAN, 0.0, 0.0])]);
+        assert!(b_out.jump_impulse.is_none() && b_out.fire_wind_charge_at.is_none());
+
+        // Raid progress clamps NaN to 0.0
+        let mut raid = ActiveRaid::new((0, 64, 0), 1, uuid::Uuid::new_v4());
+        raid.status = RaidStatus::Ongoing;
+        assert_eq!(raid.progress_from_remaining_hp(f32::NAN), 0.0);
+        raid.wave_total_hp = f32::NAN;
+        assert_eq!(raid.progress_from_remaining_hp(10.0), 0.0);
+    }
+
+    #[test]
+    fn survival_parity_fixes_bogged_ores_fast_regen_rails_villagers_and_warden() {
+        use solara_data::{VillagerProfession, VillagerType};
+        use uuid::Uuid;
+
+        // 1. Bogged stays sheared after tick_life_timers (no infinite mushroom exploit)
+        let mut bogged = WorldMob::new(500, MobKind::Bogged, [0.0, 64.0, 0.0]);
+        assert_eq!(bogged.try_shear(1), Some(2));
+        for _ in 0..5 {
+            assert!(!bogged.tick_life_timers());
+        }
+        assert!(bogged.sheared);
+        assert_eq!(bogged.try_shear(2), None);
+
+        // 2. Ore drops match modern Vanilla raw ore smelting pipeline
+        assert_eq!(
+            block_survival_drop("minecraft:gold_ore"),
+            Some((item_id::RAW_GOLD, 1))
+        );
+        assert_eq!(
+            block_survival_drop("minecraft:deepslate_gold_ore"),
+            Some((item_id::RAW_GOLD, 1))
+        );
+        assert_eq!(
+            block_survival_drop("minecraft:copper_ore"),
+            Some((item_id::RAW_COPPER, 2))
+        );
+        assert_eq!(
+            block_survival_drop("minecraft:emerald_ore"),
+            Some((item_id::EMERALD, 1))
+        );
+        assert_eq!(
+            block_survival_drop("minecraft:lapis_ore"),
+            Some((item_id::LAPIS_LAZULI, 4))
+        );
+        assert_eq!(
+            block_survival_drop("minecraft:deepslate"),
+            Some((item_id::COBBLED_DEEPSLATE, 1))
+        );
+
+        // 3. Fast saturation regen heals every 10 ticks at full food; water head resets fall distance
+        let mut v = PlayerVitals::new_full(80.0);
+        v.health = 10.0;
+        v.food = MAX_FOOD;
+        v.saturation = 12.0;
+        assert!(v.tick_natural(10));
+        assert!((v.health - 11.0).abs() < 1e-4);
+        assert!(v.saturation < 12.0);
+        v.fall_distance = 15.0;
+        let _ = v.tick_fluids(true, true, false, false, 0, true);
+        assert_eq!(v.fall_distance, 0.0);
+
+        // 4. Minecart curves redirect velocity onto the exit axis instead of derailing
+        let mut cart = WorldVehicle::new(901, VehicleKind::Minecart, [0.9, 64.0625, 0.5], 0.0);
+        cart.velocity = [-0.3, 0.0, 0.0];
+        let rail_fn = |x: i32, y: i32, z: i32| {
+            (x == 0 && y == 64 && z == 0).then_some(("rail", "north_east", false))
+        };
+        for _ in 0..4 {
+            cart.step_physics(|_, _, _| false, |_, _, _| false, rail_fn);
+        }
+        assert!(
+            cart.velocity[2] < 0.0,
+            "expected cart to turn north (-Z): {:?}",
+            cart.velocity
+        );
+        assert!(
+            cart.position[2] < 0.0,
+            "expected cart to exit north edge: {:?}",
+            cart.position
+        );
+
+        // 5. Villager recompute_special_price is idempotent, Hero I is 30%, restock updates demand,
+        //    and out-of-stock trades cannot farm XP/gossip
+        let mut trade = MerchantTrade::simple(item_id::WHEAT, 20, item_id::EMERALD, 1, 12, 2);
+        trade.recompute_special_price(20, Some(1));
+        let first_diff = trade.special_price_diff;
+        trade.recompute_special_price(20, Some(1));
+        assert_eq!(trade.special_price_diff, first_diff);
+        assert_eq!(first_diff, -8); // 20 - 2 (rep) - 6 (Hero I 30%) = 12 => diff -8
+
+        let pid = Uuid::new_v4();
+        let mut farmer = VillagerState::new(VillagerProfession::Farmer, VillagerType::Plains, 1);
+        farmer.trades[0].uses = farmer.trades[0].max_uses;
+        let xp_before = farmer.xp;
+        assert!(!farmer.record_trade(0, pid, 1));
+        assert_eq!(farmer.xp, xp_before);
+        assert!(farmer.restock_if_due(24_000 + 3_000));
+        assert_eq!(farmer.trades[0].demand, farmer.trades[0].max_uses);
+
+        // 6. Warden tie-breaking is deterministic (picks lowest entity ID on equal anger)
+        let mut wb = WardenBrain::default();
+        wb.add_anger(20, 90);
+        wb.add_anger(5, 90);
+        let wo = wb.tick(
+            1,
+            [0.0, 0.0, 0.0],
+            &[(20, [5.0, 0.0, 0.0]), (5, [5.0, 0.0, 0.0])],
+        );
+        assert_eq!(wo.enraged_target, Some(5));
+    }
 }

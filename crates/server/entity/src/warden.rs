@@ -49,14 +49,12 @@ impl WardenBrain {
                 *v > 0
             });
         }
-        if self.sonic_boom_cooldown > 0 {
-            self.sonic_boom_cooldown -= 1;
-        }
+        self.sonic_boom_cooldown = self.sonic_boom_cooldown.saturating_sub(1);
         let best = self
             .anger
             .iter()
             .filter(|(_, a)| **a >= Self::ANGRY_THRESHOLD)
-            .max_by_key(|(_, a)| **a)
+            .max_by_key(|&(&eid, &a)| (a, std::cmp::Reverse(eid)))
             .map(|(&eid, &a)| (eid, a));
         let enraged_target = best.map(|(eid, _)| eid);
         let top_anger = self.highest_anger();

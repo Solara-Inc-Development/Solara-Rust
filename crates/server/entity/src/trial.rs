@@ -24,9 +24,14 @@ pub fn compute_mace_smash_damage(
     breach_level: u8,
     wind_burst_level: u8,
 ) -> MaceSmashOutcome {
+    let base_damage = if base_damage.is_finite() {
+        base_damage.max(0.0)
+    } else {
+        0.0
+    };
     let breach_reduction = 0.15 * f32::from(breach_level.min(4));
     let effective_armor_fraction = (1.0 - breach_reduction).clamp(0.0, 1.0);
-    if fall_distance <= 1.5 {
+    if !fall_distance.is_finite() || fall_distance <= 1.5 {
         return MaceSmashOutcome {
             total_damage: base_damage,
             is_smash: false,
@@ -91,7 +96,9 @@ impl BreezeBrain {
                 let dz = p[2] - breeze_pos[2];
                 (p, dx * dx + dy * dy + dz * dz)
             })
-            .filter(|&(_, d2)| d2 <= Self::MAX_ATTACK_RANGE * Self::MAX_ATTACK_RANGE)
+            .filter(|&(_, d2)| {
+                d2.is_finite() && d2 <= Self::MAX_ATTACK_RANGE * Self::MAX_ATTACK_RANGE
+            })
             .min_by(|a, b| a.1.total_cmp(&b.1));
 
         let mut jump_impulse = None;

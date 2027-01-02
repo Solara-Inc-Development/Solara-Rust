@@ -62,24 +62,37 @@ impl MerchantTrade {
         self.uses >= self.max_uses
     }
 
+    fn computed_cost_a(&self, reputation: i32, hero_level: Option<u8>, extra_diff: i32) -> u8 {
+        let base = i32::from(self.cost_a_count);
+        let mult = if self.price_multiplier.is_finite() {
+            self.price_multiplier.max(0.0)
+        } else {
+            0.0
+        };
+        let demand_adj = ((self.demand.max(0) as f32) * mult * (base as f32)).floor() as i32;
+        let rep_adj = -((reputation.clamp(-100, 100) as f32) * mult * 2.0) as i32;
+        let hero_adj = match hero_level {
+            Some(lvl) if lvl > 0 => {
+                let pct = (0.30 + 0.0625 * f32::from(lvl.saturating_sub(1))).min(0.99);
+                -((base as f32) * pct).floor() as i32
+            }
+            _ => 0,
+        };
+        base.saturating_add(demand_adj)
+            .saturating_add(rep_adj)
+            .saturating_add(hero_adj)
+            .saturating_add(extra_diff)
+            .clamp(1, 64) as u8
+    }
+
     /// Computes effective discounted/marked-up cost A accounting for demand, reputation, & Hero of the Village.
     pub fn effective_cost_a(&self, reputation: i32, hero_level: Option<u8>) -> u8 {
-        let base = i32::from(self.cost_a_count);
-        let demand_adj =
-            ((self.demand.max(0) as f32) * self.price_multiplier * (base as f32)).floor() as i32;
-        let rep_adj = -((reputation.clamp(-100, 100) as f32) * self.price_multiplier * 2.0) as i32;
-        let hero_adj = if let Some(lvl) = hero_level {
-            let pct = 0.30 + 0.0625 * f32::from(lvl);
-            -((base as f32) * pct).floor() as i32
-        } else {
-            0
-        };
-        (base + demand_adj + rep_adj + hero_adj + self.special_price_diff).clamp(1, 64) as u8
+        self.computed_cost_a(reputation, hero_level, self.special_price_diff)
     }
 
     pub fn recompute_special_price(&mut self, reputation: i32, hero_level: Option<u8>) {
         let base = i32::from(self.cost_a_count);
-        let eff = i32::from(self.effective_cost_a(reputation, hero_level));
+        let eff = i32::from(self.computed_cost_a(reputation, hero_level, 0));
         self.special_price_diff = eff - base;
     }
 }
@@ -160,7 +173,7 @@ impl VillagerState {
 
     pub fn adjust_gossip(&mut self, player_uuid: Uuid, delta: i32) {
         let entry = self.gossip_reputation.entry(player_uuid).or_insert(0);
-        *entry = (*entry + delta).clamp(-100, 100);
+        *entry = entry.saturating_add(delta).clamp(-100, 100);
     }
 
     /// Restocks all out-of-stock offers up to twice per Minecraft day (`24_000` ticks).
@@ -181,7 +194,11 @@ impl VillagerState {
         let mut restocked = false;
         for trade in &mut self.trades {
             if trade.uses > 0 {
-                trade.demand = (trade.demand + trade.uses - trade.max_uses).max(0);
+                trade.demand = trade
+                    .demand
+                    .saturating_add(trade.uses.saturating_mul(2))
+                    .saturating_sub(trade.max_uses)
+                    .max(0);
                 trade.uses = 0;
                 restocked = true;
             }
@@ -204,7 +221,10 @@ impl VillagerState {
         let Some(trade) = self.trades.get_mut(trade_idx) else {
             return false;
         };
-        trade.uses = (trade.uses + 1).min(trade.max_uses);
+        if trade.is_out_of_stock() {
+            return false;
+        }
+        trade.uses = trade.uses.saturating_add(1).min(trade.max_uses);
         let xp_gain = trade.xp_reward;
         if self.is_wandering {
             return false;
@@ -773,7 +793,10 @@ impl ActiveRaid {
         match self.status {
             RaidStatus::Preparing => 1.0 - (f32::from(self.prep_ticks) / 60.0).clamp(0.0, 1.0),
             RaidStatus::Ongoing => {
-                if self.wave_total_hp <= 0.0 {
+                if !self.wave_total_hp.is_finite()
+                    || self.wave_total_hp <= 0.0
+                    || !remaining_hp.is_finite()
+                {
                     0.0
                 } else {
                     (remaining_hp / self.wave_total_hp).clamp(0.0, 1.0)
