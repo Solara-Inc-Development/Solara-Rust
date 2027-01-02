@@ -382,5 +382,83 @@ mod tests {
                 PluginPermission::PlayerTeleport
             ))
         );
+
+        // MultiWorld permission is required for non-overworld block and broadcast calls too.
+        let mut single_world = PermissionSet::deny_all();
+        single_world
+            .grant(PluginPermission::ReadWorld)
+            .grant(PluginPermission::ModifyWorld)
+            .grant(PluginPermission::ChatBroadcast)
+            .grant(PluginPermission::PlayerTeleport);
+        let mut ctx2 = PluginHostContext::new(&single_world, &mut host);
+        assert_eq!(
+            ctx2.get_block("minecraft:the_nether", 0, 64, 0),
+            Err(HostAccessError::PermissionDenied(
+                PluginPermission::MultiWorld
+            ))
+        );
+        assert_eq!(
+            ctx2.set_block("minecraft:the_nether", 0, 64, 0, 1),
+            Err(HostAccessError::PermissionDenied(
+                PluginPermission::MultiWorld
+            ))
+        );
+        assert_eq!(
+            ctx2.broadcast("minecraft:the_nether", "hi"),
+            Err(HostAccessError::PermissionDenied(
+                PluginPermission::MultiWorld
+            ))
+        );
+        // Bounds and malformed input checks.
+        assert_eq!(
+            ctx2.teleport_player(Uuid::nil(), "minecraft:overworld", f64::NAN, 64.0, 0.0),
+            Err(HostAccessError::OutOfBounds)
+        );
+        assert_eq!(
+            ctx2.teleport_player(Uuid::nil(), "minecraft:overworld", f64::INFINITY, 64.0, 0.0),
+            Err(HostAccessError::OutOfBounds)
+        );
+        assert_eq!(
+            ctx2.get_block("minecraft:overworld", i32::MIN, 64, 0),
+            Err(HostAccessError::OutOfBounds)
+        );
+        assert_eq!(
+            ctx2.broadcast("minecraft:overworld", "bad\0msg"),
+            Err(HostAccessError::OutOfBounds)
+        );
+        assert_eq!(
+            ctx2.broadcast("minecraft:overworld", &"a".repeat(4097)),
+            Err(HostAccessError::OutOfBounds)
+        );
+        assert_eq!(
+            ctx2.get_block("", 0, 64, 0),
+            Err(HostAccessError::PermissionDenied(
+                PluginPermission::MultiWorld
+            ))
+        );
+        assert_eq!(
+            PluginHostContext::new(&perms, &mut host).get_block("", 0, 64, 0),
+            Err(HostAccessError::UnknownWorld(String::new()))
+        );
+        // Granting MultiWorld allows valid non-overworld access; deny_all rejects everything.
+        let deny = PermissionSet::deny_all();
+        assert_eq!(
+            PluginHostContext::new(&deny, &mut host).get_block("minecraft:overworld", 0, 64, 0),
+            Err(HostAccessError::PermissionDenied(
+                PluginPermission::ReadWorld
+            ))
+        );
+        assert_eq!(
+            PluginHostContext::new(&deny, &mut host).set_block("minecraft:overworld", 0, 64, 0, 1),
+            Err(HostAccessError::PermissionDenied(
+                PluginPermission::ModifyWorld
+            ))
+        );
+        assert_eq!(
+            PluginHostContext::new(&deny, &mut host).broadcast("minecraft:overworld", "hi"),
+            Err(HostAccessError::PermissionDenied(
+                PluginPermission::ChatBroadcast
+            ))
+        );
     }
 }

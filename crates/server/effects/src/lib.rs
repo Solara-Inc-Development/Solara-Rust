@@ -85,12 +85,9 @@ pub struct PlayerEffects {
 
 /// Resolves any of all `40` MC `26.3` `minecraft:mob_effect` names (`speed` .. `breath_of_the_nautilus`).
 pub fn effect_id_from_name(name: &str) -> Option<u32> {
-    match name
-        .trim()
-        .trim_start_matches("minecraft:")
-        .to_ascii_lowercase()
-        .as_str()
-    {
+    let lower = name.trim().to_ascii_lowercase();
+    let key = lower.strip_prefix("minecraft:").unwrap_or(&lower);
+    match key {
         "speed" => Some(effect_id::SPEED),
         "slowness" => Some(effect_id::SLOWNESS),
         "haste" => Some(effect_id::HASTE),
@@ -240,12 +237,9 @@ pub const fn effect_color(id: u32) -> i32 {
 
 /// Resolves a MC `26.3` `minecraft:potion` name (`0..=45`) to its registry ID.
 pub fn potion_id_from_name(name: &str) -> Option<u8> {
-    match name
-        .trim()
-        .trim_start_matches("minecraft:")
-        .to_ascii_lowercase()
-        .as_str()
-    {
+    let lower = name.trim().to_ascii_lowercase();
+    let key = lower.strip_prefix("minecraft:").unwrap_or(&lower);
+    match key {
         "water" => Some(potion_id::WATER),
         "mundane" => Some(potion_id::MUNDANE),
         "thick" => Some(potion_id::THICK),
@@ -629,14 +623,29 @@ pub const fn potion_effects(id: u8) -> &'static [PotionEffectSpec] {
     }
 }
 
-/// Computes Vanilla `PotionContents` ARGB color for a `minecraft:potion` ID.
+/// Computes Vanilla `PotionContents` ARGB color for a `minecraft:potion` ID by averaging
+/// RGB channels across all effects (returning base water color when empty).
 pub const fn potion_color(id: u8) -> i32 {
     let effects = potion_effects(id);
     if effects.is_empty() {
-        0xFF38_5DC6u32 as i32 // Vanilla BASE_POTION_COLOR (-13083194)
-    } else {
-        effect_color(effects[0].effect_id)
+        return 0xFF38_5DC6u32 as i32; // Vanilla BASE_POTION_COLOR (-13083194)
     }
+    let mut r_sum = 0u64;
+    let mut g_sum = 0u64;
+    let mut b_sum = 0u64;
+    let mut i = 0usize;
+    while i < effects.len() {
+        let argb = effect_color(effects[i].effect_id) as u32;
+        r_sum += ((argb >> 16) & 0xFF) as u64;
+        g_sum += ((argb >> 8) & 0xFF) as u64;
+        b_sum += (argb & 0xFF) as u64;
+        i += 1;
+    }
+    let count = effects.len() as u64;
+    let r = (r_sum / count) as u32;
+    let g = (g_sum / count) as u32;
+    let b = (b_sum / count) as u32;
+    (0xFF00_0000u32 | (r << 16) | (g << 8) | b) as i32
 }
 
 impl PlayerEffects {
@@ -649,7 +658,10 @@ impl PlayerEffects {
     }
 
     pub fn apply(&mut self, effect_id: u32, amplifier: u8, duration_ticks: i32) {
-        if duration_ticks <= 0 || is_instantaneous(effect_id) {
+        if solara_data::generated_effects::by_id(effect_id).is_none()
+            || duration_ticks <= 0
+            || is_instantaneous(effect_id)
+        {
             return;
         }
         if let Some(existing) = self.active.iter_mut().find(|e| e.effect_id == effect_id) {
@@ -683,10 +695,10 @@ impl PlayerEffects {
     pub fn melee_damage_bonus(&self) -> f32 {
         let pos = self
             .amplifier_of(effect_id::STRENGTH)
-            .map_or(0.0, |a| 3.0 * f32::from(a + 1));
+            .map_or(0.0, |a| 3.0 * (f32::from(a) + 1.0));
         let neg = self
             .amplifier_of(effect_id::WEAKNESS)
-            .map_or(0.0, |a| 4.0 * f32::from(a + 1));
+            .map_or(0.0, |a| 4.0 * (f32::from(a) + 1.0));
         pos - neg
     }
 
@@ -694,9 +706,9 @@ impl PlayerEffects {
     pub fn mining_speed_multiplier(&self, in_water: bool) -> f32 {
         let mut mul = 1.0f32;
         if let Some(a) = self.amplifier_of(effect_id::HASTE) {
-            mul *= 1.0 + 0.20 * f32::from(a + 1);
+            mul *= 1.0 + 0.20 * (f32::from(a) + 1.0);
         } else if in_water && let Some(a) = self.amplifier_of(effect_id::CONDUIT_POWER) {
-            mul *= 1.0 + 0.20 * f32::from(a + 1);
+            mul *= 1.0 + 0.20 * (f32::from(a) + 1.0);
         }
         if let Some(f) = self.amplifier_of(effect_id::MINING_FATIGUE) {
             mul *= match f {
@@ -712,7 +724,7 @@ impl PlayerEffects {
     /// Incoming damage multiplier from `Resistance` (`0.80` for tier I, `0.60` for tier II, etc.).
     pub fn damage_resistance_multiplier(&self) -> f32 {
         self.amplifier_of(effect_id::RESISTANCE)
-            .map_or(1.0, |a| (1.0 - 0.20 * f32::from(a + 1)).max(0.20))
+            .map_or(1.0, |a| (1.0 - 0.20 * (f32::from(a) + 1.0)).max(0.20))
     }
 
     pub fn has_fire_resistance(&self) -> bool {
@@ -739,12 +751,12 @@ impl PlayerEffects {
 
     pub fn fall_distance_reduction(&self) -> f32 {
         self.amplifier_of(effect_id::JUMP_BOOST)
-            .map_or(0.0, |a| f32::from(a + 1))
+            .map_or(0.0, |a| f32::from(a) + 1.0)
     }
 
     pub fn health_boost_bonus(&self) -> f32 {
         self.amplifier_of(effect_id::HEALTH_BOOST)
-            .map_or(0.0, |a| 4.0 * f32::from(a + 1))
+            .map_or(0.0, |a| 4.0 * (f32::from(a) + 1.0))
     }
 
     /// Back-compatible simple tick returning `(regen_hp, expired_effect_ids)`.
@@ -762,7 +774,7 @@ impl PlayerEffects {
             .iter()
             .find(|e| e.effect_id == effect_id::REGENERATION)
         {
-            let period = (50u64 >> reg.amplifier.min(4)).max(1);
+            let period = (50u64 >> reg.amplifier.min(5)).max(1);
             if tick_number.is_multiple_of(period) {
                 out.heal_hp += 1.0;
             }
@@ -782,7 +794,7 @@ impl PlayerEffects {
             .iter()
             .find(|e| e.effect_id == effect_id::WITHER)
         {
-            let period = (40u64 >> wit.amplifier.min(4)).max(1);
+            let period = (40u64 >> wit.amplifier.min(5)).max(1);
             if tick_number.is_multiple_of(period) {
                 out.wither_damage += 1.0;
             }
@@ -792,12 +804,12 @@ impl PlayerEffects {
             .iter()
             .find(|e| e.effect_id == effect_id::HUNGER)
         {
-            out.exhaustion_penalty += 0.005 * f32::from(hun.amplifier + 1);
+            out.exhaustion_penalty += 0.005 * (f32::from(hun.amplifier) + 1.0);
         }
 
         let mut i = 0;
         while i < self.active.len() {
-            self.active[i].duration_ticks -= 1;
+            self.active[i].duration_ticks = self.active[i].duration_ticks.saturating_sub(1);
             if self.active[i].duration_ticks <= 0 {
                 out.expired.push(self.active.swap_remove(i).effect_id);
             } else {
@@ -847,5 +859,76 @@ mod tests {
             2,
             "Turtle Master grants Slowness IV + Resistance III"
         );
+    }
+
+    #[test]
+    fn effect_bounds_max_amplifier_and_color_mixing_are_safe() {
+        let mut fx = PlayerEffects::new();
+        // Out-of-range, non-positive duration, and instantaneous effects must not persist.
+        fx.apply(40, 0, 100);
+        fx.apply(u32::MAX, 0, 100);
+        fx.apply(effect_id::SPEED, 0, 0);
+        fx.apply(effect_id::SPEED, 0, -1);
+        fx.apply(effect_id::SPEED, 0, i32::MIN);
+        fx.apply(effect_id::INSTANT_HEALTH, 1, 20);
+        fx.apply(effect_id::INSTANT_DAMAGE, 1, 20);
+        fx.apply(effect_id::SATURATION, 0, 20);
+        assert!(fx.active_slice().is_empty());
+
+        // Max u8 amplifier (255) and i32::MAX duration must never overflow or panic.
+        for eid in [
+            effect_id::STRENGTH,
+            effect_id::WEAKNESS,
+            effect_id::HASTE,
+            effect_id::CONDUIT_POWER,
+            effect_id::RESISTANCE,
+            effect_id::JUMP_BOOST,
+            effect_id::HEALTH_BOOST,
+            effect_id::REGENERATION,
+            effect_id::POISON,
+            effect_id::WITHER,
+            effect_id::HUNGER,
+            effect_id::ABSORPTION,
+        ] {
+            fx.apply(eid, u8::MAX, i32::MAX);
+        }
+        assert!(fx.melee_damage_bonus().is_finite());
+        assert!((fx.melee_damage_bonus() - (-256.0)).abs() < 1e-3);
+        assert!(fx.mining_speed_multiplier(true).is_finite());
+        assert!((fx.damage_resistance_multiplier() - 0.20).abs() < 1e-5);
+        assert_eq!(fx.fall_distance_reduction(), 256.0);
+        assert_eq!(fx.health_boost_bonus(), 1024.0);
+
+        let out = fx.tick_detailed(1);
+        assert_eq!(out.heal_hp, 1.0);
+        assert_eq!(out.poison_damage, 1.0);
+        assert_eq!(out.wither_damage, 1.0);
+        assert!((out.exhaustion_penalty - 0.005 * 256.0).abs() < 1e-4);
+        assert!(out.expired.is_empty());
+        assert_eq!(fx.active_slice()[0].duration_ticks, i32::MAX - 1);
+
+        // Milk / clear drains all effects.
+        let cleared = fx.clear();
+        assert_eq!(cleared.len(), 12);
+        assert!(fx.active_slice().is_empty());
+
+        // Case-insensitive namespace stripping without repeated-prefix acceptance.
+        assert_eq!(
+            effect_id_from_name("Minecraft:Speed"),
+            Some(effect_id::SPEED)
+        );
+        assert_eq!(effect_id_from_name("minecraft:minecraft:speed"), None);
+        assert_eq!(
+            potion_id_from_name("MINECRAFT:SWIFTNESS"),
+            Some(potion_id::SWIFTNESS)
+        );
+        assert_eq!(potion_id_from_name("minecraft:minecraft:swiftness"), None);
+
+        // Multi-effect Turtle Master mixes Slowness (0x8BAFE0) and Resistance (0x9146F0).
+        let tm_color = potion_color(potion_id::TURTLE_MASTER) as u32;
+        assert_ne!(tm_color, effect_color(effect_id::SLOWNESS) as u32);
+        assert_eq!(tm_color, 0xFF8E_7AE8);
+        assert_eq!(potion_color(potion_id::WATER) as u32, 0xFF38_5DC6);
+        assert_eq!(potion_color(255) as u32, 0xFF38_5DC6);
     }
 }

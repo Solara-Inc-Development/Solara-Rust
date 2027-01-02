@@ -380,19 +380,28 @@ pub static BUILTIN_COMMANDS: &[CommandSpec] = &[
     },
 ];
 
-/// Computes `(replace_start, replace_len, suggestions)` for MC `26.3` `ClientboundCommandSuggestionsPacket`.
+const MAX_COMMAND_SUGGESTIONS: usize = 128;
+const MAX_COMPLETION_INPUT_BYTES: usize = 4096;
+
+/// Computes `(replace_start, replace_len, suggestions)` using UTF-16 code unit indices
+/// matching MC `26.3` `ClientboundCommandSuggestionsPacket`.
 pub fn complete_command_input(
     raw_input: &str,
     is_op: bool,
     online_players: &[String],
 ) -> (usize, usize, Vec<String>) {
+    let raw_utf16_len = raw_input.encode_utf16().count();
+    if raw_input.len() > MAX_COMPLETION_INPUT_BYTES {
+        return (raw_utf16_len, 0, Vec::new());
+    }
     let has_slash = raw_input.starts_with('/');
     let body = raw_input.strip_prefix('/').unwrap_or(raw_input);
     let base_offset = usize::from(has_slash);
 
     if let Some((cmd_part, rest)) = body.split_once(' ') {
         let lower_cmd = cmd_part.to_ascii_lowercase();
-        let arg_start = base_offset + cmd_part.len() + 1;
+        let arg_start = base_offset + cmd_part.encode_utf16().count() + 1;
+        let rest_utf16_len = rest.encode_utf16().count();
         // Complete only the first argument token if no second space yet
         if !rest.contains(' ')
             && let Some(spec) = BUILTIN_COMMANDS
@@ -400,7 +409,7 @@ pub fn complete_command_input(
                 .find(|s| s.name == lower_cmd || s.aliases.contains(&lower_cmd.as_str()))
         {
             if spec.requires_op && !is_op {
-                return (arg_start, rest.len(), Vec::new());
+                return (arg_start, rest_utf16_len, Vec::new());
             }
             let prefix = rest.to_ascii_lowercase();
             let mut matches: Vec<String> = spec
@@ -417,9 +426,10 @@ pub fn complete_command_input(
                 }
             }
             matches.sort();
-            return (arg_start, rest.len(), matches);
+            matches.truncate(MAX_COMMAND_SUGGESTIONS);
+            return (arg_start, rest_utf16_len, matches);
         }
-        return (raw_input.len(), 0, Vec::new());
+        return (raw_utf16_len, 0, Vec::new());
     }
 
     let prefix = body.to_ascii_lowercase();
@@ -433,7 +443,8 @@ pub fn complete_command_input(
         }
     }
     out.sort();
-    (base_offset, body.len(), out)
+    out.truncate(MAX_COMMAND_SUGGESTIONS);
+    (base_offset, body.encode_utf16().count(), out)
 }
 
 #[cfg(test)]
@@ -571,6 +582,159 @@ mod tests {
             reg.execute("demo:loop", &mut |_| true),
             Err(FunctionError::MaxDepthExceeded)
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn brigadier_and_systems_handle_invalid_and_extreme_inputs() {
+        let mut tree = build_default_brigadier_tree();
+        assert_eq!(tree.validate(), Ok(()));
+        let count_before = tree.nodes().len();
+        assert_eq!(tree.add_literal(999_999, "orphan", true), tree.root_index());
+        assert_eq!(
+            tree.add_argument(999_999, "x", ArgParser::Integer, true),
+            tree.root_index()
+        );
+        assert_eq!(tree.nodes().len(), count_before);
+
+        // UTF-16 offset handling for non-ASCII completion input and oversized input cap.
+        let (s, l, matches) = complete_command_input("/tp é", false, &["élan".into()]);
+        assert_eq!((s, l), (4, 1));
+        assert_eq!(matches, vec!["élan"]);
+        let huge = format!("/{}", "a".repeat(10_000));
+        let (hs, hl, hmatches) = complete_command_input(&huge, true, &[]);
+        assert_eq!((hs, hl, hmatches.len()), (10_001, 0, 0));
+
+        // TitleState fade timing overflow must saturate instead of panicking.
+        let mut title = TitleState {
+            fade_in: u32::MAX,
+            stay: 10,
+            fade_out: 20,
+            ..Default::default()
+        };
+        title.show_title(&"🎉".repeat(2000));
+        assert_eq!(title.ticks_remaining, u32::MAX);
+        assert!(title.title.len() <= 4096);
+
+        // Bossbar precision and extreme values.
+        let mut bb = BossBarSystem::default();
+        assert!(!bb.add("", "empty"));
+        assert!(bb.add("solara:huge", "Huge"));
+        let bar = bb.bars.get_mut("solara:huge").expect("bar");
+        bar.value = i32::MIN;
+        bar.max_value = i32::MAX;
+        assert_eq!(bar.progress(), 0.0);
+        bar.value = 16_777_216;
+        bar.max_value = 16_777_217;
+        assert!(bar.progress() <= 1.0);
+        bar.max_value = 0;
+        assert_eq!(bar.progress(), 0.0);
+
+        // Scoreboard saturating arithmetic and empty-name guards.
+        let mut sb = ScoreboardSystem::default();
+        assert!(!sb.add_objective("", "dummy", "bad"));
+        assert!(sb.add_objective("pts", "dummy", "Points"));
+        assert!(sb.set_score("pts", "Alice", i32::MAX));
+        assert_eq!(sb.add_score("pts", "Alice", 50), Some(i32::MAX));
+        assert!(sb.set_score("pts", "Bob", i32::MIN));
+        assert_eq!(sb.add_score("pts", "Bob", -50), Some(i32::MIN));
+
+        // WorldBorder rejects NaN and clamps Inf/extreme values without poisoning state.
+        let mut wb = WorldBorderState::default();
+        wb.set_size(100.0, 0);
+        wb.set_size(f64::NAN, 0);
+        assert_eq!(wb.diameter, 100.0);
+        wb.set_size(f64::INFINITY, 0);
+        assert_eq!(wb.diameter, 59_999_968.0);
+        wb.set_size(f64::NEG_INFINITY, 0);
+        assert_eq!(wb.diameter, 1.0);
+        assert!(!wb.is_inside(f64::NAN, 0.0));
+        assert!(!wb.is_inside(f64::INFINITY, 0.0));
+        assert_eq!(wb.outside_damage_per_sec(f64::NAN, 0.0), 0.0);
+        assert_eq!(wb.outside_damage_per_sec(f64::INFINITY, 0.0), 0.0);
+        let huge_dmg = wb.outside_damage_per_sec(1e308, 0.0);
+        assert!(huge_dmg.is_finite() && huge_dmg > 0.0);
+        wb.damage_buffer = f64::NAN;
+        assert_eq!(wb.outside_damage_per_sec(500.0, 0.0), 0.0);
+    }
+
+    #[test]
+    fn mcfunction_bounds_cycle_dag_budget_and_symlink_guards_work() {
+        // Oversized pack.mcmeta is rejected cleanly.
+        let big_json = format!(
+            r#"{{"pack":{{"pack_format":48,"description":"{}"}}}}"#,
+            "x".repeat(functions::MAX_PACK_MCMETA_BYTES)
+        );
+        assert!(parse_pack_mcmeta("big", &big_json).is_none());
+
+        // Oversized lines and NUL control characters are dropped; truncation avoids partial line.
+        let long_line = format!(
+            "say {}",
+            "a".repeat(functions::MAX_FUNCTION_LINE_BYTES + 10)
+        );
+        let src = format!("{long_line}\nsay bad\0cmd\nsay ok\n");
+        let parsed = McFunction::parse("demo:test", &src);
+        assert_eq!(parsed.lines, vec!["say ok"]);
+
+        let mut huge_src = "say keep\n".repeat(10);
+        huge_src.push_str(&"x".repeat(functions::MAX_FUNCTION_FILE_BYTES));
+        huge_src.push_str("say tail");
+        let truncated = McFunction::parse("demo:trunc", &huge_src);
+        assert!(!truncated.lines.iter().any(|l| l.starts_with('x')));
+        assert!(!truncated.lines.iter().any(|l| l == "say tail"));
+
+        // Indirect cycle fails immediately with MaxDepthExceeded.
+        let mut reg = FunctionRegistry::default();
+        reg.insert_function("demo:a", "function demo:b\n");
+        reg.insert_function("demo:b", "function demo:a\n");
+        assert_eq!(
+            reg.execute("demo:a", &mut |_| true),
+            Err(FunctionError::MaxDepthExceeded)
+        );
+
+        // Diamond DAG exponential blowup is halted by global command budget.
+        let mut dag = FunctionRegistry::default();
+        dag.insert_function("d:l0", "say leaf\n");
+        for i in 1..=20 {
+            let prev = i - 1;
+            dag.insert_function(
+                &format!("d:l{i}"),
+                &format!("function d:l{prev}\nfunction d:l{prev}\n"),
+            );
+        }
+        assert_eq!(
+            dag.execute("d:l20", &mut |_| true),
+            Err(FunctionError::MaxDepthExceeded)
+        );
+
+        // Invalid resource IDs are rejected cleanly.
+        assert_eq!(
+            reg.execute("demo:../escape", &mut |_| true),
+            Err(FunctionError::NotFound("demo:../escape".into()))
+        );
+        assert_eq!(
+            reg.execute("demo:bad\0id", &mut |_| true),
+            Err(FunctionError::NotFound("demo:bad\0id".into()))
+        );
+
+        // Symlinked .mcfunction and malformed UTF-8 files are skipped on reload.
+        let dir = std::env::temp_dir().join(format!("solara-fn-sec-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let fn_dir = dir.join("pack/data/demo/function");
+        std::fs::create_dir_all(&fn_dir).expect("mkdir");
+        std::fs::write(fn_dir.join("bad_utf8.mcfunction"), [0xFF, 0xFE, 0xFD]).expect("bad utf8");
+        std::fs::write(fn_dir.join("ok.mcfunction"), "say safe\n").expect("ok");
+        #[cfg(unix)]
+        {
+            let outside = dir.join("secret.mcfunction");
+            std::fs::write(&outside, "say leaked\n").expect("secret");
+            let _ = std::os::unix::fs::symlink(&outside, fn_dir.join("link.mcfunction"));
+        }
+        let mut sec_reg = FunctionRegistry::default();
+        let summary = sec_reg.reload_from_dir(&dir);
+        assert_eq!(summary.functions_loaded, 1);
+        assert!(sec_reg.functions.contains_key("demo:ok"));
+        assert!(!sec_reg.functions.contains_key("demo:link"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

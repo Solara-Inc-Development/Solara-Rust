@@ -120,6 +120,36 @@ pub struct PluginHostContext<'a> {
     host: &'a mut dyn MultiWorldHost,
 }
 
+const MAX_WORLD_ID_BYTES: usize = 256;
+const MAX_BROADCAST_BYTES: usize = 4096;
+const MAX_WORLD_COORD: i32 = 30_000_000;
+const MAX_WORLD_COORD_F64: f64 = 30_000_000.0;
+const MIN_WORLD_Y: i32 = -2048;
+const MAX_WORLD_Y: i32 = 2048;
+
+fn validate_world_id(world: &str) -> Result<(), HostAccessError> {
+    if world.is_empty()
+        || world.len() > MAX_WORLD_ID_BYTES
+        || world.contains("..")
+        || world.contains('\\')
+        || world.contains('\0')
+        || world.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err(HostAccessError::UnknownWorld(world.to_string()));
+    }
+    Ok(())
+}
+
+fn validate_block_coords(x: i32, y: i32, z: i32) -> Result<(), HostAccessError> {
+    if !(-MAX_WORLD_COORD..=MAX_WORLD_COORD).contains(&x)
+        || !(MIN_WORLD_Y..=MAX_WORLD_Y).contains(&y)
+        || !(-MAX_WORLD_COORD..=MAX_WORLD_COORD).contains(&z)
+    {
+        return Err(HostAccessError::OutOfBounds);
+    }
+    Ok(())
+}
+
 impl<'a> PluginHostContext<'a> {
     pub fn new(permissions: &'a PermissionSet, host: &'a mut dyn MultiWorldHost) -> Self {
         Self { permissions, host }
@@ -132,6 +162,11 @@ impl<'a> PluginHostContext<'a> {
 
     pub fn get_block(&self, world: &str, x: i32, y: i32, z: i32) -> Result<u32, HostAccessError> {
         self.permissions.require(PluginPermission::ReadWorld)?;
+        if world != "minecraft:overworld" {
+            self.permissions.require(PluginPermission::MultiWorld)?;
+        }
+        validate_world_id(world)?;
+        validate_block_coords(x, y, z)?;
         self.host.get_block(world, x, y, z)
     }
 
@@ -144,11 +179,23 @@ impl<'a> PluginHostContext<'a> {
         state_id: u32,
     ) -> Result<(), HostAccessError> {
         self.permissions.require(PluginPermission::ModifyWorld)?;
+        if world != "minecraft:overworld" {
+            self.permissions.require(PluginPermission::MultiWorld)?;
+        }
+        validate_world_id(world)?;
+        validate_block_coords(x, y, z)?;
         self.host.set_block(world, x, y, z, state_id)
     }
 
     pub fn broadcast(&mut self, world: &str, message: &str) -> Result<(), HostAccessError> {
         self.permissions.require(PluginPermission::ChatBroadcast)?;
+        if world != "minecraft:overworld" {
+            self.permissions.require(PluginPermission::MultiWorld)?;
+        }
+        validate_world_id(world)?;
+        if message.len() > MAX_BROADCAST_BYTES || message.contains('\0') {
+            return Err(HostAccessError::OutOfBounds);
+        }
         self.host.broadcast(world, message)
     }
 
@@ -163,6 +210,16 @@ impl<'a> PluginHostContext<'a> {
         self.permissions.require(PluginPermission::PlayerTeleport)?;
         if world != "minecraft:overworld" {
             self.permissions.require(PluginPermission::MultiWorld)?;
+        }
+        validate_world_id(world)?;
+        if !x.is_finite()
+            || !y.is_finite()
+            || !z.is_finite()
+            || x.abs() > MAX_WORLD_COORD_F64
+            || z.abs() > MAX_WORLD_COORD_F64
+            || !(f64::from(MIN_WORLD_Y)..=f64::from(MAX_WORLD_Y)).contains(&y)
+        {
+            return Err(HostAccessError::OutOfBounds);
         }
         self.host.teleport_player(player_uuid, world, x, y, z)
     }

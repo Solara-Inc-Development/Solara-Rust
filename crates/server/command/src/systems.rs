@@ -3,6 +3,25 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use uuid::Uuid;
 
+const MAX_OBJECTIVES: usize = 256;
+const MAX_SCORES_PER_OBJECTIVE: usize = 10_000;
+const MAX_TEAMS: usize = 256;
+const MAX_TEAM_MEMBERS: usize = 10_000;
+const MAX_BOSSBARS: usize = 256;
+const MAX_ID_BYTES: usize = 256;
+const MAX_DISPLAY_TEXT_BYTES: usize = 4096;
+
+fn truncate_utf8(s: &str, max_bytes: usize) -> String {
+    if s.len() <= max_bytes {
+        return s.to_string();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    s[..end].to_string()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DisplaySlot {
     List = 0,
@@ -38,15 +57,19 @@ pub struct ScoreboardSystem {
 
 impl ScoreboardSystem {
     pub fn add_objective(&mut self, name: &str, criterion: &str, display_name: &str) -> bool {
-        if self.objectives.contains_key(name) {
+        if name.is_empty()
+            || name.len() > MAX_ID_BYTES
+            || self.objectives.len() >= MAX_OBJECTIVES
+            || self.objectives.contains_key(name)
+        {
             return false;
         }
         self.objectives.insert(
             name.to_string(),
             ScoreObjective {
                 name: name.to_string(),
-                criterion: criterion.to_string(),
-                display_name: display_name.to_string(),
+                criterion: truncate_utf8(criterion, MAX_ID_BYTES),
+                display_name: truncate_utf8(display_name, MAX_DISPLAY_TEXT_BYTES),
                 scores: BTreeMap::new(),
             },
         );
@@ -73,15 +96,27 @@ impl ScoreboardSystem {
     }
 
     pub fn set_score(&mut self, objective: &str, holder: &str, value: i32) -> bool {
+        if holder.is_empty() || holder.len() > MAX_ID_BYTES {
+            return false;
+        }
         let Some(obj) = self.objectives.get_mut(objective) else {
             return false;
         };
+        if !obj.scores.contains_key(holder) && obj.scores.len() >= MAX_SCORES_PER_OBJECTIVE {
+            return false;
+        }
         obj.scores.insert(holder.to_string(), value);
         true
     }
 
     pub fn add_score(&mut self, objective: &str, holder: &str, delta: i32) -> Option<i32> {
+        if holder.is_empty() || holder.len() > MAX_ID_BYTES {
+            return None;
+        }
         let obj = self.objectives.get_mut(objective)?;
+        if !obj.scores.contains_key(holder) && obj.scores.len() >= MAX_SCORES_PER_OBJECTIVE {
+            return None;
+        }
         let entry = obj.scores.entry(holder.to_string()).or_insert(0);
         *entry = entry.saturating_add(delta);
         Some(*entry)
@@ -98,14 +133,18 @@ impl ScoreboardSystem {
     }
 
     pub fn add_team(&mut self, name: &str, display_name: &str, color_rgba: [u8; 4]) -> bool {
-        if self.teams.contains_key(name) {
+        if name.is_empty()
+            || name.len() > MAX_ID_BYTES
+            || self.teams.len() >= MAX_TEAMS
+            || self.teams.contains_key(name)
+        {
             return false;
         }
         self.teams.insert(
             name.to_string(),
             PlayerTeam {
                 name: name.to_string(),
-                display_name: display_name.to_string(),
+                display_name: truncate_utf8(display_name, MAX_DISPLAY_TEXT_BYTES),
                 prefix: String::new(),
                 suffix: String::new(),
                 color_rgba,
@@ -117,7 +156,16 @@ impl ScoreboardSystem {
     }
 
     pub fn join_team(&mut self, team_name: &str, member: &str) -> bool {
-        if !self.teams.contains_key(team_name) {
+        if member.is_empty() || member.len() > MAX_ID_BYTES {
+            return false;
+        }
+        let Some(target) = self.teams.get(team_name) else {
+            return false;
+        };
+        if target.members.contains(member) {
+            return true;
+        }
+        if target.members.len() >= MAX_TEAM_MEMBERS {
             return false;
         }
         for t in self.teams.values_mut() {
@@ -159,7 +207,12 @@ impl CustomBossBar {
         if self.max_value <= 0 {
             0.0
         } else {
-            (self.value as f32 / self.max_value as f32).clamp(0.0, 1.0)
+            let ratio = f64::from(self.value.max(0)) / f64::from(self.max_value);
+            if ratio.is_finite() {
+                ratio.clamp(0.0, 1.0) as f32
+            } else {
+                0.0
+            }
         }
     }
 }
@@ -171,7 +224,11 @@ pub struct BossBarSystem {
 
 impl BossBarSystem {
     pub fn add(&mut self, id: &str, title: &str) -> bool {
-        if self.bars.contains_key(id) {
+        if id.is_empty()
+            || id.len() > MAX_ID_BYTES
+            || self.bars.len() >= MAX_BOSSBARS
+            || self.bars.contains_key(id)
+        {
             return false;
         }
         self.bars.insert(
@@ -179,7 +236,7 @@ impl BossBarSystem {
             CustomBossBar {
                 id: id.to_string(),
                 uuid: Uuid::new_v4(),
-                title: title.to_string(),
+                title: truncate_utf8(title, MAX_DISPLAY_TEXT_BYTES),
                 value: 100,
                 max_value: 100,
                 color: 0, // Pink
@@ -230,16 +287,19 @@ impl Default for TitleState {
 
 impl TitleState {
     pub fn show_title(&mut self, title: &str) {
-        self.title = title.to_string();
-        self.ticks_remaining = self.fade_in + self.stay + self.fade_out;
+        self.title = truncate_utf8(title, MAX_DISPLAY_TEXT_BYTES);
+        self.ticks_remaining = self
+            .fade_in
+            .saturating_add(self.stay)
+            .saturating_add(self.fade_out);
     }
 
     pub fn show_subtitle(&mut self, subtitle: &str) {
-        self.subtitle = subtitle.to_string();
+        self.subtitle = truncate_utf8(subtitle, MAX_DISPLAY_TEXT_BYTES);
     }
 
     pub fn show_action_bar(&mut self, text: &str) {
-        self.action_bar = text.to_string();
+        self.action_bar = truncate_utf8(text, MAX_DISPLAY_TEXT_BYTES);
         self.action_bar_ticks = 60;
     }
 
@@ -296,6 +356,9 @@ impl Default for WorldBorderState {
 
 impl WorldBorderState {
     pub fn set_size(&mut self, diameter: f64, lerp_ticks: u64) {
+        if diameter.is_nan() {
+            return;
+        }
         let clamped = diameter.clamp(1.0, 59_999_968.0);
         if lerp_ticks == 0 {
             self.diameter = clamped;
@@ -308,9 +371,17 @@ impl WorldBorderState {
     }
 
     pub fn tick(&mut self) {
+        if !self.diameter.is_finite() || !self.target_diameter.is_finite() {
+            self.diameter = 59_999_968.0;
+            self.target_diameter = 59_999_968.0;
+            self.lerp_ticks_remaining = 0;
+            return;
+        }
         if self.lerp_ticks_remaining > 0 {
             let step = (self.target_diameter - self.diameter) / self.lerp_ticks_remaining as f64;
-            self.diameter += step;
+            if step.is_finite() {
+                self.diameter = (self.diameter + step).clamp(1.0, 59_999_968.0);
+            }
             self.lerp_ticks_remaining -= 1;
             if self.lerp_ticks_remaining == 0 {
                 self.diameter = self.target_diameter;
@@ -319,6 +390,15 @@ impl WorldBorderState {
     }
 
     pub fn distance_to_edge(&self, x: f64, z: f64) -> f64 {
+        if !x.is_finite()
+            || !z.is_finite()
+            || !self.center_x.is_finite()
+            || !self.center_z.is_finite()
+            || !self.diameter.is_finite()
+            || self.diameter < 0.0
+        {
+            return f64::NEG_INFINITY;
+        }
         let half = self.diameter * 0.5;
         let dx = half - (x - self.center_x).abs();
         let dz = half - (z - self.center_z).abs();
@@ -330,9 +410,23 @@ impl WorldBorderState {
     }
 
     pub fn outside_damage_per_sec(&self, x: f64, z: f64) -> f64 {
+        if !x.is_finite()
+            || !z.is_finite()
+            || !self.damage_buffer.is_finite()
+            || !self.damage_per_block.is_finite()
+        {
+            return 0.0;
+        }
         let dist = self.distance_to_edge(x, z);
-        if dist < -self.damage_buffer {
-            (-dist - self.damage_buffer) * self.damage_per_block
+        let buf = self.damage_buffer.max(0.0);
+        let dpb = self.damage_per_block.max(0.0);
+        if dist < -buf {
+            let dmg = (-dist - buf) * dpb;
+            if dmg.is_finite() {
+                dmg.clamp(0.0, 1_000_000_000.0)
+            } else {
+                1_000_000_000.0
+            }
         } else {
             0.0
         }

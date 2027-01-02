@@ -103,6 +103,9 @@ impl BrigadierTree {
     }
 
     pub fn add_literal(&mut self, parent: usize, name: &str, executable: bool) -> usize {
+        if parent >= self.nodes.len() {
+            return self.root_index;
+        }
         let idx = self.nodes.len();
         self.nodes.push(BrigadierNode {
             kind: BrigadierNodeKind::Literal(name.to_string()),
@@ -110,9 +113,7 @@ impl BrigadierTree {
             executable,
             redirect: None,
         });
-        if let Some(p) = self.nodes.get_mut(parent) {
-            p.children.push(idx);
-        }
+        self.nodes[parent].children.push(idx);
         idx
     }
 
@@ -123,6 +124,9 @@ impl BrigadierTree {
         parser: ArgParser,
         executable: bool,
     ) -> usize {
+        if parent >= self.nodes.len() {
+            return self.root_index;
+        }
         let idx = self.nodes.len();
         self.nodes.push(BrigadierNode {
             kind: BrigadierNodeKind::Argument {
@@ -133,17 +137,87 @@ impl BrigadierTree {
             executable,
             redirect: None,
         });
-        if let Some(p) = self.nodes.get_mut(parent) {
-            p.children.push(idx);
-        }
+        self.nodes[parent].children.push(idx);
         idx
+    }
+
+    /// Validates graph invariants (root integrity, index bounds, non-empty names, acyclic children).
+    pub fn validate(&self) -> Result<(), &'static str> {
+        let len = self.nodes.len();
+        if len == 0 || self.root_index >= len {
+            return Err("invalid root index");
+        }
+        if !matches!(self.nodes[self.root_index].kind, BrigadierNodeKind::Root) {
+            return Err("root node must have Root kind");
+        }
+        for (idx, node) in self.nodes.iter().enumerate() {
+            match &node.kind {
+                BrigadierNodeKind::Root if idx != self.root_index => {
+                    return Err("multiple root nodes");
+                }
+                BrigadierNodeKind::Literal(s) if s.is_empty() => {
+                    return Err("empty literal name");
+                }
+                BrigadierNodeKind::Argument { name, .. } if name.is_empty() => {
+                    return Err("empty argument name");
+                }
+                _ => {}
+            }
+            if let Some(redir) = node.redirect
+                && (redir >= len || redir == idx)
+            {
+                return Err("invalid redirect index");
+            }
+            for (pos, &child) in node.children.iter().enumerate() {
+                if child >= len || child == idx {
+                    return Err("invalid child index");
+                }
+                if node.children[..pos].contains(&child) {
+                    return Err("duplicate child index");
+                }
+            }
+        }
+        // 0 = unvisited, 1 = visiting, 2 = done (checks child edges form a DAG)
+        let mut state = vec![0u8; len];
+        fn dfs(nodes: &[BrigadierNode], idx: usize, state: &mut [u8]) -> bool {
+            state[idx] = 1;
+            for &child in &nodes[idx].children {
+                if state[child] == 1 || (state[child] == 0 && !dfs(nodes, child, state)) {
+                    return false;
+                }
+            }
+            state[idx] = 2;
+            true
+        }
+        for idx in 0..len {
+            if state[idx] == 0 && !dfs(&self.nodes, idx, &mut state) {
+                return Err("cycle in command tree children");
+            }
+        }
+        Ok(())
     }
 
     /// Serializes the entire graph as MC `26.3` `ClientboundCommandsPacket` (`0x10`) payload.
     pub fn encode_payload(&self) -> Vec<u8> {
         let mut w = PacketWriter::new();
-        w.write_varint(self.nodes.len() as i32);
-        for node in &self.nodes {
+        let node_count = self.nodes.len();
+        if node_count == 0 {
+            w.write_varint(1);
+            w.write_u8(NODE_ROOT);
+            w.write_varint(0);
+            w.write_varint(0);
+            return w.into_inner();
+        }
+        w.write_varint(i32::try_from(node_count).unwrap_or(i32::MAX));
+        let mut valid_children = Vec::new();
+        for (idx, node) in self.nodes.iter().enumerate() {
+            valid_children.clear();
+            for &child in &node.children {
+                if child < node_count && child != idx && !valid_children.contains(&child) {
+                    valid_children.push(child);
+                }
+            }
+            let valid_redir = node.redirect.filter(|&r| r < node_count && r != idx);
             let mut flags = match node.kind {
                 BrigadierNodeKind::Root => NODE_ROOT,
                 BrigadierNodeKind::Literal(_) => NODE_LITERAL,
@@ -152,16 +226,16 @@ impl BrigadierTree {
             if node.executable {
                 flags |= NODE_EXECUTABLE;
             }
-            if node.redirect.is_some() {
+            if valid_redir.is_some() {
                 flags |= NODE_REDIRECT;
             }
             w.write_u8(flags);
-            w.write_varint(node.children.len() as i32);
-            for &child in &node.children {
-                w.write_varint(child as i32);
+            w.write_varint(i32::try_from(valid_children.len()).unwrap_or(i32::MAX));
+            for &child in &valid_children {
+                w.write_varint(i32::try_from(child).unwrap_or(0));
             }
-            if let Some(redir) = node.redirect {
-                w.write_varint(redir as i32);
+            if let Some(redir) = valid_redir {
+                w.write_varint(i32::try_from(redir).unwrap_or(0));
             }
             match &node.kind {
                 BrigadierNodeKind::Root => {}
@@ -172,7 +246,12 @@ impl BrigadierTree {
                 }
             }
         }
-        w.write_varint(self.root_index as i32);
+        let safe_root = if self.root_index < node_count {
+            self.root_index
+        } else {
+            0
+        };
+        w.write_varint(i32::try_from(safe_root).unwrap_or(0));
         w.into_inner()
     }
 
