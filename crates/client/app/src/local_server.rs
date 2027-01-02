@@ -205,7 +205,13 @@ impl LocalServerProcess {
                 world.gamemode, world.difficulty
             );
             if !world.seed.trim().is_empty() {
-                props.push_str(&format!("level-seed={}\n", world.seed.trim()));
+                let clean_seed: String = world
+                    .seed
+                    .trim()
+                    .chars()
+                    .filter(|&c| c != '\r' && c != '\n' && c != '\0')
+                    .collect();
+                props.push_str(&format!("level-seed={clean_seed}\n"));
             }
             std::fs::write(&props_path, props).context("save world properties")?;
         }
