@@ -6768,7 +6768,6 @@ struct VoxelApp {
     survival_physics: bool,
     third_person: bool,
     swing_timer: f32,
-    backpack_cycle_idx: usize,
     boss_bars: Vec<(Uuid, BossBarView)>,
     beacon_beams: Vec<([i32; 3], u8)>,
     last_frame: Instant,
@@ -7391,7 +7390,17 @@ impl ApplicationHandler for VoxelApp {
                     r.resize(size);
                     if self.menu.screen != AppScreen::InGame {
                         r.rebuild_menu_ui(&self.menu);
+                    } else {
+                        r.rebuild_hud();
                     }
+                }
+            }
+            WindowEvent::Focused(false) => {
+                self.pressed_keys.clear();
+                self.lmb_held = false;
+                self.drag_button = None;
+                if self.cursor_locked {
+                    self.set_cursor_locked(false);
                 }
             }
             WindowEvent::CursorMoved { position, .. } => {
@@ -8316,7 +8325,14 @@ impl ApplicationHandler for VoxelApp {
                             }
                             return;
                         }
-                        KeyCode::KeyT | KeyCode::Slash if !self.paused && !self.inventory_open => {
+                        KeyCode::KeyT | KeyCode::Slash
+                            if !self.paused
+                                && !self.inventory_open
+                                && !self
+                                    .renderer
+                                    .as_ref()
+                                    .is_some_and(|r| r.hud_model.container.open) =>
+                        {
                             self.chat_open = true;
                             self.set_cursor_locked(false);
                             self.pressed_keys.clear();
@@ -8329,21 +8345,6 @@ impl ApplicationHandler for VoxelApp {
                                 };
                                 r.hud_mut().tab_hint.clear();
                                 r.rebuild_hud();
-                            }
-                            return;
-                        }
-                        KeyCode::KeyX if self.inventory_open => {
-                            if let Some(r) = &mut self.renderer {
-                                let sel = r.hud_mut().selected_slot.min(8);
-                                for off in 0..27usize {
-                                    let bp_idx = 9 + ((self.backpack_cycle_idx + off) % 27);
-                                    if r.hud_mut().inventory_slots[bp_idx].count > 0 {
-                                        r.hud_mut().inventory_slots.swap(sel, bp_idx);
-                                        self.backpack_cycle_idx = (bp_idx - 9 + 1) % 27;
-                                        r.rebuild_hud();
-                                        break;
-                                    }
-                                }
                             }
                             return;
                         }
@@ -9479,7 +9480,6 @@ pub fn run_voxel_window(launch: WindowLaunchConfig) -> Result<()> {
         survival_physics: true,
         third_person: false,
         swing_timer: 0.0,
-        backpack_cycle_idx: 0,
         boss_bars: Vec::new(),
         beacon_beams: Vec::new(),
         last_frame: Instant::now(),
