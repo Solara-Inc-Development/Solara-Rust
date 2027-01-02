@@ -7438,6 +7438,7 @@ impl ApplicationHandler for VoxelApp {
                     && let Some(r) = &mut self.renderer
                 {
                     r.hud_mut().container.cursor_px = [cx, cy];
+                    r.rebuild_hud();
                     return;
                 }
                 if let Some(r) = &mut self.renderer
@@ -7816,19 +7817,6 @@ impl ApplicationHandler for VoxelApp {
                                     mode: 0, // PICKUP
                                     carried,
                                 });
-                                if carried.0 > 0 {
-                                    let btn_code = if button == MouseButton::Right { 1 } else { 0 };
-                                    self.drag_button = Some(btn_code);
-                                    let _ =
-                                        bridge.action_tx.send(ClientWindowAction::ContainerClick {
-                                            container_id: cid,
-                                            state_id: sid,
-                                            slot_num: -999,
-                                            button_num: (btn_code << 2) as i8,
-                                            mode: 5, // QUICK_CRAFT phase 0 (start)
-                                            carried,
-                                        });
-                                }
                             }
                         } else if !inside_rb
                             && !is_inside_container_panel_with_recipe_book(
@@ -8412,7 +8400,12 @@ impl ApplicationHandler for VoxelApp {
                             }
                         }
                         KeyCode::KeyR => {
-                            if let Some(b) = &self.bridge {
+                            if self
+                                .renderer
+                                .as_ref()
+                                .is_some_and(|r| r.hud_model.health <= 0.0)
+                                && let Some(b) = &self.bridge
+                            {
                                 let _ = b.action_tx.send(ClientWindowAction::Respawn);
                             }
                         }
