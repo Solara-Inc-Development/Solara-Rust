@@ -992,7 +992,7 @@ fn spawn_live_network_bridge(
                                         map_mining_tier(tier),
                                         spd,
                                         if survival_physics { body.on_ground } else { true },
-                                        if survival_physics { body.in_water } else { false },
+                                        if survival_physics { body.head_in_water } else { false },
                                         mining_effect_mult,
                                         dt as f32,
                                     );
@@ -2025,6 +2025,12 @@ fn spawn_live_network_bridge(
                                 let _ = scene_tx.send(RenderSceneUpdate::ChatLine(text));
                             }
                             PlayServerEvent::Teleport(tp) => {
+                                if !tp.position.iter().all(|v| v.is_finite())
+                                    || !tp.yaw_deg.is_finite()
+                                    || !tp.pitch_deg.is_finite()
+                                {
+                                    continue;
+                                }
                                 if awaiting_respawn_position {
                                     awaiting_respawn_position = false;
                                     body = PlayerBody::new(tp.position);
