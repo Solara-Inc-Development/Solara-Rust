@@ -1,8 +1,187 @@
 use anyhow::{Context, Result};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
+
+/// Minimum and maximum allowed values for chunk view/simulation distances.
+const MIN_DISTANCE_CHUNKS: u8 = 2;
+const MAX_DISTANCE_CHUNKS: u8 = 32;
+/// Minimum and maximum allowed values for Folia region axis shift (`2^shift` chunks).
+const MIN_REGION_SHIFT_CHUNKS: u8 = 1;
+const MAX_REGION_SHIFT_CHUNKS: u8 = 16;
+
+fn parse_bool_field(map: &BTreeMap<&str, &str>, key: &str, default: bool) -> bool {
+    let Some(&raw) = map.get(key) else {
+        return default;
+    };
+    match raw.parse::<bool>() {
+        Ok(v) => v,
+        Err(_) => {
+            tracing::warn!(
+                key,
+                raw,
+                default,
+                "invalid boolean value in server.properties; using default"
+            );
+            default
+        }
+    }
+}
+
+fn parse_u16_field(map: &BTreeMap<&str, &str>, key: &str, default: u16) -> u16 {
+    let Some(&raw) = map.get(key) else {
+        return default;
+    };
+    match raw.parse::<u16>() {
+        Ok(v) => v,
+        Err(_) => {
+            tracing::warn!(
+                key,
+                raw,
+                default,
+                "invalid numeric value in server.properties; using default"
+            );
+            default
+        }
+    }
+}
+
+fn parse_clamped_u8(map: &BTreeMap<&str, &str>, key: &str, default: u8, min: u8, max: u8) -> u8 {
+    let Some(&raw) = map.get(key) else {
+        return default;
+    };
+    match raw.parse::<i128>() {
+        Ok(v) => {
+            let min_i = i128::from(min);
+            let max_i = i128::from(max);
+            if (min_i..=max_i).contains(&v) {
+                v as u8
+            } else {
+                let clamped = v.clamp(min_i, max_i) as u8;
+                tracing::warn!(
+                    key,
+                    value = %v,
+                    clamped,
+                    min,
+                    max,
+                    "server.properties value out of range; clamping"
+                );
+                clamped
+            }
+        }
+        Err(_) => {
+            tracing::warn!(
+                key,
+                raw,
+                default,
+                "invalid numeric value in server.properties; using default"
+            );
+            default
+        }
+    }
+}
+
+fn parse_min_usize(map: &BTreeMap<&str, &str>, key: &str, default: usize, min: usize) -> usize {
+    let Some(&raw) = map.get(key) else {
+        return default;
+    };
+    match raw.parse::<i128>() {
+        Ok(v) if v < min as i128 => {
+            tracing::warn!(
+                key,
+                value = %v,
+                clamped = min,
+                min,
+                "server.properties value out of range; clamping"
+            );
+            min
+        }
+        Ok(v) => usize::try_from(v).unwrap_or_else(|_| {
+            tracing::warn!(
+                key,
+                raw,
+                default,
+                "server.properties value exceeds platform usize range; using default"
+            );
+            default
+        }),
+        Err(_) => {
+            tracing::warn!(
+                key,
+                raw,
+                default,
+                "invalid numeric value in server.properties; using default"
+            );
+            default
+        }
+    }
+}
+
+fn parse_min_i32(map: &BTreeMap<&str, &str>, key: &str, default: i32, min: i32) -> i32 {
+    let Some(&raw) = map.get(key) else {
+        return default;
+    };
+    match raw.parse::<i128>() {
+        Ok(v) if v < i128::from(min) => {
+            tracing::warn!(
+                key,
+                value = %v,
+                clamped = min,
+                min,
+                "server.properties value out of range; clamping"
+            );
+            min
+        }
+        Ok(v) if v > i128::from(i32::MAX) => {
+            tracing::warn!(
+                key,
+                value = %v,
+                clamped = i32::MAX,
+                max = i32::MAX,
+                "server.properties value out of range; clamping"
+            );
+            i32::MAX
+        }
+        Ok(v) => v as i32,
+        Err(_) => {
+            tracing::warn!(
+                key,
+                raw,
+                default,
+                "invalid numeric value in server.properties; using default"
+            );
+            default
+        }
+    }
+}
+
+fn clamp_region_shift(raw: i64) -> u8 {
+    let min = i64::from(MIN_REGION_SHIFT_CHUNKS);
+    let max = i64::from(MAX_REGION_SHIFT_CHUNKS);
+    if (min..=max).contains(&raw) {
+        raw as u8
+    } else {
+        let clamped = raw.clamp(min, max) as u8;
+        tracing::warn!(
+            key = "performance.region_shift_chunks",
+            value = raw,
+            clamped,
+            min = MIN_REGION_SHIFT_CHUNKS,
+            max = MAX_REGION_SHIFT_CHUNKS,
+            "solara-server.toml value out of range; clamping"
+        );
+        clamped
+    }
+}
+
+fn deserialize_region_shift_chunks<'de, D>(deserializer: D) -> std::result::Result<u8, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let raw = i64::deserialize(deserializer)?;
+    Ok(clamp_region_shift(raw))
+}
 
 /// Default deterministic Overworld seed when `level-seed` is left empty.
 pub const DEFAULT_WORLD_SEED: u64 = 0x501A_2A26_3000_0777;
@@ -92,33 +271,33 @@ impl ServerProperties {
         {
             p.server_ip = v.to_owned();
         }
-        if let Some(v) = map.get("server-port").and_then(|s| s.parse().ok()) {
-            p.server_port = v;
-        }
+        p.server_port = parse_u16_field(&map, "server-port", p.server_port);
         if let Some(&v) = map.get("motd") {
             p.motd = v.to_owned();
         }
-        if let Some(v) = map.get("max-players").and_then(|s| s.parse().ok()) {
-            p.max_players = v;
-        }
-        if let Some(v) = map.get("online-mode").and_then(|s| s.parse().ok()) {
-            p.online_mode = v;
-        }
-        if let Some(v) = map.get("white-list").and_then(|s| s.parse().ok()) {
-            p.white_list = v;
-        }
-        if let Some(v) = map.get("view-distance").and_then(|s| s.parse().ok()) {
-            p.view_distance = v;
-        }
-        if let Some(v) = map.get("simulation-distance").and_then(|s| s.parse().ok()) {
-            p.simulation_distance = v;
-        }
-        if let Some(v) = map
-            .get("network-compression-threshold")
-            .and_then(|s| s.parse().ok())
-        {
-            p.network_compression_threshold = v;
-        }
+        p.max_players = parse_min_usize(&map, "max-players", p.max_players, 1);
+        p.online_mode = parse_bool_field(&map, "online-mode", p.online_mode);
+        p.white_list = parse_bool_field(&map, "white-list", p.white_list);
+        p.view_distance = parse_clamped_u8(
+            &map,
+            "view-distance",
+            p.view_distance,
+            MIN_DISTANCE_CHUNKS,
+            MAX_DISTANCE_CHUNKS,
+        );
+        p.simulation_distance = parse_clamped_u8(
+            &map,
+            "simulation-distance",
+            p.simulation_distance,
+            MIN_DISTANCE_CHUNKS,
+            MAX_DISTANCE_CHUNKS,
+        );
+        p.network_compression_threshold = parse_min_i32(
+            &map,
+            "network-compression-threshold",
+            p.network_compression_threshold,
+            -1,
+        );
         if let Some(&v) = map.get("gamemode") {
             p.gamemode = v.to_owned();
         }
@@ -128,9 +307,7 @@ impl ServerProperties {
         if let Some(&v) = map.get("level-seed") {
             p.level_seed = v.to_owned();
         }
-        if let Some(v) = map.get("hardcore").and_then(|s| s.parse().ok()) {
-            p.hardcore = v;
-        }
+        p.hardcore = parse_bool_field(&map, "hardcore", p.hardcore);
         p
     }
 
@@ -219,7 +396,10 @@ pub struct PerformanceConfig {
     #[serde(default = "default_target_tps")]
     pub target_tps: u32,
     /// `2^region_shift_chunks` chunks per Folia region axis (`4` = `16x16` chunks per region).
-    #[serde(default = "default_region_shift")]
+    #[serde(
+        default = "default_region_shift",
+        deserialize_with = "deserialize_region_shift_chunks"
+    )]
     pub region_shift_chunks: u8,
     #[serde(default = "default_random_tick_speed")]
     pub random_tick_speed: u32,
@@ -347,5 +527,59 @@ mod tests {
                 .to_properties_string()
                 .contains("level-seed=wilderness")
         );
+    }
+
+    #[test]
+    fn clamps_and_recovers_out_of_range_and_invalid_properties() {
+        let low = ServerProperties::parse(
+            "max-players=0\nview-distance=1\nsimulation-distance=-5\nnetwork-compression-threshold=-10\n",
+        );
+        assert_eq!(low.max_players, 1);
+        assert_eq!(low.view_distance, 2);
+        assert_eq!(low.simulation_distance, 2);
+        assert_eq!(low.network_compression_threshold, -1);
+
+        let high = ServerProperties::parse(
+            "view-distance=64\nsimulation-distance=500\nnetwork-compression-threshold=-1\n",
+        );
+        assert_eq!(high.view_distance, 32);
+        assert_eq!(high.simulation_distance, 32);
+        assert_eq!(high.network_compression_threshold, -1);
+
+        let invalid = ServerProperties::parse(
+            "server-port=abc\nmax-players=nope\nview-distance=wat\nsimulation-distance=xyz\n\
+             network-compression-threshold=nan\nonline-mode=maybe\nwhite-list=2\nhardcore=yes\n",
+        );
+        let defaults = ServerProperties::default();
+        assert_eq!(invalid.server_port, defaults.server_port);
+        assert_eq!(invalid.max_players, defaults.max_players);
+        assert_eq!(invalid.view_distance, defaults.view_distance);
+        assert_eq!(invalid.simulation_distance, defaults.simulation_distance);
+        assert_eq!(
+            invalid.network_compression_threshold,
+            defaults.network_compression_threshold
+        );
+        assert_eq!(invalid.online_mode, defaults.online_mode);
+        assert_eq!(invalid.white_list, defaults.white_list);
+        assert_eq!(invalid.hardcore, defaults.hardcore);
+    }
+
+    #[test]
+    fn clamps_region_shift_chunks_on_deserialize() {
+        let low: ServerConfig =
+            toml::from_str("[performance]\nregion_shift_chunks = 0\n").expect("parse low");
+        assert_eq!(low.performance.region_shift_chunks, 1);
+
+        let neg: ServerConfig =
+            toml::from_str("[performance]\nregion_shift_chunks = -3\n").expect("parse neg");
+        assert_eq!(neg.performance.region_shift_chunks, 1);
+
+        let high: ServerConfig =
+            toml::from_str("[performance]\nregion_shift_chunks = 99\n").expect("parse high");
+        assert_eq!(high.performance.region_shift_chunks, 16);
+
+        let valid: ServerConfig =
+            toml::from_str("[performance]\nregion_shift_chunks = 8\n").expect("parse valid");
+        assert_eq!(valid.performance.region_shift_chunks, 8);
     }
 }
