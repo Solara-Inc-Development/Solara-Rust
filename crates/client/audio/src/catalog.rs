@@ -5,6 +5,27 @@ use serde::Deserialize;
 use std::collections::HashMap;
 use std::io::Cursor;
 
+/// Maximum compressed `.ogg` payload accepted by `decode_ogg_vorbis_to_mono_f32` (32 MiB).
+pub const MAX_OGG_BYTES: usize = 32 * 1024 * 1024;
+/// Maximum decoded mono `f32` sample count (16M samples = 64 MiB).
+pub const MAX_DECODED_SAMPLES: usize = 16 * 1024 * 1024;
+/// Maximum supported Vorbis channel count (7.1 surround).
+pub const MAX_AUDIO_CHANNELS: u8 = 8;
+/// Minimum supported Vorbis sample rate in Hz.
+pub const MIN_SAMPLE_RATE_HZ: u32 = 1_000;
+/// Maximum supported Vorbis sample rate in Hz.
+pub const MAX_SAMPLE_RATE_HZ: u32 = 192_000;
+
+/// Clamps `v` into `[min, max]`, replacing `NaN` with `nan_fallback`.
+#[inline]
+pub(crate) fn clamp_finite(v: f32, min: f32, max: f32, nan_fallback: f32) -> f32 {
+    if v.is_nan() {
+        nan_fallback
+    } else {
+        v.clamp(min, max)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(usize)]
 pub enum AudioCategory {
@@ -61,16 +82,17 @@ impl CategoryVolumes {
     }
 
     pub fn set(&mut self, category: AudioCategory, value: f32) {
-        self.levels[category as usize] = value.clamp(0.0, 1.0);
+        self.levels[category as usize] = clamp_finite(value, 0.0, 1.0, 0.0);
     }
 
     #[inline]
     pub fn effective_gain(&self, category: AudioCategory) -> f32 {
-        let master = self.levels[AudioCategory::Master as usize];
+        let master = clamp_finite(self.levels[AudioCategory::Master as usize], 0.0, 1.0, 0.0);
         if category == AudioCategory::Master {
             master
         } else {
-            (master * self.levels[category as usize]).clamp(0.0, 1.0)
+            let level = clamp_finite(self.levels[category as usize], 0.0, 1.0, 0.0);
+            clamp_finite(master * level, 0.0, 1.0, 0.0)
         }
     }
 }
@@ -164,8 +186,8 @@ impl SoundCatalog {
                         kind,
                     } => SoundAssetEntry {
                         sound_path: name,
-                        volume: volume.clamp(0.0, 4.0),
-                        pitch: pitch.clamp(0.25, 4.0),
+                        volume: clamp_finite(volume, 0.0, 4.0, 1.0),
+                        pitch: clamp_finite(pitch, 0.25, 4.0, 1.0),
                         weight: weight.max(1),
                         stream,
                         is_nested_event: kind.as_deref() == Some("event"),
@@ -187,7 +209,9 @@ impl SoundCatalog {
         let mut state = seed ^ 0x9E37_79B9_7F4A_7C15;
         for _ in 0..4 {
             let entries = self.events.get(current)?;
-            let total_w: u64 = entries.iter().map(|e| u64::from(e.weight.max(1))).sum();
+            let total_w: u64 = entries.iter().fold(0u64, |acc, e| {
+                acc.saturating_add(u64::from(e.weight.max(1)))
+            });
             if total_w == 0 {
                 return None;
             }
@@ -216,20 +240,89 @@ impl SoundCatalog {
     }
 }
 
+/// Validates the OGG page envelope and Vorbis identification header before invoking `lewton`.
+fn prevalidate_ogg_vorbis_header(ogg_bytes: &[u8]) -> Result<(), String> {
+    if ogg_bytes.is_empty() {
+        return Err("empty OGG Vorbis payload".into());
+    }
+    if ogg_bytes.len() > MAX_OGG_BYTES {
+        return Err("OGG Vorbis payload exceeds size cap".into());
+    }
+    if ogg_bytes.len() < 27 || &ogg_bytes[0..4] != b"OggS" {
+        return Err("invalid OGG page header".into());
+    }
+    if ogg_bytes[4] != 0 {
+        return Err(format!("unsupported OGG version {}", ogg_bytes[4]));
+    }
+    let seg_count = usize::from(ogg_bytes[26]);
+    if seg_count == 0 {
+        return Err("OGG header page has no segments".into());
+    }
+    let header_end = 27 + seg_count;
+    if ogg_bytes.len() < header_end {
+        return Err("truncated OGG segment table".into());
+    }
+    let first_seg = usize::from(ogg_bytes[27]);
+    let payload = &ogg_bytes[header_end..];
+    if payload.len() < first_seg {
+        return Err("truncated OGG identification packet".into());
+    }
+    if first_seg < 30 || &payload[0..7] != b"\x01vorbis" {
+        return Err("invalid or truncated Vorbis identification header".into());
+    }
+    let version = u32::from_le_bytes([payload[7], payload[8], payload[9], payload[10]]);
+    if version != 0 {
+        return Err(format!("unsupported Vorbis version {version}"));
+    }
+    let channels = payload[11];
+    if channels == 0 || channels > MAX_AUDIO_CHANNELS {
+        return Err(format!("unsupported Vorbis channel count {channels}"));
+    }
+    let sample_rate = u32::from_le_bytes([payload[12], payload[13], payload[14], payload[15]]);
+    if !(MIN_SAMPLE_RATE_HZ..=MAX_SAMPLE_RATE_HZ).contains(&sample_rate) {
+        return Err(format!("unsupported Vorbis sample rate {sample_rate}"));
+    }
+    let bs0 = payload[28] & 0x0f;
+    let bs1 = (payload[28] >> 4) & 0x0f;
+    if !(6..=13).contains(&bs0) || !(6..=13).contains(&bs1) || bs0 > bs1 {
+        return Err("invalid Vorbis blocksize".into());
+    }
+    if (payload[29] & 1) == 0 {
+        return Err("missing Vorbis identification framing bit".into());
+    }
+    Ok(())
+}
+
 /// Decodes a pure-Rust OGG Vorbis stream into normalized mono `[-1.0, 1.0]` `f32` samples and source sample rate.
 pub fn decode_ogg_vorbis_to_mono_f32(ogg_bytes: &[u8]) -> Result<(Vec<f32>, u32), String> {
+    prevalidate_ogg_vorbis_header(ogg_bytes)?;
     let mut reader = lewton::inside_ogg::OggStreamReader::new(Cursor::new(ogg_bytes))
         .map_err(|e| format!("invalid OGG Vorbis stream: {e}"))?;
-    let sample_rate = reader.ident_hdr.audio_sample_rate.max(1);
-    let channels = usize::from(reader.ident_hdr.audio_channels.max(1));
+    let sample_rate = reader.ident_hdr.audio_sample_rate;
+    if !(MIN_SAMPLE_RATE_HZ..=MAX_SAMPLE_RATE_HZ).contains(&sample_rate) {
+        return Err(format!("unsupported Vorbis sample rate {sample_rate}"));
+    }
+    let raw_channels = reader.ident_hdr.audio_channels;
+    if raw_channels == 0 || raw_channels > MAX_AUDIO_CHANNELS {
+        return Err(format!("unsupported Vorbis channel count {raw_channels}"));
+    }
+    let channels = usize::from(raw_channels);
     let mut mono = Vec::new();
     while let Some(pcm) = reader
         .read_dec_packet_itl()
         .map_err(|e| format!("Vorbis decode error: {e}"))?
     {
-        for frame in pcm.chunks(channels) {
+        let frames = pcm.len() / channels;
+        if mono
+            .len()
+            .checked_add(frames)
+            .is_none_or(|n| n > MAX_DECODED_SAMPLES)
+        {
+            return Err("decoded OGG audio exceeds memory cap".into());
+        }
+        for frame in pcm.chunks_exact(channels) {
             let sum: f32 = frame.iter().map(|&s| f32::from(s) / 32768.0).sum();
-            mono.push(sum / (frame.len() as f32));
+            mono.push((sum / (channels as f32)).clamp(-1.0, 1.0));
         }
     }
     Ok((mono, sample_rate))
@@ -237,18 +330,40 @@ pub fn decode_ogg_vorbis_to_mono_f32(ogg_bytes: &[u8]) -> Result<(Vec<f32>, u32)
 
 /// Linearly resamples mono `f32` audio from `src_hz` to `SAMPLE_RATE_HZ` when rates differ.
 pub fn resample_mono_to_target(samples: &[f32], src_hz: u32) -> Vec<f32> {
-    if samples.is_empty() || src_hz == 0 || src_hz == SAMPLE_RATE_HZ {
-        return samples.to_vec();
+    if samples.is_empty()
+        || src_hz == 0
+        || src_hz == SAMPLE_RATE_HZ
+        || !(MIN_SAMPLE_RATE_HZ..=MAX_SAMPLE_RATE_HZ).contains(&src_hz)
+    {
+        return samples
+            .iter()
+            .take(MAX_DECODED_SAMPLES)
+            .map(|&s| if s.is_finite() { s } else { 0.0 })
+            .collect();
     }
     let ratio = (SAMPLE_RATE_HZ as f64) / (src_hz as f64);
-    let out_len = ((samples.len() as f64) * ratio).round().max(1.0) as usize;
+    let out_len_f = (samples.len() as f64) * ratio;
+    if !out_len_f.is_finite() || out_len_f <= 0.0 {
+        return Vec::new();
+    }
+    let out_len = (out_len_f.round() as usize).clamp(1, MAX_DECODED_SAMPLES);
     let mut out = Vec::with_capacity(out_len);
     for i in 0..out_len {
         let src_pos = (i as f64) / ratio;
         let idx = (src_pos.floor() as usize).min(samples.len() - 1);
         let next = (idx + 1).min(samples.len() - 1);
         let frac = (src_pos - (idx as f64)) as f32;
-        out.push(samples[idx] + (samples[next] - samples[idx]) * frac);
+        let s0 = if samples[idx].is_finite() {
+            samples[idx]
+        } else {
+            0.0
+        };
+        let s1 = if samples[next].is_finite() {
+            samples[next]
+        } else {
+            0.0
+        };
+        out.push(s0 + (s1 - s0) * frac);
     }
     out
 }

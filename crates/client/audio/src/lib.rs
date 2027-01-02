@@ -4,11 +4,15 @@
 pub mod catalog;
 pub mod mixer;
 
+use catalog::clamp_finite;
 pub use catalog::{
-    AudioCategory, CategoryVolumes, SoundAssetEntry, SoundCatalog, decode_ogg_vorbis_to_mono_f32,
-    fallback_sfx_for_key, resample_mono_to_target,
+    AudioCategory, CategoryVolumes, MAX_AUDIO_CHANNELS, MAX_DECODED_SAMPLES, MAX_OGG_BYTES,
+    MAX_SAMPLE_RATE_HZ, MIN_SAMPLE_RATE_HZ, SoundAssetEntry, SoundCatalog,
+    decode_ogg_vorbis_to_mono_f32, fallback_sfx_for_key, resample_mono_to_target,
 };
 pub use mixer::{AudioMixer, encode_wav_16bit_stereo, stereo_pan_gains};
+
+const MAX_DECODED_OGG_CACHE_ENTRIES: usize = 512;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -66,14 +70,17 @@ impl SfxEvent {
 /// Computes linear-quadratic 3D distance volume attenuation in `[0.0, 1.0]`.
 #[inline]
 pub fn spatial_attenuation(listener: [f32; 3], source: [f32; 3], max_distance: f32) -> f32 {
+    if !max_distance.is_finite() || max_distance <= 0.0 {
+        return 0.0;
+    }
     let dx = listener[0] - source[0];
     let dy = listener[1] - source[1];
     let dz = listener[2] - source[2];
     let dist = (dx * dx + dy * dy + dz * dz).sqrt();
-    if dist >= max_distance {
+    if !dist.is_finite() || dist >= max_distance {
         0.0
     } else {
-        let norm = 1.0 - (dist / max_distance.max(0.001));
+        let norm = (1.0 - (dist / max_distance)).clamp(0.0, 1.0);
         norm * norm
     }
 }
@@ -93,7 +100,7 @@ pub fn synthesize_clean_room_pcm(event: SfxEvent, volume: f32) -> Vec<i16> {
     };
 
     let sample_count = (SAMPLE_RATE_HZ as usize * duration_ms) / 1000;
-    let gain = volume.clamp(0.0, 1.0) * 18_000.0;
+    let gain = clamp_finite(volume, 0.0, 1.0, 0.0) * 18_000.0;
     let mut out = Vec::with_capacity(sample_count);
     let mut lfsr = 0xACE1u32;
 
@@ -115,10 +122,10 @@ pub fn synthesize_clean_room_pcm(event: SfxEvent, volume: f32) -> Vec<i16> {
 
 /// Encodes a standard 44-byte RIFF/WAVE header + 16-bit mono PCM payload for OS audio players.
 pub fn encode_wav_16bit_mono(pcm: &[i16], sample_rate: u32) -> Vec<u8> {
-    let data_bytes = (pcm.len() * 2) as u32;
+    let data_bytes = u32::try_from(pcm.len().saturating_mul(2)).unwrap_or(u32::MAX);
     let riff_size = 36u32.saturating_add(data_bytes);
-    let byte_rate = sample_rate * 2;
-    let mut out = Vec::with_capacity(44 + pcm.len() * 2);
+    let byte_rate = sample_rate.saturating_mul(2);
+    let mut out = Vec::with_capacity(44usize.saturating_add(pcm.len().saturating_mul(2)));
     out.extend_from_slice(b"RIFF");
     out.extend_from_slice(&riff_size.to_le_bytes());
     out.extend_from_slice(b"WAVEfmt ");
@@ -243,7 +250,7 @@ fn windows_stream<T: cpal::SizedSample + cpal::FromSample<i16>>(
 }
 
 pub fn menu_click(master: f32, ui: f32) {
-    let gain = master * ui * 0.55;
+    let gain = clamp_finite(master, 0.0, 1.0, 0.0) * clamp_finite(ui, 0.0, 1.0, 0.0) * 0.55;
     if gain > 0.001 {
         let _ = output().try_send((effect_clip(SfxEvent::UiClick), 1., gain, gain));
     }
@@ -356,10 +363,15 @@ impl SoundTriggerQueue {
         if let Some(ogg) = maybe_ogg
             && let Ok((samples, hz)) = decode_ogg_vorbis_to_mono_f32(&ogg)
         {
-            let resampled = Arc::new(resample_mono_to_target(&samples, hz));
-            self.decoded_ogg_cache
-                .insert(asset_key.to_owned(), Arc::clone(&resampled));
-            return resampled;
+            let resampled_vec = resample_mono_to_target(&samples, hz);
+            if !resampled_vec.is_empty() {
+                let resampled = Arc::new(resampled_vec);
+                if self.decoded_ogg_cache.len() < MAX_DECODED_OGG_CACHE_ENTRIES {
+                    self.decoded_ogg_cache
+                        .insert(asset_key.to_owned(), Arc::clone(&resampled));
+                }
+                return resampled;
+            }
         }
         let synth: Vec<f32> = synthesize_clean_room_pcm(fallback_event, fallback_vol)
             .into_iter()
@@ -378,15 +390,23 @@ impl SoundTriggerQueue {
         if cat_gain <= 0.001 {
             return 0;
         }
-        let max_dist = (16.0 * req.volume.max(1.0)).min(64.0);
+        let req_vol = clamp_finite(req.volume, 0.0, 16.0, 0.0);
+        let req_pitch = clamp_finite(req.pitch, 0.25, 4.0, 1.0);
+        let max_dist = (16.0 * req_vol.max(1.0)).min(64.0);
         let atten = req
             .source_pos
             .map(|src| spatial_attenuation(req.listener_pos, src, max_dist))
             .unwrap_or(1.0);
         let picked = self.catalog.pick_sound(req.sound_key, req.seed);
-        let asset_vol = picked.as_ref().map(|e| e.volume).unwrap_or(1.0);
-        let asset_pitch = picked.as_ref().map(|e| e.pitch).unwrap_or(1.0);
-        let total_gain = (cat_gain * atten * req.volume * asset_vol).clamp(0.0, 1.5);
+        let asset_vol = picked
+            .as_ref()
+            .map(|e| clamp_finite(e.volume, 0.0, 4.0, 1.0))
+            .unwrap_or(1.0);
+        let asset_pitch = picked
+            .as_ref()
+            .map(|e| clamp_finite(e.pitch, 0.25, 4.0, 1.0))
+            .unwrap_or(1.0);
+        let total_gain = clamp_finite(cat_gain * atten * req_vol * asset_vol, 0.0, 1.5, 0.0);
         if total_gain <= 0.005 {
             return 0;
         }
@@ -405,10 +425,9 @@ impl SoundTriggerQueue {
             total_gain,
         );
         let frame_len = samples.len();
-        self.queued_events += 1;
-        let _ = self
-            .audio_tx
-            .try_send((samples, req.pitch * asset_pitch, gl, gr));
+        self.queued_events = self.queued_events.saturating_add(1);
+        let final_pitch = clamp_finite(req_pitch * asset_pitch, 0.25, 4.0, 1.0);
+        let _ = self.audio_tx.try_send((samples, final_pitch, gl, gr));
         frame_len
     }
 
@@ -455,14 +474,18 @@ impl SoundTriggerQueue {
             SfxEvent::BlockBreak | SfxEvent::BlockPlace => AudioCategory::Blocks,
             _ => AudioCategory::Players,
         };
-        let vol =
-            spatial_attenuation(listener, source, 16.) * self.volumes.effective_gain(category);
+        let vol = clamp_finite(
+            spatial_attenuation(listener, source, 16.) * self.volumes.effective_gain(category),
+            0.0,
+            1.0,
+            0.0,
+        );
         if vol <= 0.01 {
             return 0;
         }
         let pcm = effect_clip(event);
         let len = pcm.len();
-        self.queued_events += 1;
+        self.queued_events = self.queued_events.saturating_add(1);
         let _ = self.audio_tx.try_send((pcm, 1., vol, vol));
         len
     }
@@ -550,5 +573,174 @@ mod tests {
         assert!(gr > gl || gl > gr); // distinct lateral panning off-center
 
         assert!(decode_ogg_vorbis_to_mono_f32(b"not_an_ogg").is_err());
+    }
+
+    fn make_ogg_vorbis_ident(
+        ogg_version: u8,
+        vorbis_version: u32,
+        channels: u8,
+        sample_rate: u32,
+        blocksizes: u8,
+        framing: u8,
+    ) -> Vec<u8> {
+        let mut buf = Vec::with_capacity(58);
+        buf.extend_from_slice(b"OggS");
+        buf.push(ogg_version);
+        buf.push(0x02); // BOS
+        buf.extend_from_slice(&[0u8; 8]); // granule
+        buf.extend_from_slice(&1u32.to_le_bytes()); // serial
+        buf.extend_from_slice(&0u32.to_le_bytes()); // seq
+        buf.extend_from_slice(&0u32.to_le_bytes()); // crc
+        buf.push(1); // page_segments
+        buf.push(30); // ident packet length
+        buf.extend_from_slice(b"\x01vorbis");
+        buf.extend_from_slice(&vorbis_version.to_le_bytes());
+        buf.push(channels);
+        buf.extend_from_slice(&sample_rate.to_le_bytes());
+        buf.extend_from_slice(&0i32.to_le_bytes()); // bitrate max
+        buf.extend_from_slice(&0i32.to_le_bytes()); // bitrate nom
+        buf.extend_from_slice(&0i32.to_le_bytes()); // bitrate min
+        buf.push(blocksizes);
+        buf.push(framing);
+        buf
+    }
+
+    #[test]
+    fn ogg_vorbis_decoder_rejects_corrupt_truncated_and_extreme_headers() {
+        assert!(decode_ogg_vorbis_to_mono_f32(b"").is_err());
+        assert!(decode_ogg_vorbis_to_mono_f32(b"OggS").is_err());
+        assert!(decode_ogg_vorbis_to_mono_f32(&[0u8; 64]).is_err());
+
+        // Truncated segment table and truncated identification packet
+        let mut trunc = b"OggS\0\x02".to_vec();
+        trunc.resize(27, 0);
+        trunc[26] = 10;
+        assert!(decode_ogg_vorbis_to_mono_f32(&trunc).is_err());
+
+        let valid_like = make_ogg_vorbis_ident(0, 0, 2, 44_100, 0xba, 1);
+        assert!(decode_ogg_vorbis_to_mono_f32(&valid_like[..40]).is_err());
+
+        // Unsupported OGG/Vorbis versions, channel counts, sample rates, blocksizes, framing
+        assert!(
+            decode_ogg_vorbis_to_mono_f32(&make_ogg_vorbis_ident(1, 0, 2, 44_100, 0xba, 1))
+                .is_err()
+        );
+        assert!(
+            decode_ogg_vorbis_to_mono_f32(&make_ogg_vorbis_ident(0, 1, 2, 44_100, 0xba, 1))
+                .is_err()
+        );
+        assert!(
+            decode_ogg_vorbis_to_mono_f32(&make_ogg_vorbis_ident(0, 0, 0, 44_100, 0xba, 1))
+                .is_err()
+        );
+        assert!(
+            decode_ogg_vorbis_to_mono_f32(&make_ogg_vorbis_ident(0, 0, 255, 44_100, 0xba, 1))
+                .is_err()
+        );
+        assert!(
+            decode_ogg_vorbis_to_mono_f32(&make_ogg_vorbis_ident(0, 0, 2, 0, 0xba, 1)).is_err()
+        );
+        assert!(
+            decode_ogg_vorbis_to_mono_f32(&make_ogg_vorbis_ident(0, 0, 2, 200, 0xba, 1)).is_err()
+        );
+        assert!(
+            decode_ogg_vorbis_to_mono_f32(&make_ogg_vorbis_ident(0, 0, 2, u32::MAX, 0xba, 1))
+                .is_err()
+        );
+        assert!(
+            decode_ogg_vorbis_to_mono_f32(&make_ogg_vorbis_ident(0, 0, 2, 44_100, 0xab, 1))
+                .is_err()
+        );
+        assert!(
+            decode_ogg_vorbis_to_mono_f32(&make_ogg_vorbis_ident(0, 0, 2, 44_100, 0xff, 1))
+                .is_err()
+        );
+        assert!(
+            decode_ogg_vorbis_to_mono_f32(&make_ogg_vorbis_ident(0, 0, 2, 44_100, 0xba, 0))
+                .is_err()
+        );
+        // Passes header prevalidation then cleanly fails CRC/missing comment header in lewton
+        assert!(decode_ogg_vorbis_to_mono_f32(&valid_like).is_err());
+    }
+
+    #[test]
+    fn volume_pitch_attenuation_and_resampler_guard_nan_inf_and_headless_spam() {
+        assert_eq!(spatial_attenuation([f32::NAN; 3], [0.0; 3], 16.0), 0.0);
+        assert_eq!(spatial_attenuation([0.0; 3], [0.0; 3], f32::NAN), 0.0);
+        assert_eq!(spatial_attenuation([0.0; 3], [0.0; 3], 0.0), 0.0);
+        assert_eq!(spatial_attenuation([0.0; 3], [0.0; 3], -5.0), 0.0);
+        assert_eq!(
+            spatial_attenuation([0.0; 3], [f32::INFINITY, 0.0, 0.0], 16.0),
+            0.0
+        );
+
+        let mut vols = CategoryVolumes::default();
+        vols.set(AudioCategory::Master, f32::NAN);
+        assert_eq!(vols.get(AudioCategory::Master), 0.0);
+        vols.set(AudioCategory::Master, f32::INFINITY);
+        assert_eq!(vols.get(AudioCategory::Master), 1.0);
+        vols.set(AudioCategory::Blocks, f32::NEG_INFINITY);
+        assert_eq!(vols.effective_gain(AudioCategory::Blocks), 0.0);
+
+        let silent = synthesize_clean_room_pcm(SfxEvent::UiClick, f32::NAN);
+        assert!(silent.iter().all(|&s| s == 0));
+        let loud = synthesize_clean_room_pcm(SfxEvent::UiClick, f32::INFINITY);
+        assert!(loud.iter().any(|&s| s != 0));
+
+        // Extreme sample rates do not OOM or panic.
+        assert_eq!(resample_mono_to_target(&[0.5, f32::NAN], 1), vec![0.5, 0.0]);
+        assert_eq!(resample_mono_to_target(&[0.25; 4], u32::MAX), vec![0.25; 4]);
+        let halved = resample_mono_to_target(&[0.0; 44_100], 44_100);
+        assert_eq!(halved.len(), SAMPLE_RATE_HZ as usize);
+
+        // NaN/Inf JSON volume/pitch sanitize cleanly and nested cycles terminate.
+        let cat = SoundCatalog::parse_sounds_json(
+            r#"{
+                "huge": {"sounds": [{"name": "a", "volume": 1e39, "pitch": 1e39}]},
+                "loop_a": {"sounds": [{"name": "loop_b", "type": "event"}]},
+                "loop_b": {"sounds": [{"name": "loop_a", "type": "event"}]}
+            }"#,
+        )
+        .expect("parse");
+        let huge = cat.pick_sound("huge", 1).expect("huge");
+        assert_eq!(huge.volume, 4.0);
+        assert_eq!(huge.pitch, 4.0);
+        assert!(cat.pick_sound("loop_a", 1).is_none());
+
+        // Safe headless operation under NaN/Inf inputs and queue saturation (> 32 voices).
+        menu_click(f32::NAN, f32::INFINITY);
+        let mut q = SoundTriggerQueue::new("./assets");
+        assert_eq!(
+            q.trigger_mc_sound(
+                McSoundRequest {
+                    sound_key: "ui.button.click",
+                    category: AudioCategory::Ui,
+                    listener_pos: [0.0; 3],
+                    listener_yaw_deg: f32::NAN,
+                    source_pos: None,
+                    volume: f32::NAN,
+                    pitch: f32::NAN,
+                    seed: 0,
+                },
+                None
+            ),
+            0
+        );
+        for seed in 0..48u64 {
+            let _ = q.trigger_mc_sound(
+                McSoundRequest {
+                    sound_key: "block.stone.break",
+                    category: AudioCategory::Blocks,
+                    listener_pos: [0.0; 3],
+                    listener_yaw_deg: 0.0,
+                    source_pos: Some([1.0, 0.0, 0.0]),
+                    volume: f32::INFINITY,
+                    pitch: f32::INFINITY,
+                    seed,
+                },
+                None,
+            );
+        }
+        assert_eq!(q.total_triggered(), 48);
     }
 }

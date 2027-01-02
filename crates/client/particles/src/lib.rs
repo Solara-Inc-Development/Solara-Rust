@@ -47,6 +47,7 @@ pub enum BiomeAmbient {
 #[derive(Debug, Clone)]
 pub struct ParticleWorld {
     particles: Vec<Particle>,
+    evict_cursor: usize,
     raining: bool,
     nether_biome: Option<NetherBiomeAmbient>,
     biome_ambient: Option<BiomeAmbient>,
@@ -65,6 +66,7 @@ impl ParticleWorld {
     pub fn new() -> Self {
         Self {
             particles: Vec::with_capacity(MAX_ACTIVE_PARTICLES),
+            evict_cursor: 0,
             raining: false,
             nether_biome: None,
             biome_ambient: None,
@@ -86,10 +88,23 @@ impl ParticleWorld {
 
     #[inline]
     fn push_capped(&mut self, p: Particle) {
-        if self.particles.len() >= MAX_ACTIVE_PARTICLES {
-            self.particles.swap_remove(0);
+        if !p.pos.is_finite()
+            || !p.vel.is_finite()
+            || !p.half_extents.is_finite()
+            || p.half_extents.min_element() < 0.0
+            || !p.gravity_scale.is_finite()
+            || !p.life_left.is_finite()
+            || p.life_left <= 0.0
+        {
+            return;
         }
-        self.particles.push(p);
+        if self.particles.len() >= MAX_ACTIVE_PARTICLES {
+            let idx = self.evict_cursor % self.particles.len();
+            self.evict_cursor = self.evict_cursor.wrapping_add(1);
+            self.particles[idx] = p;
+        } else {
+            self.particles.push(p);
+        }
     }
 
     pub fn set_raining(&mut self, raining: bool) {
@@ -127,10 +142,13 @@ impl ParticleWorld {
 
     /// Spawns `count` particles for any official MC `26.3` particle registry ID (`0..=127`).
     pub fn spawn_mc_particle(&mut self, particle_id: u32, origin: Vec3, count: usize) -> bool {
+        if !origin.is_finite() {
+            return false;
+        }
         let Some(spec) = solara_data::particle_spec(particle_id) else {
             return false;
         };
-        let n = count.clamp(1, 32);
+        let n = count.min(32);
         for _ in 0..n {
             let ox = (self.next_f32() - 0.5) * 0.6;
             let oy = (self.next_f32() - 0.5) * 0.6;
@@ -301,6 +319,9 @@ impl ParticleWorld {
 
     /// Spawns swirling lingering potion cloud particles within `radius` around an `AreaEffectCloud`.
     pub fn spawn_potion_cloud(&mut self, origin: Vec3, radius: f32, rgba: [u8; 4]) {
+        if !origin.is_finite() || radius.is_nan() {
+            return;
+        }
         let r = radius.clamp(0.3, 6.0);
         for _ in 0..6 {
             let ang = self.next_f32() * std::f32::consts::TAU;
@@ -323,9 +344,21 @@ impl ParticleWorld {
 
     /// Advances active particles and spawns falling Overworld 3D rain streaks around `camera_pos`.
     pub fn step(&mut self, dt: f32, camera_pos: Vec3) {
-        let dt = dt.clamp(0.0, 0.1);
+        if !dt.is_finite() || dt <= 0.0 {
+            return;
+        }
+        let dt = dt.min(0.1);
+        let drag = 0.98_f32.powf(dt * 20.0);
         let mut i = 0;
         while i < self.particles.len() {
+            if !self.particles[i].pos.is_finite()
+                || !self.particles[i].vel.is_finite()
+                || !self.particles[i].gravity_scale.is_finite()
+                || !self.particles[i].life_left.is_finite()
+            {
+                self.particles.swap_remove(i);
+                continue;
+            }
             self.particles[i].life_left -= dt;
             if self.particles[i].life_left <= 0.0 {
                 self.particles.swap_remove(i);
@@ -333,9 +366,20 @@ impl ParticleWorld {
             }
             let g = self.particles[i].gravity_scale;
             self.particles[i].vel.y -= 18.0 * g * dt;
+            if g != 0.0 {
+                self.particles[i].vel *= drag;
+            }
             let vel = self.particles[i].vel;
             self.particles[i].pos += vel * dt;
+            if !self.particles[i].pos.is_finite() || !self.particles[i].vel.is_finite() {
+                self.particles.swap_remove(i);
+                continue;
+            }
             i += 1;
+        }
+
+        if !camera_pos.is_finite() {
+            return;
         }
 
         if let Some(ambient) = self.biome_ambient {
@@ -446,7 +490,7 @@ impl ParticleWorld {
                     1.8,
                 ),
             };
-            self.ambient_accum += dt * rate;
+            self.ambient_accum = (self.ambient_accum + dt * rate).clamp(0.0, 24.0);
             let spawn_cnt = (self.ambient_accum as usize).min(12);
             self.ambient_accum -= spawn_cnt as f32;
             for _ in 0..spawn_cnt {
@@ -467,8 +511,14 @@ impl ParticleWorld {
                 });
             }
         }
-        if self.nether_biome.is_none() && self.raining {
-            self.rain_accum += dt * 180.0;
+        if self.nether_biome.is_none()
+            && !matches!(
+                self.biome_ambient,
+                Some(BiomeAmbient::Nether(_) | BiomeAmbient::EndMotes)
+            )
+            && self.raining
+        {
+            self.rain_accum = (self.rain_accum + dt * 180.0).clamp(0.0, 48.0);
             let spawn_cnt = (self.rain_accum as usize).min(24);
             self.rain_accum -= spawn_cnt as f32;
             for _ in 0..spawn_cnt {
@@ -488,6 +538,10 @@ impl ParticleWorld {
     }
     /// Spawns bright orange/yellow blast flash, billowing smoke, and flying debris particles.
     pub fn spawn_explosion(&mut self, origin: Vec3, power: f32) {
+        if !origin.is_finite() || !power.is_finite() || power <= 0.0 {
+            return;
+        }
+        let power = power.clamp(0.25, 16.0);
         let count = ((power * 8.0) as usize).clamp(16, 48);
         for i in 0..count {
             let ox = (self.next_f32() - 0.5) * power * 0.6;
@@ -583,6 +637,10 @@ mod tests {
 
     #[test]
     fn all_128_mc_26_3_particles_spawn_cleanly() {
+        assert_eq!(
+            solara_data::covered_particle_type_count(),
+            solara_data::generated_particles::TOTAL_PARTICLE_TYPES
+        );
         let mut pw = ParticleWorld::new();
         for pid in 0..solara_data::generated_particles::TOTAL_PARTICLE_TYPES as u32 {
             assert!(
@@ -590,7 +648,82 @@ mod tests {
                 "particle {pid} failed to spawn"
             );
         }
+        assert!(pw.spawn_mc_particle(0, Vec3::ZERO, 0));
         assert!(!pw.spawn_mc_particle(128, Vec3::ZERO, 1));
+        assert!(!pw.spawn_mc_particle(0, Vec3::splat(f32::NAN), 4));
+        assert!(!pw.spawn_mc_particle(0, Vec3::splat(f32::INFINITY), 4));
         assert!(!pw.particles().is_empty());
+    }
+
+    #[test]
+    fn pool_cap_and_nan_inf_guards_prevent_oom_and_poisoning() {
+        let mut pw = ParticleWorld::new();
+        for _ in 0..100 {
+            pw.spawn_explosion(Vec3::ZERO, 100.0);
+        }
+        assert_eq!(pw.particles().len(), MAX_ACTIVE_PARTICLES);
+        assert!(
+            pw.particles()
+                .iter()
+                .all(|p| p.pos.is_finite() && p.vel.is_finite())
+        );
+
+        let mut clean = ParticleWorld::new();
+        clean.spawn_explosion(Vec3::ZERO, f32::NAN);
+        clean.spawn_explosion(Vec3::ZERO, f32::INFINITY);
+        clean.spawn_explosion(Vec3::ZERO, -2.0);
+        clean.spawn_potion_cloud(Vec3::ZERO, f32::NAN, [255, 0, 255, 255]);
+        clean.spawn_combat_sparks(Vec3::splat(f32::NAN));
+        clean.spawn_love_hearts(Vec3::splat(f32::INFINITY));
+        assert!(clean.particles().is_empty());
+
+        // Valid particle survives NaN/negative dt without corruption, then decays with gravity & drag.
+        clean.spawn_block_break([0, 0, 0], [180, 180, 180, 255]);
+        let initial_vel = clean.particles()[0].vel;
+        clean.step(f32::NAN, Vec3::ZERO);
+        clean.step(-0.1, Vec3::ZERO);
+        assert_eq!(clean.particles()[0].vel, initial_vel);
+        clean.step(0.05, Vec3::splat(f32::NAN));
+        assert!(clean.particles()[0].vel.y < initial_vel.y);
+        assert!(clean.particles()[0].vel.x.abs() <= initial_vel.x.abs());
+        assert!(clean.particles().iter().all(|p| p.pos.is_finite()));
+    }
+
+    #[test]
+    fn rain_suppressed_in_nether_and_end_and_all_biomes_expire() {
+        let mut pw = ParticleWorld::new();
+        pw.set_raining(true);
+        pw.set_biome_ambient(Some(BiomeAmbient::EndMotes));
+        pw.step(0.1, Vec3::ZERO);
+        assert!(pw.particles().iter().all(|p| p.vel.y > -5.0));
+
+        let biomes = [
+            BiomeAmbient::SnowFlakes,
+            BiomeAmbient::CherryPetals,
+            BiomeAmbient::PaleLeaves,
+            BiomeAmbient::AutumnLeaves,
+            BiomeAmbient::SporeBlossom,
+            BiomeAmbient::SulfurMist,
+            BiomeAmbient::SculkMotes,
+            BiomeAmbient::SwampFireflies,
+            BiomeAmbient::DesertDust,
+            BiomeAmbient::EndMotes,
+            BiomeAmbient::Nether(NetherBiomeAmbient::Wastes),
+            BiomeAmbient::Nether(NetherBiomeAmbient::SoulSandValley),
+            BiomeAmbient::Nether(NetherBiomeAmbient::CrimsonForest),
+            BiomeAmbient::Nether(NetherBiomeAmbient::WarpedForest),
+            BiomeAmbient::Nether(NetherBiomeAmbient::BasaltDeltas),
+        ];
+        pw.set_raining(false);
+        for biome in biomes {
+            pw.set_biome_ambient(Some(biome));
+            pw.step(0.1, Vec3::ZERO);
+            assert!(!pw.particles().is_empty());
+        }
+        pw.set_biome_ambient(None);
+        for _ in 0..50 {
+            pw.step(0.1, Vec3::ZERO);
+        }
+        assert!(pw.particles().is_empty());
     }
 }
