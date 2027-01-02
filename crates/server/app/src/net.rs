@@ -423,7 +423,10 @@ pub async fn handle_client(
         state.server_cfg.performance.packet_rate_limit_per_sec,
     );
 
-    let Some((pkt_id, payload)) = conn.read_packet().await? else {
+    let Some((pkt_id, payload)) = tokio::time::timeout(Duration::from_secs(30), conn.read_packet())
+        .await
+        .map_err(|_| anyhow::anyhow!("login hello timed out from {peer}"))??
+    else {
         return Ok(());
     };
     if pkt_id != HandshakeC2s::PACKET_ID {
@@ -450,7 +453,16 @@ async fn handle_status(
     conn: &mut FramedConnection<impl PacketStream>,
     state: &SharedServerState,
 ) -> Result<()> {
-    while let Some((pkt_id, payload)) = conn.read_packet().await? {
+    let mut requests = 0u32;
+    while let Some((pkt_id, payload)) =
+        tokio::time::timeout(Duration::from_secs(15), conn.read_packet())
+            .await
+            .map_err(|_| anyhow::anyhow!("status request timed out"))??
+    {
+        requests += 1;
+        if requests > 8 {
+            break;
+        }
         match pkt_id {
             generated_packets::status::serverbound::STATUS_REQUEST => {
                 let mut event = StatusPingEvent {
@@ -535,7 +547,10 @@ async fn handle_login(
         return Ok(());
     }
 
-    let Some((pkt_id, payload)) = conn.read_packet().await? else {
+    let Some((pkt_id, payload)) = tokio::time::timeout(Duration::from_secs(30), conn.read_packet())
+        .await
+        .map_err(|_| anyhow::anyhow!("login hello timed out from {peer}"))??
+    else {
         return Ok(());
     };
     if pkt_id != LoginHelloC2s::PACKET_ID {
