@@ -169,7 +169,11 @@ impl GuiAtlasMap {
         if let Some(handle) = handle_uv {
             let [x, y, w, h] = slider.rect;
             let thumb_w = 8.0 * u;
-            let clamped = slider.ratio.clamp(0.0, 1.0);
+            let clamped = if slider.ratio.is_finite() {
+                slider.ratio.clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
             let tx = x + ((w - thumb_w) * clamped).floor();
             push_nine_slice(out, (sw, sh), [tx, y, thumb_w, h], handle, 2.0 * u, white);
         }
