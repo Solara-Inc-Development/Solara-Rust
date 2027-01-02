@@ -1,4 +1,5 @@
 pub mod admin;
+mod be_persistence;
 pub mod config;
 pub mod net;
 pub mod perf_opt;

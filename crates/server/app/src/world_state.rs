@@ -600,6 +600,7 @@ impl LiveWorld {
         let has_skylight = dimension_kind.has_skylight();
         let mut region_cache: HashMap<(i32, i32), AnvilRegion> = HashMap::new();
         let mut disk_chunks: Vec<WorldChunk> = Vec::new();
+        let mut loaded_bes = crate::be_persistence::LoadedBlockEntities::default();
         let mut missing_coords: Vec<ChunkPos> = Vec::new();
 
         for cz in -spawn_radius..=spawn_radius {
@@ -612,10 +613,11 @@ impl LiveWorld {
                     e.insert(reg);
                 }
                 let reg = &region_cache[&rcoords];
-                if let Some(saved) =
-                    reg.get_chunk_with_bounds(pos, min_y, section_count, has_skylight)?
+                if let Some((saved, bes)) =
+                    reg.get_chunk_with_block_entities(pos, min_y, section_count, has_skylight)?
                 {
                     disk_chunks.push(saved);
+                    loaded_bes.hydrate_from_tags(&bes);
                 } else {
                     missing_coords.push(pos);
                 }
@@ -752,21 +754,21 @@ impl LiveWorld {
             fishing_hooks: RwLock::new(HashMap::new()),
             item_drops: RwLock::new(HashMap::new()),
             xp_orbs: RwLock::new(HashMap::new()),
-            chests: RwLock::new(HashMap::new()),
-            furnaces: RwLock::new(HashMap::new()),
-            brewing_stands: RwLock::new(HashMap::new()),
-            beacons: RwLock::new(HashMap::new()),
+            chests: RwLock::new(loaded_bes.chests),
+            furnaces: RwLock::new(loaded_bes.furnaces),
+            brewing_stands: RwLock::new(loaded_bes.brewing_stands),
+            beacons: RwLock::new(loaded_bes.beacons),
             conduits: RwLock::new(HashSet::new()),
             sculk: RwLock::new(server_world::deep_dark::SculkSystem::default()),
             warden_brains: RwLock::new(HashMap::new()),
             trial_chambers: RwLock::new(server_world::trial_chamber::TrialChamberSystem::default()),
             breeze_brains: RwLock::new(HashMap::new()),
             wind_charges: RwLock::new(Vec::new()),
-            shulker_boxes: RwLock::new(HashMap::new()),
-            hoppers: RwLock::new(HashMap::new()),
-            dispensers: RwLock::new(HashMap::new()),
-            crafters: RwLock::new(HashMap::new()),
-            jukeboxes: RwLock::new(HashMap::new()),
+            shulker_boxes: RwLock::new(loaded_bes.shulker_boxes),
+            hoppers: RwLock::new(loaded_bes.hoppers),
+            dispensers: RwLock::new(loaded_bes.dispensers),
+            crafters: RwLock::new(loaded_bes.crafters),
+            jukeboxes: RwLock::new(loaded_bes.jukeboxes),
             primed_tnts: RwLock::new(HashMap::new()),
             falling_blocks: RwLock::new(HashMap::new()),
             armor_stands: RwLock::new(HashMap::new()),
@@ -1563,42 +1565,48 @@ impl LiveWorld {
             }
             false
         };
-        if let Some(c) = self.chests.write().expect("chests lock").get_mut(&pos) {
-            return insert_slice(&mut c.slots);
-        }
-        if let Some(h) = self.hoppers.write().expect("hoppers lock").get_mut(&pos) {
-            return insert_slice(&mut h.slots);
-        }
-        if let Some(d) = self
-            .dispensers
-            .write()
-            .expect("dispensers lock")
-            .get_mut(&pos)
-        {
-            return insert_slice(d);
-        }
-        if let Some(cr) = self.crafters.write().expect("crafters lock").get_mut(&pos) {
-            return insert_slice(cr);
-        }
-        if let Some(sb) = self
-            .shulker_boxes
-            .write()
-            .expect("shulker_boxes lock")
-            .get_mut(&pos)
-        {
-            return insert_slice(sb);
-        }
-        if let Some(f) = self.furnaces.write().expect("furnaces lock").get_mut(&pos) {
-            if f.input.is_empty() {
-                f.input = one;
-                return true;
+        let inserted = 'ins: {
+            if let Some(c) = self.chests.write().expect("chests lock").get_mut(&pos) {
+                break 'ins insert_slice(&mut c.slots);
             }
-            if f.input.item_id == one.item_id && f.input.count < max_s {
-                f.input.count += 1;
-                return true;
+            if let Some(h) = self.hoppers.write().expect("hoppers lock").get_mut(&pos) {
+                break 'ins insert_slice(&mut h.slots);
             }
+            if let Some(d) = self
+                .dispensers
+                .write()
+                .expect("dispensers lock")
+                .get_mut(&pos)
+            {
+                break 'ins insert_slice(d);
+            }
+            if let Some(cr) = self.crafters.write().expect("crafters lock").get_mut(&pos) {
+                break 'ins insert_slice(cr);
+            }
+            if let Some(sb) = self
+                .shulker_boxes
+                .write()
+                .expect("shulker_boxes lock")
+                .get_mut(&pos)
+            {
+                break 'ins insert_slice(sb);
+            }
+            if let Some(f) = self.furnaces.write().expect("furnaces lock").get_mut(&pos) {
+                if f.input.is_empty() {
+                    f.input = one;
+                    break 'ins true;
+                }
+                if f.input.item_id == one.item_id && f.input.count < max_s {
+                    f.input.count += 1;
+                    break 'ins true;
+                }
+            }
+            false
+        };
+        if inserted {
+            self.mark_chunk_dirty_at(pos);
         }
-        false
+        inserted
     }
 
     /// Attempts to extract a single item from any container block entity at `pos`.
@@ -1616,42 +1624,48 @@ impl LiveWorld {
             }
             None
         };
-        if let Some(c) = self.chests.write().expect("chests lock").get_mut(&pos) {
-            return take_slice(&mut c.slots);
-        }
-        if let Some(h) = self.hoppers.write().expect("hoppers lock").get_mut(&pos) {
-            return take_slice(&mut h.slots);
-        }
-        if let Some(d) = self
-            .dispensers
-            .write()
-            .expect("dispensers lock")
-            .get_mut(&pos)
-        {
-            return take_slice(d);
-        }
-        if let Some(cr) = self.crafters.write().expect("crafters lock").get_mut(&pos) {
-            return take_slice(cr);
-        }
-        if let Some(sb) = self
-            .shulker_boxes
-            .write()
-            .expect("shulker_boxes lock")
-            .get_mut(&pos)
-        {
-            return take_slice(sb);
-        }
-        if let Some(f) = self.furnaces.write().expect("furnaces lock").get_mut(&pos)
-            && !f.output.is_empty()
-        {
-            let one = f.output.with_count(1);
-            f.output.count -= 1;
-            if f.output.count == 0 {
-                f.output = ItemStack::EMPTY;
+        let extracted = 'ext: {
+            if let Some(c) = self.chests.write().expect("chests lock").get_mut(&pos) {
+                break 'ext take_slice(&mut c.slots);
             }
-            return Some(one);
+            if let Some(h) = self.hoppers.write().expect("hoppers lock").get_mut(&pos) {
+                break 'ext take_slice(&mut h.slots);
+            }
+            if let Some(d) = self
+                .dispensers
+                .write()
+                .expect("dispensers lock")
+                .get_mut(&pos)
+            {
+                break 'ext take_slice(d);
+            }
+            if let Some(cr) = self.crafters.write().expect("crafters lock").get_mut(&pos) {
+                break 'ext take_slice(cr);
+            }
+            if let Some(sb) = self
+                .shulker_boxes
+                .write()
+                .expect("shulker_boxes lock")
+                .get_mut(&pos)
+            {
+                break 'ext take_slice(sb);
+            }
+            if let Some(f) = self.furnaces.write().expect("furnaces lock").get_mut(&pos)
+                && !f.output.is_empty()
+            {
+                let one = f.output.with_count(1);
+                f.output.count -= 1;
+                if f.output.count == 0 {
+                    f.output = ItemStack::EMPTY;
+                }
+                break 'ext Some(one);
+            }
+            None
+        };
+        if extracted.is_some() {
+            self.mark_chunk_dirty_at(pos);
         }
-        None
+        extracted
     }
 
     /// Tunes a `note_block` (`0..=24 -> 0`), updates its instrument from the block beneath, and returns `(new_state, instrument, note)`.
@@ -1696,6 +1710,8 @@ impl LiveWorld {
         }
         let mut jguard = self.jukeboxes.write().expect("jukeboxes lock");
         if let Some(prev_disc) = jguard.remove(&pos) {
+            drop(jguard);
+            self.mark_chunk_dirty_at(pos);
             let ns = generated_blocks::with_state_property(state_id, "has_record", "false")?;
             self.set_block(pos.0, pos.1, pos.2, ns);
             return Some((ns, None, Some(ItemStack::new(prev_disc, 1))));
@@ -1705,6 +1721,8 @@ impl LiveWorld {
             return None;
         }
         jguard.insert(pos, held_item_id);
+        drop(jguard);
+        self.mark_chunk_dirty_at(pos);
         let ns = generated_blocks::with_state_property(state_id, "has_record", "true")?;
         self.set_block(pos.0, pos.1, pos.2, ns);
         Some((ns, Some(held_item_id), None))
@@ -1879,6 +1897,8 @@ impl LiveWorld {
                 let h = hguard.entry(hpos).or_default();
                 if h.transfer_cooldown > 0 {
                     h.transfer_cooldown -= 1;
+                    drop(hguard);
+                    self.mark_chunk_dirty_at(hpos);
                     false
                 } else {
                     true
@@ -1961,6 +1981,8 @@ impl LiveWorld {
             if moved_any {
                 let mut hguard = self.hoppers.write().expect("hoppers lock");
                 hguard.entry(hpos).or_default().transfer_cooldown = HOPPER_TRANSFER_COOLDOWN;
+                drop(hguard);
+                self.mark_chunk_dirty_at(hpos);
                 dirty_notify.push(hpos);
             }
         }
@@ -2019,6 +2041,7 @@ impl LiveWorld {
                 out.dispenser_sounds.push((dpos, true, false));
                 continue;
             };
+            self.mark_chunk_dirty_at(dpos);
             let front = facing.offset_pos(dpos);
             let (fdx, fdy, fdz) = facing.offset();
             let spawn_pos = [
@@ -2098,6 +2121,7 @@ impl LiveWorld {
                         }
                     }
                 }
+                self.mark_chunk_dirty_at(cpos);
                 let facing = crafter_front_dir(cst);
                 let front = facing.offset_pos(cpos);
                 let mut rem = crafted;
@@ -2616,19 +2640,25 @@ impl LiveWorld {
         let chest = cguard.entry(pos).or_default();
 
         let held = player.inventory.main[slot];
+        let mut modified = false;
         let msg = if !held.is_empty() {
             let leftover = chest.deposit(held);
             player.inventory.main[slot] = leftover;
+            modified = true;
             format!("[Chest] Stored stack -> contents: {}", chest.summary())
         } else if let Some(withdrawn) = chest.withdraw_first() {
             let leftover = player.inventory.insert(withdrawn);
             if !leftover.is_empty() {
                 let _ = chest.deposit(leftover);
             }
+            modified = true;
             format!("[Chest] Withdrew item -> remaining: {}", chest.summary())
         } else {
             "[Chest] Chest is empty (hold an item & right-click to deposit).".to_owned()
         };
+        if modified {
+            self.mark_chunk_dirty_at(pos);
+        }
         Some((msg, player.inventory.clone()))
     }
 
@@ -2652,6 +2682,9 @@ impl LiveWorld {
         if let Some(out_stack) = collected {
             let _ = player.inventory.insert(out_stack);
         }
+        if taken > 0 || collected.is_some() {
+            self.mark_chunk_dirty_at(pos);
+        }
         let summary = format!(
             "[Furnace] In: {}x | Fuel: {}x | Out: {}x | Burn: {}t",
             furnace.input.count, furnace.fuel.count, furnace.output.count, furnace.burn_ticks_left
@@ -2662,11 +2695,14 @@ impl LiveWorld {
     /// Removes any Chest or Furnace block entity at `pos` when broken, returning stored stacks to drop!
     pub fn drain_broken_block_entity(&self, pos: (i32, i32, i32)) -> Vec<ItemStack> {
         let mut out = Vec::new();
+        let mut removed_any = false;
         if let Some(mut c) = self.chests.write().expect("chests lock").remove(&pos) {
             out.extend(c.drain_all());
+            removed_any = true;
         }
         if let Some(mut f) = self.furnaces.write().expect("furnaces lock").remove(&pos) {
             out.extend(f.drain_all());
+            removed_any = true;
         }
         if let Some(bs) = self
             .brewing_stands
@@ -2675,14 +2711,17 @@ impl LiveWorld {
             .remove(&pos)
         {
             out.extend(bs.non_empty_drops());
+            removed_any = true;
         }
-        if let Some(beacon) = self.beacons.write().expect("beacons lock").remove(&pos)
-            && !beacon.payment.is_empty()
-        {
-            out.push(beacon.payment);
+        if let Some(beacon) = self.beacons.write().expect("beacons lock").remove(&pos) {
+            removed_any = true;
+            if !beacon.payment.is_empty() {
+                out.push(beacon.payment);
+            }
         }
         if let Some(h) = self.hoppers.write().expect("hoppers lock").remove(&pos) {
             out.extend(h.slots.into_iter().filter(|s| !s.is_empty()));
+            removed_any = true;
         }
         if let Some(d) = self
             .dispensers
@@ -2691,12 +2730,18 @@ impl LiveWorld {
             .remove(&pos)
         {
             out.extend(d.into_iter().filter(|s| !s.is_empty()));
+            removed_any = true;
         }
         if let Some(c) = self.crafters.write().expect("crafters lock").remove(&pos) {
             out.extend(c.into_iter().filter(|s| !s.is_empty()));
+            removed_any = true;
         }
         if let Some(disc_id) = self.jukeboxes.write().expect("jukeboxes lock").remove(&pos) {
             out.push(ItemStack::new(disc_id, 1));
+            removed_any = true;
+        }
+        if removed_any {
+            self.mark_chunk_dirty_at(pos);
         }
         out
     }
@@ -2755,6 +2800,7 @@ impl LiveWorld {
         if !beacon.apply_power_selection(primary, secondary) {
             return None;
         }
+        self.mark_chunk_dirty_at(bpos);
         let data = [
             i16::from(beacon.levels),
             beacon.primary_effect.map(|v| v as i16).unwrap_or(-1),
@@ -2950,6 +2996,13 @@ impl LiveWorld {
             .remove(&cpos);
         self.dirty_chunks.write().expect("dirty lock").insert(cpos);
         true
+    }
+
+    fn mark_chunk_dirty_at(&self, pos: (i32, i32, i32)) {
+        self.dirty_chunks
+            .write()
+            .expect("dirty lock")
+            .insert(crate::be_persistence::chunk_pos_of(pos));
     }
 
     /// Recomputes 24-section Sky & Block lighting for `cpos` (e.g. after Torch/Glowstone edit) and caches the packet.
@@ -4905,22 +4958,29 @@ impl LiveWorld {
                         .or_default()
                         .slots
                         .copy_from_slice(&combined[27..54]);
+                    drop(cguard);
+                    self.mark_chunk_dirty_at(right_pos);
+                    self.mark_chunk_dirty_at(left_pos);
                     drops
                 }
                 MenuKind::Chest => {
                     let pos = bpos?;
-                    let mut cguard = self.chests.write().expect("chests lock");
-                    let chest = cguard.entry(pos).or_default();
-                    let mut view = WindowSlotView {
-                        menu,
-                        player_inv: &mut p.inventory,
-                        container_slots: &mut chest.slots,
-                        craft_grid: &mut p.container.craft_grid,
-                        carried: &mut p.container.carried,
-                        drag_slots: &mut p.container.drag_slots,
-                        drag_button: &mut p.container.drag_button,
+                    let drops = {
+                        let mut cguard = self.chests.write().expect("chests lock");
+                        let chest = cguard.entry(pos).or_default();
+                        let mut view = WindowSlotView {
+                            menu,
+                            player_inv: &mut p.inventory,
+                            container_slots: &mut chest.slots,
+                            craft_grid: &mut p.container.craft_grid,
+                            carried: &mut p.container.carried,
+                            drag_slots: &mut p.container.drag_slots,
+                            drag_button: &mut p.container.drag_button,
+                        };
+                        view.apply_click(slot_num, button_num, mode)
                     };
-                    view.apply_click(slot_num, button_num, mode)
+                    self.mark_chunk_dirty_at(pos);
+                    drops
                 }
                 MenuKind::EnderChest => {
                     let mut view = WindowSlotView {
@@ -4936,74 +4996,13 @@ impl LiveWorld {
                 }
                 MenuKind::ShulkerBox => {
                     let pos = bpos?;
-                    let mut sguard = self.shulker_boxes.write().expect("shulker_boxes lock");
-                    let box_slots = sguard.entry(pos).or_insert([ItemStack::EMPTY; 27]);
-                    let mut view = WindowSlotView {
-                        menu,
-                        player_inv: &mut p.inventory,
-                        container_slots: box_slots,
-                        craft_grid: &mut p.container.craft_grid,
-                        carried: &mut p.container.carried,
-                        drag_slots: &mut p.container.drag_slots,
-                        drag_button: &mut p.container.drag_button,
-                    };
-                    view.apply_click(slot_num, button_num, mode)
-                }
-                MenuKind::Generic3x3 => {
-                    let pos = bpos?;
-                    let mut dguard = self.dispensers.write().expect("dispensers lock");
-                    let dslots = dguard.entry(pos).or_insert([ItemStack::EMPTY; 9]);
-                    let mut view = WindowSlotView {
-                        menu,
-                        player_inv: &mut p.inventory,
-                        container_slots: dslots,
-                        craft_grid: &mut p.container.craft_grid,
-                        carried: &mut p.container.carried,
-                        drag_slots: &mut p.container.drag_slots,
-                        drag_button: &mut p.container.drag_button,
-                    };
-                    view.apply_click(slot_num, button_num, mode)
-                }
-                MenuKind::Crafter => {
-                    let pos = bpos?;
-                    let mut cguard = self.crafters.write().expect("crafters lock");
-                    let cslots = cguard.entry(pos).or_insert([ItemStack::EMPTY; 9]);
-                    let mut view = WindowSlotView {
-                        menu,
-                        player_inv: &mut p.inventory,
-                        container_slots: cslots,
-                        craft_grid: &mut p.container.craft_grid,
-                        carried: &mut p.container.carried,
-                        drag_slots: &mut p.container.drag_slots,
-                        drag_button: &mut p.container.drag_button,
-                    };
-                    view.apply_click(slot_num, button_num, mode)
-                }
-                MenuKind::Hopper => {
-                    let pos = bpos?;
-                    let mut hguard = self.hoppers.write().expect("hoppers lock");
-                    let hopper = hguard.entry(pos).or_default();
-                    let mut view = WindowSlotView {
-                        menu,
-                        player_inv: &mut p.inventory,
-                        container_slots: &mut hopper.slots,
-                        craft_grid: &mut p.container.craft_grid,
-                        carried: &mut p.container.carried,
-                        drag_slots: &mut p.container.drag_slots,
-                        drag_button: &mut p.container.drag_button,
-                    };
-                    view.apply_click(slot_num, button_num, mode)
-                }
-                MenuKind::Furnace | MenuKind::Smoker | MenuKind::BlastFurnace => {
-                    let pos = bpos?;
-                    let mut fguard = self.furnaces.write().expect("furnaces lock");
-                    let furnace = fguard.entry(pos).or_default();
-                    let mut fslots = [furnace.input, furnace.fuel, furnace.output];
                     let drops = {
+                        let mut sguard = self.shulker_boxes.write().expect("shulker_boxes lock");
+                        let box_slots = sguard.entry(pos).or_insert([ItemStack::EMPTY; 27]);
                         let mut view = WindowSlotView {
                             menu,
                             player_inv: &mut p.inventory,
-                            container_slots: &mut fslots,
+                            container_slots: box_slots,
                             craft_grid: &mut p.container.craft_grid,
                             carried: &mut p.container.carried,
                             drag_slots: &mut p.container.drag_slots,
@@ -5011,60 +5010,149 @@ impl LiveWorld {
                         };
                         view.apply_click(slot_num, button_num, mode)
                     };
-                    furnace.input = fslots[0];
-                    furnace.fuel = fslots[1];
-                    furnace.output = fslots[2];
+                    self.mark_chunk_dirty_at(pos);
+                    drops
+                }
+                MenuKind::Generic3x3 => {
+                    let pos = bpos?;
+                    let drops = {
+                        let mut dguard = self.dispensers.write().expect("dispensers lock");
+                        let dslots = dguard.entry(pos).or_insert([ItemStack::EMPTY; 9]);
+                        let mut view = WindowSlotView {
+                            menu,
+                            player_inv: &mut p.inventory,
+                            container_slots: dslots,
+                            craft_grid: &mut p.container.craft_grid,
+                            carried: &mut p.container.carried,
+                            drag_slots: &mut p.container.drag_slots,
+                            drag_button: &mut p.container.drag_button,
+                        };
+                        view.apply_click(slot_num, button_num, mode)
+                    };
+                    self.mark_chunk_dirty_at(pos);
+                    drops
+                }
+                MenuKind::Crafter => {
+                    let pos = bpos?;
+                    let drops = {
+                        let mut cguard = self.crafters.write().expect("crafters lock");
+                        let cslots = cguard.entry(pos).or_insert([ItemStack::EMPTY; 9]);
+                        let mut view = WindowSlotView {
+                            menu,
+                            player_inv: &mut p.inventory,
+                            container_slots: cslots,
+                            craft_grid: &mut p.container.craft_grid,
+                            carried: &mut p.container.carried,
+                            drag_slots: &mut p.container.drag_slots,
+                            drag_button: &mut p.container.drag_button,
+                        };
+                        view.apply_click(slot_num, button_num, mode)
+                    };
+                    self.mark_chunk_dirty_at(pos);
+                    drops
+                }
+                MenuKind::Hopper => {
+                    let pos = bpos?;
+                    let drops = {
+                        let mut hguard = self.hoppers.write().expect("hoppers lock");
+                        let hopper = hguard.entry(pos).or_default();
+                        let mut view = WindowSlotView {
+                            menu,
+                            player_inv: &mut p.inventory,
+                            container_slots: &mut hopper.slots,
+                            craft_grid: &mut p.container.craft_grid,
+                            carried: &mut p.container.carried,
+                            drag_slots: &mut p.container.drag_slots,
+                            drag_button: &mut p.container.drag_button,
+                        };
+                        view.apply_click(slot_num, button_num, mode)
+                    };
+                    self.mark_chunk_dirty_at(pos);
+                    drops
+                }
+                MenuKind::Furnace | MenuKind::Smoker | MenuKind::BlastFurnace => {
+                    let pos = bpos?;
+                    let drops = {
+                        let mut fguard = self.furnaces.write().expect("furnaces lock");
+                        let furnace = fguard.entry(pos).or_default();
+                        let mut fslots = [furnace.input, furnace.fuel, furnace.output];
+                        let drops = {
+                            let mut view = WindowSlotView {
+                                menu,
+                                player_inv: &mut p.inventory,
+                                container_slots: &mut fslots,
+                                craft_grid: &mut p.container.craft_grid,
+                                carried: &mut p.container.carried,
+                                drag_slots: &mut p.container.drag_slots,
+                                drag_button: &mut p.container.drag_button,
+                            };
+                            view.apply_click(slot_num, button_num, mode)
+                        };
+                        furnace.input = fslots[0];
+                        furnace.fuel = fslots[1];
+                        furnace.output = fslots[2];
+                        drops
+                    };
+                    self.mark_chunk_dirty_at(pos);
                     drops
                 }
                 MenuKind::BrewingStand => {
                     let pos = bpos?;
-                    let mut bguard = self.brewing_stands.write().expect("brewing_stands lock");
-                    let stand = bguard.entry(pos).or_default();
-                    let mut bslots = stand.items;
                     let drops = {
-                        let mut view = WindowSlotView {
-                            menu,
-                            player_inv: &mut p.inventory,
-                            container_slots: &mut bslots,
-                            craft_grid: &mut p.container.craft_grid,
-                            carried: &mut p.container.carried,
-                            drag_slots: &mut p.container.drag_slots,
-                            drag_button: &mut p.container.drag_button,
+                        let mut bguard = self.brewing_stands.write().expect("brewing_stands lock");
+                        let stand = bguard.entry(pos).or_default();
+                        let mut bslots = stand.items;
+                        let drops = {
+                            let mut view = WindowSlotView {
+                                menu,
+                                player_inv: &mut p.inventory,
+                                container_slots: &mut bslots,
+                                craft_grid: &mut p.container.craft_grid,
+                                carried: &mut p.container.carried,
+                                drag_slots: &mut p.container.drag_slots,
+                                drag_button: &mut p.container.drag_button,
+                            };
+                            view.apply_click(slot_num, button_num, mode)
                         };
-                        view.apply_click(slot_num, button_num, mode)
+                        stand.items = bslots;
+                        extra_data.extend_from_slice(&[
+                            (0, stand.brew_time as i16),
+                            (1, stand.fuel as i16),
+                            (2, stand.total_brew_time as i16),
+                            (3, stand.total_fuel as i16),
+                        ]);
+                        drops
                     };
-                    stand.items = bslots;
-                    extra_data.extend_from_slice(&[
-                        (0, stand.brew_time as i16),
-                        (1, stand.fuel as i16),
-                        (2, stand.total_brew_time as i16),
-                        (3, stand.total_fuel as i16),
-                    ]);
+                    self.mark_chunk_dirty_at(pos);
                     drops
                 }
                 MenuKind::Beacon => {
                     let pos = bpos?;
-                    let mut bguard = self.beacons.write().expect("beacons lock");
-                    let beacon = bguard.entry(pos).or_default();
-                    let mut bslots = [beacon.payment];
                     let drops = {
-                        let mut view = WindowSlotView {
-                            menu,
-                            player_inv: &mut p.inventory,
-                            container_slots: &mut bslots,
-                            craft_grid: &mut p.container.craft_grid,
-                            carried: &mut p.container.carried,
-                            drag_slots: &mut p.container.drag_slots,
-                            drag_button: &mut p.container.drag_button,
+                        let mut bguard = self.beacons.write().expect("beacons lock");
+                        let beacon = bguard.entry(pos).or_default();
+                        let mut bslots = [beacon.payment];
+                        let drops = {
+                            let mut view = WindowSlotView {
+                                menu,
+                                player_inv: &mut p.inventory,
+                                container_slots: &mut bslots,
+                                craft_grid: &mut p.container.craft_grid,
+                                carried: &mut p.container.carried,
+                                drag_slots: &mut p.container.drag_slots,
+                                drag_button: &mut p.container.drag_button,
+                            };
+                            view.apply_click(slot_num, button_num, mode)
                         };
-                        view.apply_click(slot_num, button_num, mode)
+                        beacon.payment = bslots[0];
+                        extra_data.extend_from_slice(&[
+                            (0, i16::from(beacon.levels)),
+                            (1, beacon.primary_effect.map(|v| v as i16).unwrap_or(-1)),
+                            (2, beacon.secondary_effect.map(|v| v as i16).unwrap_or(-1)),
+                        ]);
+                        drops
                     };
-                    beacon.payment = bslots[0];
-                    extra_data.extend_from_slice(&[
-                        (0, i16::from(beacon.levels)),
-                        (1, beacon.primary_effect.map(|v| v as i16).unwrap_or(-1)),
-                        (2, beacon.secondary_effect.map(|v| v as i16).unwrap_or(-1)),
-                    ]);
+                    self.mark_chunk_dirty_at(pos);
                     drops
                 }
                 MenuKind::Merchant => {
@@ -6146,18 +6234,28 @@ impl LiveWorld {
         };
 
         // Tick active furnaces (smelting raw iron, sand, cobblestone, meats) & sync open viewers
-        {
+        let dirty_furnaces: Vec<(i32, i32, i32)> = {
             let mut fguard = self.furnaces.write().expect("furnaces lock");
             let mut finished_positions = HashSet::new();
+            let mut dirty_positions = Vec::new();
             for (&fpos, furnace) in fguard.iter_mut() {
-                if furnace.tick_smelt_with_resolver(|input_id| {
+                let was_active = furnace.burn_ticks_left > 0 || furnace.cook_progress_ticks > 0;
+                let finished = furnace.tick_smelt_with_resolver(|input_id| {
                     server_inventory::datapack::active_datapack()
                         .and_then(|dp| {
                             dp.match_smelting(server_inventory::SmeltStationKind::Furnace, input_id)
                         })
                         .map(|(s, _, _)| s.item_id)
-                }) {
+                });
+                if finished {
                     finished_positions.insert(fpos);
+                }
+                if finished
+                    || was_active
+                    || furnace.burn_ticks_left > 0
+                    || furnace.cook_progress_ticks > 0
+                {
+                    dirty_positions.push(fpos);
                 }
             }
             let pguard = self.players.read().expect("players lock");
@@ -6185,10 +6283,14 @@ impl LiveWorld {
                     });
                 }
             }
+            dirty_positions
+        };
+        for fpos in dirty_furnaces {
+            self.mark_chunk_dirty_at(fpos);
         }
 
         // Tick active Brewing Stands (400-tick brew & Blaze Powder fuel) & sync open viewers
-        {
+        let dirty_brewing: HashSet<(i32, i32, i32)> = {
             let mut bguard = self.brewing_stands.write().expect("brewing_stands lock");
             let mut changed_positions = HashSet::new();
             for (&bpos, stand) in bguard.iter_mut() {
@@ -6218,6 +6320,10 @@ impl LiveWorld {
                     });
                 }
             }
+            changed_positions
+        };
+        for bpos in dirty_brewing {
+            self.mark_chunk_dirty_at(bpos);
         }
 
         let mut pending_hostile_strikes: Vec<(i32, [f64; 3], f32, bool)> = Vec::new();
@@ -6746,13 +6852,21 @@ impl LiveWorld {
 
         // Tick active Beacons (80-tick effect pulse to players within pyramid range)
         let mut beacon_pulses: Vec<BeaconPulse> = Vec::new();
-        {
+        let dirty_beacons: Vec<(i32, i32, i32)> = {
             let mut bguard = self.beacons.write().expect("beacons lock");
+            let mut dirty_positions = Vec::new();
             for (&bpos, beacon) in bguard.iter_mut() {
+                if beacon.levels > 0 && beacon.primary_effect.is_some() {
+                    dirty_positions.push(bpos);
+                }
                 if let Some((primary, secondary, range, duration, p_amp)) = beacon.tick_pulse() {
                     beacon_pulses.push((bpos, primary, secondary, range, duration, p_amp));
                 }
             }
+            dirty_positions
+        };
+        for bpos in dirty_beacons {
+            self.mark_chunk_dirty_at(bpos);
         }
 
         // Tick Warden brains (anger decay + unblockable Sonic Boom attacks)
@@ -7816,6 +7930,55 @@ impl LiveWorld {
             return Ok(0);
         }
 
+        // Snapshot block entities one map at a time so no BE locks are nested with each other or dirty_chunks.
+        let chunk_filter: HashSet<ChunkPos> = to_save.iter().map(|c| c.pos).collect();
+        let mut bes_by_chunk: HashMap<ChunkPos, Vec<server_protocol::nbt::NbtTag>> = HashMap::new();
+        {
+            let guard = self.chests.read().expect("chests lock");
+            crate::be_persistence::push_chests(&mut bes_by_chunk, Some(&chunk_filter), &guard);
+        }
+        {
+            let guard = self.furnaces.read().expect("furnaces lock");
+            crate::be_persistence::push_furnaces(&mut bes_by_chunk, Some(&chunk_filter), &guard);
+        }
+        {
+            let guard = self.brewing_stands.read().expect("brewing_stands lock");
+            crate::be_persistence::push_brewing_stands(
+                &mut bes_by_chunk,
+                Some(&chunk_filter),
+                &guard,
+            );
+        }
+        {
+            let guard = self.beacons.read().expect("beacons lock");
+            crate::be_persistence::push_beacons(&mut bes_by_chunk, Some(&chunk_filter), &guard);
+        }
+        {
+            let guard = self.shulker_boxes.read().expect("shulker_boxes lock");
+            crate::be_persistence::push_shulker_boxes(
+                &mut bes_by_chunk,
+                Some(&chunk_filter),
+                &guard,
+            );
+        }
+        {
+            let guard = self.hoppers.read().expect("hoppers lock");
+            crate::be_persistence::push_hoppers(&mut bes_by_chunk, Some(&chunk_filter), &guard);
+        }
+        {
+            let guard = self.dispensers.read().expect("dispensers lock");
+            crate::be_persistence::push_dispensers(&mut bes_by_chunk, Some(&chunk_filter), &guard);
+        }
+        {
+            let guard = self.crafters.read().expect("crafters lock");
+            crate::be_persistence::push_crafters(&mut bes_by_chunk, Some(&chunk_filter), &guard);
+        }
+        {
+            let guard = self.jukeboxes.read().expect("jukeboxes lock");
+            crate::be_persistence::push_jukeboxes(&mut bes_by_chunk, Some(&chunk_filter), &guard);
+        }
+        crate::be_persistence::sort_block_entity_buckets(&mut bes_by_chunk);
+
         let region_dir = self.region_dir.clone();
         tokio::task::spawn_blocking(move || -> Result<usize> {
             let now_secs = SystemTime::now()
@@ -7833,7 +7996,8 @@ impl LiveWorld {
                 let path = region_file_path(&region_dir, rx, rz);
                 let mut reg = AnvilRegion::load_or_create(&path)?;
                 for c in &list {
-                    reg.put_chunk(c, now_secs)?;
+                    let bes = bes_by_chunk.get(&c.pos).map(Vec::as_slice).unwrap_or(&[]);
+                    reg.put_chunk_with_block_entities(c, bes, now_secs)?;
                     total += 1;
                 }
                 reg.save_atomic(&path)?;
@@ -8186,5 +8350,282 @@ mod tests {
         );
         assert_eq!(player3.inventory.main[0], ItemStack::new(oak, 1));
         assert_eq!(player3.inventory.main[1], ItemStack::EMPTY);
+    }
+
+    struct TempDirGuard(PathBuf);
+
+    impl TempDirGuard {
+        fn new(label: &str) -> Self {
+            let nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos();
+            let path =
+                std::env::temp_dir().join(format!("solara_{label}_{}_{nanos}", std::process::id()));
+            std::fs::create_dir_all(&path).expect("create temp dir");
+            Self(path)
+        }
+    }
+
+    impl Drop for TempDirGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[tokio::test]
+    async fn live_world_save_and_reload_persists_all_nine_block_entities() {
+        let dir = TempDirGuard::new("be_roundtrip");
+        let region_dir = dir.0.join("region");
+
+        let mut sword = ItemStack::with_damage(item_id::NETHERITE_SWORD, 1, 77);
+        sword.repair_cost = 5;
+        sword.add_enchantment(server_inventory::ench_id::SHARPNESS, 5);
+        sword.add_enchantment(server_inventory::ench_id::MENDING, 1);
+        sword.set_custom_name("Dawnbreaker");
+
+        let mut armor = ItemStack::with_damage(item_id::DIAMOND_CHESTPLATE, 1, 21);
+        armor.set_trim(Some((2, 10))); // diamond + silence
+        armor.add_enchantment(server_inventory::ench_id::PROTECTION, 4);
+
+        let potion = ItemStack::with_potion(item_id::POTION, 1, 31); // regeneration
+        let disc_id = solara_data::generated_items::by_key("minecraft:music_disc_blocks")
+            .expect("music_disc_blocks")
+            .id;
+
+        let chest_pos = (3, 64, 5);
+        let furnace_pos = (-15, 68, -2); // negative chunk (-1, -1)
+        let brew_pos = (1, 65, -16); // chunk (0, -1)
+        let beacon_pos = (0, 72, 0);
+        let shulker_pos = (16, 64, 16); // chunk (1, 1)
+        let hopper_pos = (-16, 63, 15); // chunk (-1, 0)
+        let dispenser_pos = (7, 64, -7);
+        let crafter_pos = (-1, 64, -1);
+        let jukebox_pos = (14, 65, 14);
+
+        {
+            let world = LiveWorld::load_or_generate_dimension(
+                region_dir.clone(),
+                1,
+                12345,
+                Difficulty::Normal,
+                DimensionKind::Overworld,
+            )
+            .expect("create world");
+
+            let mut chest = ChestBlockEntity::new();
+            chest.slots[0] = sword;
+            chest.slots[1] = armor;
+            chest.slots[2] = potion;
+            world
+                .chests
+                .write()
+                .expect("chests")
+                .insert(chest_pos, chest);
+
+            world.furnaces.write().expect("furnaces").insert(
+                furnace_pos,
+                FurnaceBlockEntity {
+                    input: ItemStack::new(item_id::RAW_GOLD, 9),
+                    fuel: ItemStack::new(item_id::COAL, 3),
+                    output: ItemStack::new(item_id::GOLD_INGOT, 4),
+                    burn_ticks_left: 500,
+                    burn_max_ticks: 600,
+                    cook_progress_ticks: 35,
+                },
+            );
+
+            let mut stand = BrewingStandBlockEntity::new();
+            stand.items[0] = potion;
+            stand.items[3] = ItemStack::new(item_id::REDSTONE, 2);
+            stand.items[4] = ItemStack::new(item_id::BLAZE_POWDER, 1);
+            stand.brew_time = 120;
+            stand.total_brew_time = 400;
+            stand.fuel = 19;
+            stand.total_fuel = 20;
+            stand.active_reagent_item = item_id::REDSTONE;
+            world
+                .brewing_stands
+                .write()
+                .expect("brewing_stands")
+                .insert(brew_pos, stand);
+
+            world.beacons.write().expect("beacons").insert(
+                beacon_pos,
+                BeaconBlockEntity {
+                    levels: 4,
+                    primary_effect: Some(effect_id::HASTE),
+                    secondary_effect: Some(effect_id::REGENERATION),
+                    payment: ItemStack::new(item_id::DIAMOND, 2),
+                    pulse_ticks: 55,
+                },
+            );
+
+            let mut sb = [ItemStack::EMPTY; 27];
+            sb[26] = armor;
+            world
+                .shulker_boxes
+                .write()
+                .expect("shulker_boxes")
+                .insert(shulker_pos, sb);
+
+            let mut hopper = HopperBlockEntity::default();
+            hopper.slots[2] = ItemStack::new(item_id::IRON_INGOT, 11);
+            hopper.transfer_cooldown = 6;
+            world
+                .hoppers
+                .write()
+                .expect("hoppers")
+                .insert(hopper_pos, hopper);
+
+            let mut disp = [ItemStack::EMPTY; 9];
+            disp[4] = ItemStack::new(item_id::ARROW, 16);
+            world
+                .dispensers
+                .write()
+                .expect("dispensers")
+                .insert(dispenser_pos, disp);
+
+            let mut crafter = [ItemStack::EMPTY; 9];
+            crafter[0] = ItemStack::new(item_id::OAK_PLANKS, 3);
+            world
+                .crafters
+                .write()
+                .expect("crafters")
+                .insert(crafter_pos, crafter);
+
+            world
+                .jukeboxes
+                .write()
+                .expect("jukeboxes")
+                .insert(jukebox_pos, disc_id);
+
+            let saved_count = world.save_dirty_chunks(true).await.expect("save all");
+            assert_eq!(saved_count, 9);
+        }
+
+        let reloaded = LiveWorld::load_or_generate_dimension(
+            region_dir,
+            1,
+            12345,
+            Difficulty::Normal,
+            DimensionKind::Overworld,
+        )
+        .expect("reload world");
+
+        let rc = &reloaded.chests.read().expect("chests")[&chest_pos];
+        assert_eq!(rc.slots[0], sword);
+        assert_eq!(rc.slots[1], armor);
+        assert_eq!(rc.slots[2], potion);
+
+        let rf = &reloaded.furnaces.read().expect("furnaces")[&furnace_pos];
+        assert_eq!(rf.input, ItemStack::new(item_id::RAW_GOLD, 9));
+        assert_eq!(rf.fuel, ItemStack::new(item_id::COAL, 3));
+        assert_eq!(rf.output, ItemStack::new(item_id::GOLD_INGOT, 4));
+        assert_eq!(rf.burn_ticks_left, 500);
+        assert_eq!(rf.burn_max_ticks, 600);
+        assert_eq!(rf.cook_progress_ticks, 35);
+
+        let rbs = &reloaded.brewing_stands.read().expect("brewing_stands")[&brew_pos];
+        assert_eq!(rbs.items[0], potion);
+        assert_eq!(rbs.items[3], ItemStack::new(item_id::REDSTONE, 2));
+        assert_eq!(rbs.items[4], ItemStack::new(item_id::BLAZE_POWDER, 1));
+        assert_eq!(rbs.brew_time, 120);
+        assert_eq!(rbs.total_brew_time, 400);
+        assert_eq!(rbs.fuel, 19);
+        assert_eq!(rbs.total_fuel, 20);
+        assert_eq!(rbs.active_reagent_item, item_id::REDSTONE);
+
+        let rb = &reloaded.beacons.read().expect("beacons")[&beacon_pos];
+        assert_eq!(rb.levels, 4);
+        assert_eq!(rb.primary_effect, Some(effect_id::HASTE));
+        assert_eq!(rb.secondary_effect, Some(effect_id::REGENERATION));
+        assert_eq!(rb.payment, ItemStack::new(item_id::DIAMOND, 2));
+        assert_eq!(rb.pulse_ticks, 55);
+
+        assert_eq!(
+            reloaded.shulker_boxes.read().expect("shulker_boxes")[&shulker_pos][26],
+            armor
+        );
+        let rh = &reloaded.hoppers.read().expect("hoppers")[&hopper_pos];
+        assert_eq!(rh.slots[2], ItemStack::new(item_id::IRON_INGOT, 11));
+        assert_eq!(rh.transfer_cooldown, 6);
+        assert_eq!(
+            reloaded.dispensers.read().expect("dispensers")[&dispenser_pos][4],
+            ItemStack::new(item_id::ARROW, 16)
+        );
+        assert_eq!(
+            reloaded.crafters.read().expect("crafters")[&crafter_pos][0],
+            ItemStack::new(item_id::OAK_PLANKS, 3)
+        );
+        assert_eq!(
+            reloaded.jukeboxes.read().expect("jukeboxes")[&jukebox_pos],
+            disc_id
+        );
+    }
+
+    #[tokio::test]
+    async fn live_world_save_dirty_chunks_false_persists_chest_mutation_and_removal() {
+        let dir = TempDirGuard::new("be_dirty");
+        let region_dir = dir.0.join("region");
+        let pos = (4, 64, 4);
+
+        let world = LiveWorld::load_or_generate_dimension(
+            region_dir.clone(),
+            0,
+            7,
+            Difficulty::Normal,
+            DimensionKind::Overworld,
+        )
+        .expect("create world");
+        let mut p = test_player(MenuKind::Player, 0);
+        p.inventory.main[0] = ItemStack::new(item_id::EMERALD, 5);
+        world
+            .players
+            .write()
+            .expect("players")
+            .insert(p.entity_id, p);
+
+        world.interact_chest(1, pos, 0).expect("deposit emerald");
+        assert_eq!(world.save_dirty_chunks(false).await.expect("save dirty"), 1);
+
+        let after_insert = LiveWorld::load_or_generate_dimension(
+            region_dir.clone(),
+            0,
+            7,
+            Difficulty::Normal,
+            DimensionKind::Overworld,
+        )
+        .expect("reload after insert");
+        assert_eq!(
+            after_insert.chests.read().expect("chests")[&pos].slots[0],
+            ItemStack::new(item_id::EMERALD, 5)
+        );
+
+        let dropped = after_insert.drain_broken_block_entity(pos);
+        assert_eq!(dropped, vec![ItemStack::new(item_id::EMERALD, 5)]);
+        assert_eq!(
+            after_insert
+                .save_dirty_chunks(false)
+                .await
+                .expect("save removal"),
+            1
+        );
+
+        let after_remove = LiveWorld::load_or_generate_dimension(
+            region_dir,
+            0,
+            7,
+            Difficulty::Normal,
+            DimensionKind::Overworld,
+        )
+        .expect("reload after remove");
+        assert!(
+            !after_remove
+                .chests
+                .read()
+                .expect("chests")
+                .contains_key(&pos)
+        );
     }
 }
