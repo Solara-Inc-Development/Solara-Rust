@@ -940,6 +940,9 @@ impl LocalMojangAssets {
             hud_hotbar: load("minecraft/textures/gui/sprites/hud/hotbar.png")
                 .or_else(|| crop_legacy(0, 182, 22)),
             hud_hotbar_sel: load("minecraft/textures/gui/sprites/hud/hotbar_selection.png"),
+            hud_hotbar_offhand_left: load(
+                "minecraft/textures/gui/sprites/hud/hotbar_offhand_left.png",
+            ),
             hud_crosshair: load("minecraft/textures/gui/sprites/hud/crosshair.png"),
             hud_xp_bg: load("minecraft/textures/gui/sprites/hud/experience_bar_background.png"),
             hud_xp_fill: load("minecraft/textures/gui/sprites/hud/experience_bar_progress.png"),
@@ -1354,6 +1357,7 @@ pub struct RuntimeGuiTextures {
     pub ping_unreachable: Option<RawRgbaImage>,
     pub hud_hotbar: Option<RawRgbaImage>,
     pub hud_hotbar_sel: Option<RawRgbaImage>,
+    pub hud_hotbar_offhand_left: Option<RawRgbaImage>,
     pub hud_crosshair: Option<RawRgbaImage>,
     pub hud_xp_bg: Option<RawRgbaImage>,
     pub hud_xp_fill: Option<RawRgbaImage>,
@@ -1387,6 +1391,7 @@ impl RuntimeGuiTextures {
             self.ping_unreachable.is_some(),
             self.hud_hotbar.is_some(),
             self.hud_hotbar_sel.is_some(),
+            self.hud_hotbar_offhand_left.is_some(),
             self.hud_crosshair.is_some(),
             self.hud_xp_bg.is_some(),
             self.hud_xp_fill.is_some(),

@@ -1279,6 +1279,7 @@ pub struct HudModel {
     pub hotbar_top_colors: [[u8; 4]; 9],
     pub hotbar_side_colors: [[u8; 4]; 9],
     pub inventory_slots: [UiSlotDisplay; 36],
+    pub offhand_slot: UiSlotDisplay,
     pub health: f32,
     pub food: i32,
     pub air_supply: i32,
@@ -1343,6 +1344,7 @@ impl Default for HudModel {
             hotbar_top_colors: [[128, 128, 128, 255]; 9],
             hotbar_side_colors: [[100, 100, 100, 255]; 9],
             inventory_slots: [UiSlotDisplay::default(); 36],
+            offhand_slot: UiSlotDisplay::default(),
             health: 20.0,
             food: 20,
             air_supply: 300,
@@ -2520,6 +2522,86 @@ pub fn build_full_ui_vertices_layered(m: &HudModel) -> HudUiLayers {
                 slot_disp.max_damage,
             );
         }
+    }
+
+    // Left-side offhand HUD slot (`hotbar_offhand_left.png` sprite or fallback beveled frame)
+    if m.offhand_slot.count > 0 && m.offhand_slot.item_id > 0 {
+        let off = offhand_slot_layout(sw, sh);
+        if !m.has_real_hud_sprites {
+            let [fx, fy, fw, fh] = off.frame_rect;
+            push_rect_px(&mut out, sw, sh, [fx, fy, fw, fh], [0, 0, 0, 215]);
+            push_rect_px(
+                &mut out,
+                sw,
+                sh,
+                [fx + 2.0, fy + 2.0, fw - 4.0, fh - 4.0],
+                [20, 41, 55, 210],
+            );
+            push_rect_px(
+                &mut out,
+                sw,
+                sh,
+                [fx + 4.0, fy + 4.0, fw - 8.0, fh - 8.0],
+                [31, 52, 68, 198],
+            );
+        }
+        let [ix, iy, iw, ih] = off.item_rect;
+        if !m.textured_items.contains(&m.offhand_slot.item_id) {
+            let top_c = m.offhand_slot.top_color;
+            let side_c = m.offhand_slot.side_color;
+            let shaded_side = [
+                ((u16::from(side_c[0]) * 4) / 5) as u8,
+                ((u16::from(side_c[1]) * 4) / 5) as u8,
+                ((u16::from(side_c[2]) * 4) / 5) as u8,
+                255,
+            ];
+            push_rect_px(
+                &mut out,
+                sw,
+                sh,
+                [ix + 2.0, iy + 2.0, (iw - 4.0).max(1.0), 10.0],
+                [top_c[0], top_c[1], top_c[2], 255],
+            );
+            push_rect_px(
+                &mut out,
+                sw,
+                sh,
+                [
+                    ix + 2.0,
+                    iy + 12.0,
+                    (iw - 4.0).max(1.0),
+                    (ih - 14.0).max(1.0),
+                ],
+                shaded_side,
+            );
+        }
+        if m.offhand_slot.enchanted {
+            push_slot_enchant_glint(
+                &mut hotbar_fg,
+                (sw, sh),
+                off.item_rect,
+                m.container.glint_time + 9.0 * 0.35,
+            );
+        }
+        if m.offhand_slot.count > 1 {
+            let cnt_txt = m.offhand_slot.count.to_string();
+            let tx = ix + iw - (cnt_txt.len() as f32) * 9.0;
+            push_text_px(
+                &mut hotbar_fg,
+                (sw, sh),
+                (tx, iy + ih - 10.0),
+                1.5,
+                &cnt_txt,
+                [255, 255, 255, 255],
+            );
+        }
+        push_slot_durability_bar(
+            &mut hotbar_fg,
+            (sw, sh),
+            [ix - 3.0, iy - 3.0, iw + 6.0],
+            m.offhand_slot.damage,
+            m.offhand_slot.max_damage,
+        );
     }
 
     let hotbar_base_layer = std::mem::take(&mut out);
@@ -4270,4 +4352,43 @@ fn push_slot_enchant_glint(
         [band_x, y, 5.0f32.min(w), h],
         [226, 152, 255, alpha],
     );
+}
+
+#[cfg(test)]
+mod offhand_tests {
+    use super::*;
+
+    #[test]
+    fn offhand_fallback_emits_frame_only_without_real_hud_sprites() {
+        let base = HudModel::default();
+        let mut with_offhand = HudModel {
+            offhand_slot: UiSlotDisplay {
+                item_id: 1,
+                count: 1,
+                top_color: [180, 180, 180, 255],
+                side_color: [120, 120, 120, 255],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let base_layers = build_full_ui_vertices_layered(&base);
+        let fb_layers = build_full_ui_vertices_layered(&with_offhand);
+        // 3 beveled frame quads + 2 fallback icon quads = 5 quads = 30 vertices.
+        assert_eq!(
+            fb_layers.hotbar_base.len() - base_layers.hotbar_base.len(),
+            30
+        );
+
+        // When real HUD sprites are active, hud_layout omits the fallback frame (no double border).
+        with_offhand.has_real_hud_sprites = true;
+        let sprite_base = build_full_ui_vertices_layered(&HudModel {
+            has_real_hud_sprites: true,
+            ..Default::default()
+        });
+        let sprite_off = build_full_ui_vertices_layered(&with_offhand);
+        assert_eq!(
+            sprite_off.hotbar_base.len() - sprite_base.hotbar_base.len(),
+            12
+        );
+    }
 }

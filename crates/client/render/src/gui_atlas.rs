@@ -4,9 +4,10 @@
 
 use bytemuck::{Pod, Zeroable};
 use client_ui::{
-    AppScreen, ContainerMenuKind, HudModel, MenuState, ServerPingState, UiSlider,
+    AppScreen, ContainerMenuKind, HudModel, MenuState, ServerPingState, UiSlider, UiSlotDisplay,
     collect_menu_buttons, collect_menu_sliders, container_bg_key, container_gui_scale,
-    container_logical_size, container_panel_bounds, menu_band_bounds_px, menu_gui_scale,
+    container_logical_size, container_panel_bounds_with_recipe_book, menu_band_bounds_px,
+    menu_gui_scale,
 };
 use client_world::assets::{RawRgbaImage, RuntimeGuiTextures};
 use std::collections::HashMap;
@@ -51,6 +52,7 @@ pub struct GuiAtlasMap {
     pub ping_unreachable: Option<UvRect>,
     pub hud_hotbar: Option<UvRect>,
     pub hud_hotbar_sel: Option<UvRect>,
+    pub hud_hotbar_offhand_left: Option<UvRect>,
     pub hud_crosshair: Option<UvRect>,
     pub hud_xp_bg: Option<UvRect>,
     pub hud_xp_fill: Option<UvRect>,
@@ -95,6 +97,7 @@ impl Default for GuiAtlasMap {
             ping_unreachable: None,
             hud_hotbar: None,
             hud_hotbar_sel: None,
+            hud_hotbar_offhand_left: None,
             hud_crosshair: None,
             hud_xp_bg: None,
             hud_xp_fill: None,
@@ -239,6 +242,7 @@ impl GuiAtlasMap {
         sw: f32,
         sh: f32,
         menu: ContainerMenuKind,
+        recipe_book_open: bool,
     ) -> bool {
         let Some(sheet) = self.container_bg_for_menu(menu) else {
             return false;
@@ -262,7 +266,8 @@ impl GuiAtlasMap {
                 [16, 16, 16, 192],
             );
         }
-        let [px, py, pw, ph] = container_panel_bounds(sw, sh, menu);
+        let [px, py, pw, ph] =
+            container_panel_bounds_with_recipe_book(sw, sh, menu, recipe_book_open);
         let s = container_gui_scale(sw, sh, menu);
         let white = [255, 255, 255, 255];
 
@@ -310,6 +315,102 @@ impl GuiAtlasMap {
                 let (lw, lh) = container_logical_size(menu);
                 let crop = crop_uv_rect(sheet, 0, 0, lw as u32, lh as u32);
                 push_tex_rect(out, (sw, sh), [px, py, pw, ph], crop, white);
+            }
+        }
+        true
+    }
+    pub fn emit_offhand_hud_quads(
+        &self,
+        nearest: &mut Vec<UiTexVertex>,
+        overlay: &mut Vec<UiTexVertex>,
+        sw: f32,
+        sh: f32,
+        offhand: &UiSlotDisplay,
+    ) {
+        if offhand.count == 0 || offhand.item_id == 0 {
+            return;
+        }
+        let off = client_ui::offhand_slot_layout(sw, sh);
+        let white = [255, 255, 255, 255];
+        if self.has_real_hud_sprites() {
+            if let Some(off_sp) = self.hud_hotbar_offhand_left {
+                push_tex_rect(nearest, (sw, sh), off.sprite_rect, off_sp, white);
+            } else if let Some(wp) = self.white_pixel {
+                let cu = (wp.u0 + wp.u1) * 0.5;
+                let cv = (wp.v0 + wp.v1) * 0.5;
+                let solid = UvRect {
+                    u0: cu,
+                    v0: cv,
+                    u1: cu,
+                    v1: cv,
+                    px_w: 1,
+                    px_h: 1,
+                };
+                let [fx, fy, fw, fh] = off.frame_rect;
+                push_tex_rect(nearest, (sw, sh), [fx, fy, fw, fh], solid, [0, 0, 0, 215]);
+                push_tex_rect(
+                    nearest,
+                    (sw, sh),
+                    [fx + 2.0, fy + 2.0, fw - 4.0, fh - 4.0],
+                    solid,
+                    [20, 41, 55, 210],
+                );
+                push_tex_rect(
+                    nearest,
+                    (sw, sh),
+                    [fx + 4.0, fy + 4.0, fw - 8.0, fh - 8.0],
+                    solid,
+                    [31, 52, 68, 198],
+                );
+            }
+        }
+        if let Some(uv) = self.item_uv_for_id(offhand.item_id) {
+            push_tex_rect(overlay, (sw, sh), off.item_rect, uv, white);
+        }
+    }
+
+    pub fn emit_death_screen_button_quads(
+        &self,
+        out: &mut Vec<UiTexVertex>,
+        sw: f32,
+        sh: f32,
+        health: f32,
+        cursor: [f32; 2],
+    ) -> bool {
+        if health > 0.0 || !self.has_real_buttons() || !self.has_font() {
+            return false;
+        }
+        let u = menu_gui_scale(sw, sh, 0);
+        let white = [255, 255, 255, 255];
+        for btn in client_ui::death_screen_buttons(sw, sh) {
+            let rect = btn.rect;
+            let hov = cursor[0] >= rect[0]
+                && cursor[0] <= rect[0] + rect[2]
+                && cursor[1] >= rect[1]
+                && cursor[1] <= rect[1] + rect[3];
+            let sp = if hov {
+                self.button_hover
+            } else {
+                self.button_normal
+            };
+            if let Some(sprite) = sp {
+                push_nine_slice(out, (sw, sh), rect, sprite, 3.0 * u, white);
+            }
+            if let Some(font_uv) = self.font_ascii {
+                let tw = measure_ascii(u, &self.ascii_widths, btn.label);
+                let tx = (rect[0] + (rect[2] - tw) * 0.5).floor();
+                let ty = (rect[1] + (rect[3] - 8.0 * u) * 0.5).floor();
+                let col = if hov { [255, 255, 160, 255] } else { white };
+                push_ascii_text(
+                    out,
+                    (sw, sh),
+                    (tx, ty),
+                    u,
+                    font_uv,
+                    &self.ascii_widths,
+                    btn.label,
+                    col,
+                );
             }
         }
         true
@@ -487,6 +588,7 @@ impl GuiTexRenderer {
         atlas.ping_unreachable = pack(&gui.ping_unreachable);
         atlas.hud_hotbar = pack(&gui.hud_hotbar);
         atlas.hud_hotbar_sel = pack(&gui.hud_hotbar_sel);
+        atlas.hud_hotbar_offhand_left = pack(&gui.hud_hotbar_offhand_left);
         atlas.hud_crosshair = pack(&gui.hud_crosshair);
         atlas.hud_xp_bg = pack(&gui.hud_xp_bg);
         atlas.hud_xp_fill = pack(&gui.hud_xp_fill);
@@ -1216,10 +1318,22 @@ impl GuiTexRenderer {
             }
         }
 
-        // Real 9-slice Pause menu buttons into a dedicated top batch so HUD sprites stay dimmed
-        // beneath the Pause scrim. Only emit sprite buttons when font_ascii is also present so
-        // sprite quads never cover fallback button labels.
-        if hud.paused && hud.health > 0.0 && self.atlas.has_real_buttons() && self.atlas.has_font()
+        self.atlas
+            .emit_offhand_hud_quads(&mut nearest, &mut overlay, sw, sh, &hud.offhand_slot);
+
+        // Real 9-slice Death Screen or Pause menu buttons into a dedicated top batch so HUD
+        // sprites stay dimmed beneath the scrim. Only emit sprite buttons when font_ascii is
+        // also present so sprite quads never cover fallback button labels.
+        if !self.atlas.emit_death_screen_button_quads(
+            &mut pause_buttons,
+            sw,
+            sh,
+            hud.health,
+            hud.container.cursor_px,
+        ) && hud.paused
+            && hud.health > 0.0
+            && self.atlas.has_real_buttons()
+            && self.atlas.has_font()
         {
             let u = menu_gui_scale(sw, sh, 0);
             let bw = 204.0 * u;
@@ -1305,13 +1419,22 @@ impl GuiTexRenderer {
         // Real Vanilla container background PNG + 16x16 item sprites when a container screen is open
         // (rendered beneath Death/Pause overlays so counts/glints never float over empty slots).
         if hud.container.open {
-            self.atlas
-                .emit_container_bg_quads(&mut container_bg, sw, sh, hud.container.menu);
+            self.atlas.emit_container_bg_quads(
+                &mut container_bg,
+                sw,
+                sh,
+                hud.container.menu,
+                hud.container.recipe_book.open,
+            );
         }
         if hud.container.open && !self.atlas.item_sprites.is_empty() {
             let s = container_gui_scale(sw, sh, hud.container.menu);
-            for (sidx, [x, y, w, h]) in client_ui::container_slot_rects(sw, sh, hud.container.menu)
-            {
+            for (sidx, [x, y, w, h]) in client_ui::container_slot_rects_with_recipe_book(
+                sw,
+                sh,
+                hud.container.menu,
+                hud.container.recipe_book.open,
+            ) {
                 if let Some(slot) = hud.container.slots.get(sidx)
                     && slot.count > 0
                     && slot.item_id > 0
@@ -1696,7 +1819,7 @@ mod tests {
         for &menu in menus {
             let mut verts = Vec::new();
             assert!(
-                atlas.emit_container_bg_quads(&mut verts, 1280.0, 720.0, menu),
+                atlas.emit_container_bg_quads(&mut verts, 1280.0, 720.0, menu, false),
                 "missing bg for {menu:?}"
             );
             let expected_quads = if matches!(
@@ -1728,7 +1851,8 @@ mod tests {
             &mut verts,
             1280.0,
             720.0,
-            ContainerMenuKind::Lectern
+            ContainerMenuKind::Lectern,
+            false
         ));
         assert!(verts.is_empty());
     }
@@ -1789,5 +1913,156 @@ mod tests {
         let exp_hi = (300.0 / 1280.0) * 2.0 - 1.0;
         assert!((lo_handle_min_x - exp_lo).abs() < 1e-4);
         assert!((hi_handle_max_x - exp_hi).abs() < 1e-4);
+    }
+
+    #[test]
+    fn recipe_book_shifts_container_bg_at_640x480_and_offhand_emits_frame_and_icon() {
+        let atlas = test_atlas_with_all_21_containers();
+        for (sw, sh, expect_shift) in [(640.0, 480.0, false), (640.0, 640.0, true)] {
+            let mut closed = Vec::new();
+            let mut open = Vec::new();
+            assert!(atlas.emit_container_bg_quads(
+                &mut closed,
+                sw,
+                sh,
+                ContainerMenuKind::Crafting,
+                false
+            ));
+            assert!(atlas.emit_container_bg_quads(
+                &mut open,
+                sw,
+                sh,
+                ContainerMenuKind::Crafting,
+                true
+            ));
+            // Quad 0 is the full-screen scrim; quad 1 starts at vertex 6 (the container panel).
+            assert_eq!(closed.len(), 12);
+            assert_eq!(open.len(), 12);
+            let closed_min_x = closed[6..]
+                .iter()
+                .map(|v| v.pos_ndc[0])
+                .fold(f32::INFINITY, f32::min);
+            let open_min_x = open[6..]
+                .iter()
+                .map(|v| v.pos_ndc[0])
+                .fold(f32::INFINITY, f32::min);
+            let expected_open_px = client_ui::container_panel_bounds_with_recipe_book(
+                sw,
+                sh,
+                ContainerMenuKind::Crafting,
+                true,
+            )[0];
+            let expected_open_ndc = (expected_open_px / sw) * 2.0 - 1.0;
+            if expect_shift {
+                assert!(
+                    open_min_x > closed_min_x,
+                    "open recipe book must shift container panel right at {sw}x{sh}"
+                );
+            } else {
+                assert!(
+                    (open_min_x - closed_min_x).abs() < 1e-4,
+                    "640x480 at scale 1x fits side-by-side without shift"
+                );
+            }
+            assert!((open_min_x - expected_open_ndc).abs() < 1e-4);
+        }
+
+        let mut packer = ShelfPacker::new(512, 512);
+        let mk = |p: &mut ShelfPacker, w, h| {
+            p.insert(&RawRgbaImage {
+                width: w,
+                height: h,
+                rgba: vec![255u8; (w as usize) * (h as usize) * 4],
+            })
+            .expect("sprite fits")
+        };
+        let white_pixel = Some(mk(&mut packer, 2, 2));
+        let offhand_sp = Some(mk(&mut packer, 29, 24));
+        let item_uv = mk(&mut packer, 16, 16);
+        let shield_def =
+            solara_data::generated_items::by_key("minecraft:shield").expect("shield item exists");
+        let mut item_sprites = HashMap::new();
+        item_sprites.insert("shield".to_owned(), item_uv);
+        let mut hud_atlas = GuiAtlasMap {
+            width: 512,
+            height: 512,
+            hud_hotbar: Some(mk(&mut packer, 182, 22)),
+            hud_hotbar_sel: Some(mk(&mut packer, 24, 24)),
+            hud_crosshair: Some(mk(&mut packer, 15, 15)),
+            hud_xp_bg: Some(mk(&mut packer, 182, 5)),
+            hud_xp_fill: Some(mk(&mut packer, 182, 5)),
+            heart_container: Some(mk(&mut packer, 9, 9)),
+            heart_full: Some(mk(&mut packer, 9, 9)),
+            food_empty: Some(mk(&mut packer, 9, 9)),
+            food_full: Some(mk(&mut packer, 9, 9)),
+            hud_hotbar_offhand_left: offhand_sp,
+            white_pixel,
+            item_sprites,
+            ..Default::default()
+        };
+        let slot = UiSlotDisplay {
+            item_id: shield_def.id,
+            count: 1,
+            ..Default::default()
+        };
+        let mut nearest = Vec::new();
+        let mut overlay = Vec::new();
+        hud_atlas.emit_offhand_hud_quads(&mut nearest, &mut overlay, 1280.0, 720.0, &slot);
+        assert_eq!(nearest.len(), 6, "offhand sprite emits 1 quad");
+        assert_eq!(overlay.len(), 6, "offhand item icon emits 1 quad");
+
+        // Fallback frame when hotbar_offhand_left is absent emits 3 beveled rects (no sprite).
+        hud_atlas.hud_hotbar_offhand_left = None;
+        nearest.clear();
+        overlay.clear();
+        hud_atlas.emit_offhand_hud_quads(&mut nearest, &mut overlay, 1280.0, 720.0, &slot);
+        assert_eq!(nearest.len(), 18, "fallback beveled frame emits 3 quads");
+        assert_eq!(overlay.len(), 6, "offhand item icon still emits 1 quad");
+        // Empty offhand emits nothing.
+        nearest.clear();
+        overlay.clear();
+        hud_atlas.emit_offhand_hud_quads(
+            &mut nearest,
+            &mut overlay,
+            1280.0,
+            720.0,
+            &UiSlotDisplay::default(),
+        );
+        assert!(nearest.is_empty() && overlay.is_empty());
+
+        // Death Screen buttons emit 9-slice + label quads and switch hover sprite cleanly.
+        hud_atlas.button_normal = Some(mk(&mut packer, 200, 20));
+        hud_atlas.button_hover = Some(mk(&mut packer, 200, 20));
+        hud_atlas.button_disabled = Some(mk(&mut packer, 200, 20));
+        hud_atlas.font_ascii = Some(mk(&mut packer, 128, 128));
+        let respawn_rect = client_ui::death_screen_buttons(1280.0, 720.0)[0].rect;
+        let mut ds_idle = Vec::new();
+        let mut ds_hov = Vec::new();
+        assert!(!hud_atlas.emit_death_screen_button_quads(
+            &mut ds_idle,
+            1280.0,
+            720.0,
+            20.0,
+            [0.0, 0.0]
+        ));
+        assert!(hud_atlas.emit_death_screen_button_quads(
+            &mut ds_idle,
+            1280.0,
+            720.0,
+            0.0,
+            [0.0, 0.0]
+        ));
+        assert!(hud_atlas.emit_death_screen_button_quads(
+            &mut ds_hov,
+            1280.0,
+            720.0,
+            0.0,
+            [
+                respawn_rect[0] + respawn_rect[2] * 0.5,
+                respawn_rect[1] + respawn_rect[3] * 0.5,
+            ]
+        ));
+        assert!(!ds_idle.is_empty() && ds_idle.len() == ds_hov.len());
+        assert_ne!(ds_idle[0].uv, ds_hov[0].uv);
     }
 }

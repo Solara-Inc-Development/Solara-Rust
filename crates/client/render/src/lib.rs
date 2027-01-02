@@ -12,13 +12,15 @@ use client_effects::ClientEffects;
 use client_particles::{Particle, ParticleWorld};
 use client_progression::ProgressionState;
 use client_ui::{
-    AppScreen, BossBarView, ClientOptions, ContainerExtraHit, ContainerMenuKind, HudModel,
-    KeyAction, MenuHitAction, MenuState, OptionsTab, QUICK_CRAFT_RECIPES, RecipeBookEntryUi,
-    RecipeBookHitAction, ServerListEntry, ServerPingState, SingleplayerWorldEntry, UiSlotDisplay,
-    UiVertex, apply_menu_slider, build_full_ui_vertices_layered, build_menu_ui_vertices,
-    collect_menu_sliders, hit_test_container_extra, hit_test_container_slot, hit_test_menu,
-    hit_test_menu_slider, hit_test_pause_menu, hit_test_recipe_book, is_inside_container_panel,
-    is_inside_recipe_book_panel, menu_band_bounds_px, menu_gui_scale, slider_ratio_from_cursor,
+    AppScreen, BossBarView, ClientOptions, ContainerExtraHit, ContainerMenuKind, DeathScreenAction,
+    HudModel, KeyAction, MenuHitAction, MenuState, OptionsTab, QUICK_CRAFT_RECIPES,
+    RecipeBookEntryUi, RecipeBookHitAction, ServerListEntry, ServerPingState,
+    SingleplayerWorldEntry, UiSlotDisplay, UiVertex, apply_menu_slider,
+    build_full_ui_vertices_layered, build_menu_ui_vertices, collect_menu_sliders,
+    hit_test_container_extra, hit_test_container_slot_with_recipe_book, hit_test_death_screen,
+    hit_test_menu, hit_test_menu_slider, hit_test_pause_menu, hit_test_recipe_book,
+    is_inside_container_panel_with_recipe_book, is_inside_recipe_book_panel, menu_band_bounds_px,
+    menu_gui_scale, slider_ratio_from_cursor,
 };
 use client_world::assets::{
     BlockTextureAtlas, PanoramaCubemap, RuntimeGuiTextures, TILE_BYTES, TILE_SIZE,
@@ -5289,6 +5291,7 @@ impl VoxelRenderer {
             hotbar_top_colors: tops,
             hotbar_side_colors: sides,
             inventory_slots: inv_slots,
+            offhand_slot: UiSlotDisplay::default(),
             health: initial_health.0,
             food: initial_health.1,
             air_supply: 300,
@@ -6427,8 +6430,9 @@ impl VoxelRenderer {
                 };
             // Painter's order: HUD chrome -> hotbar items -> hotbar counts/chat/F3/container panels
             // -> container slot items -> container counts/glints/recipe book -> carried item
-            // -> carried count/tooltips/death/pause scrim -> pause 9-slice buttons (only when alive).
-            let show_pause_menu = self.hud_model.paused && self.hud_model.health > 0.0;
+            // -> carried count/tooltips/death/pause scrim -> death/pause 9-slice buttons.
+            let show_overlay_buttons = (self.hud_model.paused && self.hud_model.health > 0.0)
+                || self.hud_model.health <= 0.0;
             draw_tex(
                 &mut hpass,
                 &self.gui_tex.nearest_vbo,
@@ -6464,7 +6468,7 @@ impl VoxelRenderer {
                 );
             }
             draw_hud(&mut hpass, &self.hud_top_vbo, self.hud_top_count);
-            if show_pause_menu {
+            if show_overlay_buttons {
                 draw_tex(
                     &mut hpass,
                     &self.gui_tex.pause_buttons_vbo,
@@ -6690,6 +6694,7 @@ impl VoxelRenderer {
         self.hud_model.inventory_open = false;
         self.hud_model.chat_open = false;
         self.hud_model.container.open = false;
+        self.hud_model.offhand_slot = UiSlotDisplay::default();
         self.hud_model.f3.server_label = payload.server_label.clone();
         self.update_experience(
             payload.initial_xp.0,
@@ -6707,6 +6712,8 @@ impl VoxelRenderer {
                     ui_slot_for_item_damaged(item_id, count, dmg);
             } else if (36..40).contains(&slot) {
                 self.update_armor_slot(slot - 36, item_id, count);
+            } else if slot == 40 {
+                self.hud_model.offhand_slot = ui_slot_for_item_damaged(item_id, count, dmg);
             }
         }
         self.rebuild_hud();
@@ -7413,6 +7420,20 @@ impl ApplicationHandler for VoxelApp {
                     }
                     return;
                 }
+                if self
+                    .renderer
+                    .as_ref()
+                    .is_some_and(|r| r.hud_model.health <= 0.0)
+                {
+                    if self.cursor_locked {
+                        self.set_cursor_locked(false);
+                    }
+                    if let Some(r) = &mut self.renderer {
+                        r.hud_mut().container.cursor_px = [cx, cy];
+                        r.rebuild_hud();
+                    }
+                    return;
+                }
                 if self.paused
                     && let Some(r) = &mut self.renderer
                 {
@@ -7426,7 +7447,9 @@ impl ApplicationHandler for VoxelApp {
                     let sw = r.config.width.max(1) as f32;
                     let sh = r.config.height.max(1) as f32;
                     let menu = r.hud_model.container.menu;
-                    let hov = hit_test_container_slot(sw, sh, menu, [cx, cy]);
+                    let rb_open = r.hud_model.container.recipe_book.open;
+                    let hov =
+                        hit_test_container_slot_with_recipe_book(sw, sh, menu, rb_open, [cx, cy]);
                     r.hud_model.container.hovered_slot = hov;
                     if let (Some(btn), Some(slot_idx)) = (self.drag_button, hov)
                         && let Some(bridge) = &self.bridge
@@ -7523,6 +7546,39 @@ impl ApplicationHandler for VoxelApp {
                         if let Some(action) = hit_test_menu(sw, sh, &self.menu, self.menu.cursor_px)
                         {
                             self.handle_menu_action(event_loop, action);
+                        }
+                    }
+                    return;
+                }
+                if self
+                    .renderer
+                    .as_ref()
+                    .is_some_and(|r| r.hud_model.health <= 0.0)
+                {
+                    if self.cursor_locked {
+                        self.set_cursor_locked(false);
+                    }
+                    if state == ElementState::Pressed && button == MouseButton::Left {
+                        let action = self.renderer.as_ref().and_then(|r| {
+                            let sw = r.config.width.max(1) as f32;
+                            let sh = r.config.height.max(1) as f32;
+                            let cursor = r.hud_model.container.cursor_px;
+                            hit_test_death_screen(sw, sh, cursor)
+                        });
+                        if let Some(action) = action {
+                            match action {
+                                DeathScreenAction::Respawn => {
+                                    if let Some(b) = &self.bridge {
+                                        let _ = b.action_tx.send(ClientWindowAction::Respawn);
+                                    }
+                                }
+                                DeathScreenAction::TitleScreen => {
+                                    self.handle_menu_action(
+                                        event_loop,
+                                        MenuHitAction::PauseDisconnectToTitle,
+                                    );
+                                }
+                            }
                         }
                     }
                     return;
@@ -7697,7 +7753,9 @@ impl ApplicationHandler for VoxelApp {
                     }
                     let inside_rb =
                         is_inside_recipe_book_panel(sw, sh, &r.hud_model.container, cursor);
-                    let hov = hit_test_container_slot(sw, sh, menu, cursor);
+                    let rb_open = r.hud_model.container.recipe_book.open;
+                    let hov =
+                        hit_test_container_slot_with_recipe_book(sw, sh, menu, rb_open, cursor);
 
                     if state == ElementState::Released {
                         if let Some(btn) = self.drag_button.take()
@@ -7773,7 +7831,9 @@ impl ApplicationHandler for VoxelApp {
                                 }
                             }
                         } else if !inside_rb
-                            && !is_inside_container_panel(sw, sh, menu, cursor)
+                            && !is_inside_container_panel_with_recipe_book(
+                                sw, sh, menu, rb_open, cursor,
+                            )
                             && carried.0 > 0
                         {
                             let _ = bridge.action_tx.send(ClientWindowAction::ContainerClick {
@@ -8508,6 +8568,9 @@ impl ApplicationHandler for VoxelApp {
                                 if let Some(r) = &mut self.renderer {
                                     r.hud_mut().health = health;
                                     r.hud_mut().food = food;
+                                    if health <= 0.0 {
+                                        unlock_cursor = true;
+                                    }
                                     hud_dirty = true;
                                 }
                             }
@@ -8525,6 +8588,9 @@ impl ApplicationHandler for VoxelApp {
                                         hud_dirty = true;
                                     } else if (36..40).contains(&slot) {
                                         r.update_armor_slot(slot - 36, item.item_id, item.count);
+                                        hud_dirty = true;
+                                    } else if slot == 40 {
+                                        r.hud_mut().offhand_slot = ui_slot_for_scene_item(&item);
                                         hud_dirty = true;
                                     }
                                 }

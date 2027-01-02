@@ -627,8 +627,12 @@ fn tint_source_for_block(state_id: u32, bare_block: &str, tintindex: i32) -> Tin
 
 fn is_translucent_or_cutout_block(bare: &str) -> bool {
     bare == "glass"
+        || bare == "tinted_glass"
         || bare.ends_with("_stained_glass")
         || bare == "ice"
+        || bare == "frosted_ice"
+        || bare == "slime_block"
+        || bare == "honey_block"
         || bare == "water"
         || bare.ends_with("_leaves")
 }
@@ -3024,5 +3028,28 @@ mod tests {
             procedural_block_color(lamp_off, true),
             procedural_block_color(lamp_on, true)
         );
+    }
+
+    #[test]
+    fn translucent_full_cubes_match_mesh_opacity() {
+        let reg = default_block_model_registry();
+        for name in [
+            "glass",
+            "tinted_glass",
+            "ice",
+            "frosted_ice",
+            "slime_block",
+            "honey_block",
+        ] {
+            assert!(
+                is_translucent_or_cutout_block(name),
+                "{name} should be classified translucent/cutout"
+            );
+            let sid = generated_blocks::default_state_by_name(name).unwrap();
+            assert!(
+                !reg.is_opaque_full_cube(sid),
+                "{name} should not be opaque in BlockModelRegistry"
+            );
+        }
     }
 }

@@ -56,6 +56,10 @@ use std::sync::mpsc;
 use tracing::{info, warn};
 use uuid::Uuid;
 
+fn offhand_slot_from_container_set_slot(container_id: i32, slot: i16) -> Option<usize> {
+    (container_id == 0 && slot == 45).then_some(40)
+}
+
 fn to_scene_item(st: DecodedItemStack) -> SceneItemStack {
     let glint = st.has_glint();
     SceneItemStack {
@@ -1766,11 +1770,20 @@ fn spawn_live_network_bridge(
                                 });
                             }
                             PlayServerEvent::ContainerSetSlot { container_id, state_id, slot, item } => {
+                                let scene_item = to_scene_item(item);
+                                if let Some(inv_slot) =
+                                    offhand_slot_from_container_set_slot(container_id, slot)
+                                {
+                                    let _ = scene_tx.send(RenderSceneUpdate::InventorySlot {
+                                        slot: inv_slot,
+                                        item: scene_item.clone(),
+                                    });
+                                }
                                 let _ = scene_tx.send(RenderSceneUpdate::ContainerSlot {
                                     container_id,
                                     state_id,
                                     slot,
-                                    item: to_scene_item(item),
+                                    item: scene_item,
                                 });
                             }
                             PlayServerEvent::ContainerSetData { container_id, id, value } => {
