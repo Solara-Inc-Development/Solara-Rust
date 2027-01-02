@@ -17,7 +17,7 @@ use crate::generated_blocks::{
 };
 use crate::mesh::FaceDir;
 use serde::Deserialize;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, OnceLock};
 
 /// Tint source for a baked face (`None`, Grass colormap, Foliage colormap, Water tint, or Fixed RGB).
@@ -282,7 +282,7 @@ const fn default_one() -> u32 {
 #[derive(Debug, Clone, Deserialize)]
 struct RawBlockStateFile {
     #[serde(default)]
-    variants: Option<HashMap<String, VariantSelector>>,
+    variants: Option<BTreeMap<String, VariantSelector>>,
     #[serde(default)]
     multipart: Option<Vec<MultipartCase>>,
 }
@@ -620,6 +620,8 @@ fn tint_source_for_block(state_id: u32, bare_block: &str, tintindex: i32) -> Tin
     }
     if bare_block.ends_with("_leaves") || bare_block == "vine" {
         TintSource::Foliage
+    } else if bare_block == "water_cauldron" {
+        TintSource::Water
     } else {
         TintSource::Grass
     }
@@ -634,6 +636,13 @@ fn is_translucent_or_cutout_block(bare: &str) -> bool {
         || bare == "slime_block"
         || bare == "honey_block"
         || bare == "water"
+        || bare == "nether_portal"
+        || bare == "beacon"
+        || bare == "spawner"
+        || bare == "trial_spawner"
+        || bare == "vault"
+        || bare == "mangrove_roots"
+        || bare.ends_with("copper_grate")
         || bare.ends_with("_leaves")
 }
 
@@ -652,13 +661,25 @@ fn build_json_state_visual(
 
     let mut applied_list: Vec<AppliedModelRef> = Vec::new();
     if let Some(variants) = &bs.variants {
+        // Deterministic match: prefer the most specific matching variant key (exact full-property
+        // match over partial/empty wildcard), breaking ties lexicographically via BTreeMap.
+        let mut best: Option<(usize, &AppliedModelRef)> = None;
         for (vkey, selector) in variants {
             if matches_variant_key(vkey, props)
                 && let Some(chosen) = selector.first_or_weighted()
             {
-                applied_list.push(chosen.clone());
-                break;
+                let specificity = if vkey.trim().is_empty() {
+                    0
+                } else {
+                    vkey.split(',').filter(|p| !p.trim().is_empty()).count()
+                };
+                if best.is_none_or(|(s, _)| specificity > s) {
+                    best = Some((specificity, chosen));
+                }
             }
+        }
+        if let Some((_, chosen)) = best {
+            applied_list.push(chosen.clone());
         }
     } else if let Some(mp_cases) = &bs.multipart {
         for case in mp_cases {
