@@ -513,20 +513,59 @@ pub fn container_gui_scale(sw: f32, sh: f32, menu: ContainerMenuKind) -> f32 {
     s.max(1.0)
 }
 
+/// Constant horizontal width (logical px) of the Recipe Book sidebar.
+pub const RECIPE_BOOK_WIDTH_PX: f32 = 216.0;
+/// Minimum margin (physical px) kept between screen edges and container / Recipe Book panels.
+pub const CONTAINER_VIEWPORT_MARGIN_PX: f32 = 8.0;
+/// Horizontal gap (physical px) between the Recipe Book sidebar and its container panel.
+pub const RECIPE_BOOK_GAP_PX: f32 = 8.0;
+
 pub fn container_panel_bounds(sw: f32, sh: f32, menu: ContainerMenuKind) -> [f32; 4] {
+    container_panel_bounds_with_recipe_book(sw, sh, menu, false)
+}
+
+/// Returns container panel bounds `[x, y, w, h]`. When `recipe_book_open` is true for a
+/// recipe-book-supported menu and placing the sidebar to the left of a centered container
+/// would cross the left screen margin, shifts the container panel right so both sit side-by-side.
+pub fn container_panel_bounds_with_recipe_book(
+    sw: f32,
+    sh: f32,
+    menu: ContainerMenuKind,
+    recipe_book_open: bool,
+) -> [f32; 4] {
     let (lw, lh) = container_logical_size(menu);
     let s = container_gui_scale(sw, sh, menu);
     let pw = lw * s;
     let ph = lh * s;
-    let px = ((sw - pw) * 0.5).floor().max(8.0);
-    let py = ((sh - ph) * 0.5).floor().max(8.0);
+    let margin = CONTAINER_VIEWPORT_MARGIN_PX;
+    let mut px = ((sw - pw) * 0.5).floor().max(margin);
+    let py = ((sh - ph) * 0.5).floor().max(margin);
+    if recipe_book_open && RecipeBookModel::supports_menu(menu) {
+        let min_px = margin + RECIPE_BOOK_WIDTH_PX + RECIPE_BOOK_GAP_PX;
+        if px < min_px {
+            let max_px = (sw - pw - margin).max(margin);
+            px = min_px.min(max_px);
+        }
+    }
     [px, py, pw, ph]
 }
 
 /// Computes exact `(slot_index, [x, y, size, size])` pixel rects for any open Vanilla container window.
 /// Each rect is the exact `18x18` outer slot box aligned pixel-for-pixel with Vanilla container PNGs.
 pub fn container_slot_rects(sw: f32, sh: f32, menu: ContainerMenuKind) -> Vec<(usize, [f32; 4])> {
-    let [px, py, _pw, _ph] = container_panel_bounds(sw, sh, menu);
+    container_slot_rects_with_recipe_book(sw, sh, menu, false)
+}
+
+/// Computes exact `(slot_index, [x, y, size, size])` pixel rects relative to
+/// `container_panel_bounds_with_recipe_book(sw, sh, menu, recipe_book_open)`.
+pub fn container_slot_rects_with_recipe_book(
+    sw: f32,
+    sh: f32,
+    menu: ContainerMenuKind,
+    recipe_book_open: bool,
+) -> Vec<(usize, [f32; 4])> {
+    let [px, py, _pw, _ph] =
+        container_panel_bounds_with_recipe_book(sw, sh, menu, recipe_book_open);
     let s = container_gui_scale(sw, sh, menu);
     let cell = 18.0 * s;
     let slot_rect =
@@ -760,7 +799,19 @@ pub fn hit_test_container_slot(
     menu: ContainerMenuKind,
     cursor: [f32; 2],
 ) -> Option<usize> {
-    for (slot_idx, [x, y, w, h]) in container_slot_rects(sw, sh, menu) {
+    hit_test_container_slot_with_recipe_book(sw, sh, menu, false, cursor)
+}
+
+pub fn hit_test_container_slot_with_recipe_book(
+    sw: f32,
+    sh: f32,
+    menu: ContainerMenuKind,
+    recipe_book_open: bool,
+    cursor: [f32; 2],
+) -> Option<usize> {
+    for (slot_idx, [x, y, w, h]) in
+        container_slot_rects_with_recipe_book(sw, sh, menu, recipe_book_open)
+    {
         if cursor[0] >= x && cursor[0] <= x + w && cursor[1] >= y && cursor[1] <= y + h {
             return Some(slot_idx);
         }
@@ -774,7 +825,17 @@ pub fn is_inside_container_panel(
     menu: ContainerMenuKind,
     cursor: [f32; 2],
 ) -> bool {
-    let [px, py, pw, ph] = container_panel_bounds(sw, sh, menu);
+    is_inside_container_panel_with_recipe_book(sw, sh, menu, false, cursor)
+}
+
+pub fn is_inside_container_panel_with_recipe_book(
+    sw: f32,
+    sh: f32,
+    menu: ContainerMenuKind,
+    recipe_book_open: bool,
+    cursor: [f32; 2],
+) -> bool {
+    let [px, py, pw, ph] = container_panel_bounds_with_recipe_book(sw, sh, menu, recipe_book_open);
     cursor[0] >= px && cursor[0] <= px + pw && cursor[1] >= py && cursor[1] <= py + ph
 }
 
@@ -867,7 +928,17 @@ pub fn hit_test_container_extra(
 }
 
 pub fn recipe_book_toggle_rect(sw: f32, sh: f32, menu: ContainerMenuKind) -> [f32; 4] {
-    let [px, py, _pw, _ph] = container_panel_bounds(sw, sh, menu);
+    recipe_book_toggle_rect_with_state(sw, sh, menu, false)
+}
+
+pub fn recipe_book_toggle_rect_with_state(
+    sw: f32,
+    sh: f32,
+    menu: ContainerMenuKind,
+    recipe_book_open: bool,
+) -> [f32; 4] {
+    let [px, py, _pw, _ph] =
+        container_panel_bounds_with_recipe_book(sw, sh, menu, recipe_book_open);
     let s = container_gui_scale(sw, sh, menu);
     match menu {
         ContainerMenuKind::Player => [px + 104.0 * s, py + 61.0 * s, 20.0 * s, 18.0 * s],
@@ -876,15 +947,153 @@ pub fn recipe_book_toggle_rect(sw: f32, sh: f32, menu: ContainerMenuKind) -> [f3
     }
 }
 
-fn recipe_book_panel_bounds(sw: f32, sh: f32, menu: ContainerMenuKind) -> [f32; 4] {
-    let [px, py, _pw, ph] = container_panel_bounds(sw, sh, menu);
-    let rw = 216.0f32;
-    let rx = (px - rw - 8.0).max(8.0);
+pub fn recipe_book_panel_bounds(sw: f32, sh: f32, menu: ContainerMenuKind) -> [f32; 4] {
+    let [px, py, _pw, ph] = container_panel_bounds_with_recipe_book(sw, sh, menu, true);
+    let margin = CONTAINER_VIEWPORT_MARGIN_PX;
+    let gap = RECIPE_BOOK_GAP_PX;
+    let avail = (px - gap - margin).max(0.0);
+    let rw = RECIPE_BOOK_WIDTH_PX.min(avail);
+    let rx = (px - rw - gap).max(margin);
     [rx, py, rw, ph]
+}
+
+fn recipe_book_header_rects(panel: [f32; 4]) -> ([f32; 4], [f32; 4]) {
+    let [rx, ry, rw, _rh] = panel;
+    let craft_w = 50.0f32.min((rw - 20.0).max(0.0));
+    let craft_x = rx + rw - craft_w - 10.0;
+    let search_w = 140.0f32.min((rw - craft_w - 26.0).max(40.0));
+    (
+        [rx + 10.0, ry + 32.0, search_w, 24.0],
+        [craft_x, ry + 32.0, craft_w, 24.0],
+    )
 }
 
 fn point_in_rect(p: [f32; 2], r: [f32; 4]) -> bool {
     p[0] >= r[0] && p[0] <= r[0] + r[2] && p[1] >= r[1] && p[1] <= r[1] + r[3]
+}
+
+/// Interactive actions for the Death Screen overlay.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeathScreenAction {
+    Respawn,
+    TitleScreen,
+}
+
+/// Physical-pixel geometry and label for a clickable Death Screen button.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DeathScreenButton {
+    pub rect: [f32; 4],
+    pub label: &'static str,
+    pub action: DeathScreenAction,
+}
+
+/// Returns physical-pixel button geometry for the Death Screen (`"Respawn"` and `"Title Screen"`),
+/// matching Vanilla proportions (`200x20` logical buttons at `sh/4 + 72*u` and `sh/4 + 96*u`).
+pub fn death_screen_buttons(sw: f32, sh: f32) -> [DeathScreenButton; 2] {
+    let u = menu_gui_scale(sw, sh, 0);
+    let cx = (sw * 0.5).floor();
+    let bw = (200.0 * u).min((sw - 16.0).max(1.0));
+    let bh = 20.0 * u;
+    let gap = 4.0 * u;
+    let bx = (cx - bw * 0.5).floor();
+    let y0 = (sh * 0.25 + 72.0 * u)
+        .floor()
+        .min((sh - (2.0 * bh + gap + 8.0)).max(8.0));
+    [
+        DeathScreenButton {
+            rect: [bx, y0, bw, bh],
+            label: "Respawn",
+            action: DeathScreenAction::Respawn,
+        },
+        DeathScreenButton {
+            rect: [bx, y0 + bh + gap, bw, bh],
+            label: "Title Screen",
+            action: DeathScreenAction::TitleScreen,
+        },
+    ]
+}
+
+/// Pure hit-test helper for the Death Screen `"Respawn"` / `"Title Screen"` buttons.
+pub fn hit_test_death_screen(sw: f32, sh: f32, cursor: [f32; 2]) -> Option<DeathScreenAction> {
+    for btn in death_screen_buttons(sw, sh) {
+        if point_in_rect(cursor, btn.rect) {
+            return Some(btn.action);
+        }
+    }
+    None
+}
+
+/// Shared bottom hotbar coordinate layout used by both fallback rendering and runtime sprites.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HotbarLayout {
+    pub slot_px: f32,
+    pub gap_px: f32,
+    pub total_w: f32,
+    pub bar_x: f32,
+    pub bar_y: f32,
+    /// Top-left X of the `182x22` `hotbar.png` sprite in physical pixels.
+    pub hotbar_x: f32,
+    /// Top-left Y of the `182x22` `hotbar.png` sprite in physical pixels.
+    pub hotbar_y: f32,
+    /// Effective GUI pixel scale of the hotbar (`48.0 / 20.0 = 2.4`).
+    pub scale: f32,
+    pub xp_bar_y: f32,
+    pub hearts_y: f32,
+}
+
+/// Computes the physical-pixel bottom hotbar layout matching `gui_atlas.rs`.
+pub fn hud_hotbar_layout(sw: f32, sh: f32) -> HotbarLayout {
+    let slot_px = 44.0f32;
+    let gap_px = 4.0f32;
+    let total_w = 9.0 * slot_px + 8.0 * gap_px + 12.0;
+    let bar_x = ((sw - total_w) * 0.5).floor();
+    let bar_y = (sh - slot_px - 22.0).max(64.0);
+    let xp_bar_y = bar_y - 16.0;
+    let hearts_y = xp_bar_y - 22.0;
+    let scale = (slot_px + gap_px) / 20.0; // 2.4 px per logical hotbar pixel
+    HotbarLayout {
+        slot_px,
+        gap_px,
+        total_w,
+        bar_x,
+        bar_y,
+        hotbar_x: (bar_x + 2.0).floor(),
+        hotbar_y: (bar_y - 4.4).floor(),
+        scale,
+        xp_bar_y,
+        hearts_y,
+    }
+}
+
+/// Physical-pixel geometry for the left-side offhand HUD slot (`hotbar_offhand_left.png`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OffhandHudSlot {
+    /// Full `29x24` logical sprite rect flush against `hotbar_x`.
+    pub sprite_rect: [f32; 4],
+    /// Visible `22x24` logical frame rect excluding Vanilla's 7px right transparent padding.
+    pub frame_rect: [f32; 4],
+    /// Inner `16x16` logical item icon rect at `(hotbar_x - 26*s, hotbar_y + 3*s)`.
+    pub item_rect: [f32; 4],
+}
+
+/// Returns the left-side offhand slot geometry matching Vanilla `hotbar_offhand_left` proportions
+/// scaled cleanly into the active `hud_hotbar_layout` coordinate space.
+pub fn offhand_slot_layout(sw: f32, sh: f32) -> OffhandHudSlot {
+    let hb = hud_hotbar_layout(sw, sh);
+    let s = hb.scale;
+    let sprite_w = (29.0 * s).round();
+    let sprite_h = (24.0 * s).round();
+    let sprite_x = hb.hotbar_x - sprite_w;
+    let sprite_y = (hb.hotbar_y - 1.0 * s).floor();
+    let frame_w = (22.0 * s).round();
+    let item_sz = (16.0 * s).round();
+    let item_x = (hb.hotbar_x - 26.0 * s).floor();
+    let item_y = (hb.hotbar_y + 3.0 * s).floor();
+    OffhandHudSlot {
+        sprite_rect: [sprite_x, sprite_y, sprite_w, sprite_h],
+        frame_rect: [sprite_x, sprite_y, frame_w, sprite_h],
+        item_rect: [item_x, item_y, item_sz, item_sz],
+    }
 }
 
 pub fn hit_test_recipe_book(
@@ -896,21 +1105,26 @@ pub fn hit_test_recipe_book(
     if !RecipeBookModel::supports_menu(container.menu) {
         return None;
     }
-    if point_in_rect(cursor, recipe_book_toggle_rect(sw, sh, container.menu)) {
+    if point_in_rect(
+        cursor,
+        recipe_book_toggle_rect_with_state(sw, sh, container.menu, container.recipe_book.open),
+    ) {
         return Some(RecipeBookHitAction::ToggleOpen);
     }
     if !container.recipe_book.open {
         return None;
     }
-    let [rx, ry, rw, rh] = recipe_book_panel_bounds(sw, sh, container.menu);
-    if !point_in_rect(cursor, [rx, ry, rw, rh]) {
+    let panel = recipe_book_panel_bounds(sw, sh, container.menu);
+    let [rx, ry, rw, rh] = panel;
+    if !point_in_rect(cursor, panel) {
         return None;
     }
     // Search box + Craftable toggle
-    if point_in_rect(cursor, [rx + 10.0, ry + 32.0, 140.0, 24.0]) {
+    let (search_rect, craft_rect) = recipe_book_header_rects(panel);
+    if point_in_rect(cursor, search_rect) {
         return Some(RecipeBookHitAction::FocusSearch);
     }
-    if point_in_rect(cursor, [rx + 156.0, ry + 32.0, 50.0, 24.0]) {
+    if point_in_rect(cursor, craft_rect) {
         return Some(RecipeBookHitAction::ToggleCraftable);
     }
     // 5 Category tabs
@@ -1960,15 +2174,16 @@ pub fn build_full_ui_vertices_layered(m: &HudModel) -> HudUiLayers {
     }
 
     // 3. Bottom 9-Slot Hotbar + 10 Survival Hearts + 10 Hunger Icons + Stack Counts
-    let slot_px = 44.0f32;
-    let gap_px = 4.0f32;
-    let total_w = 9.0 * slot_px + 8.0 * gap_px + 12.0;
-    let bar_x = ((sw - total_w) * 0.5).floor();
-    let bar_y = (sh - slot_px - 22.0).max(64.0);
+    let hb = hud_hotbar_layout(sw, sh);
+    let slot_px = hb.slot_px;
+    let gap_px = hb.gap_px;
+    let total_w = hb.total_w;
+    let bar_x = hb.bar_x;
+    let bar_y = hb.bar_y;
 
     let hp_half_units = m.health.clamp(0.0, 20.0).ceil() as i32;
-    let xp_bar_y = bar_y - 16.0;
-    let hearts_y = xp_bar_y - 22.0;
+    let xp_bar_y = hb.xp_bar_y;
+    let hearts_y = hb.hearts_y;
 
     // 10 Authentic Pixel-Art Armor Chestplate Icons (when wearing armor!)
     if m.armor_points > 0 && !m.has_real_hud_sprites {
@@ -2522,8 +2737,10 @@ pub fn build_full_ui_vertices_layered(m: &HudModel) -> HudUiLayers {
 
     // 6b. Interactive Mouse Container Window (`OPEN_SCREEN` / `E` Player Inventory)
     if m.container.open {
+        let rb_open = m.container.recipe_book.open;
         let s = container_gui_scale(sw, sh, m.container.menu);
-        let [px, py, pw, ph] = container_panel_bounds(sw, sh, m.container.menu);
+        let [px, py, pw, ph] =
+            container_panel_bounds_with_recipe_book(sw, sh, m.container.menu, rb_open);
         if !m.container.has_container_bg {
             push_rect_px(&mut out, sw, sh, [0.0, 0.0, sw, sh], [16, 16, 16, 192]);
             // Authentic Minecraft Java Edition `#C6C6C6` beveled container GUI panel fallback
@@ -3105,7 +3322,7 @@ pub fn build_full_ui_vertices_layered(m: &HudModel) -> HudUiLayers {
             }
         }
 
-        let rects = container_slot_rects(sw, sh, m.container.menu);
+        let rects = container_slot_rects_with_recipe_book(sw, sh, m.container.menu, rb_open);
         for (slot_idx, [sx, sy, sw_px, sh_px]) in rects {
             let is_hov = m.container.hovered_slot == Some(slot_idx);
             let is_mount_chest_slot = matches!(
@@ -3357,7 +3574,7 @@ pub fn build_full_ui_vertices_layered(m: &HudModel) -> HudUiLayers {
 
         // Recipe Book Toggle Button + Sidebar (`Phase 13`)
         if RecipeBookModel::supports_menu(m.container.menu) {
-            let rb_btn = recipe_book_toggle_rect(sw, sh, m.container.menu);
+            let rb_btn = recipe_book_toggle_rect_with_state(sw, sh, m.container.menu, rb_open);
             let hovered_rb = point_in_rect(m.container.cursor_px, rb_btn);
             let btn_bg = if m.container.recipe_book.open {
                 [56, 132, 76, 245]
@@ -3394,7 +3611,8 @@ pub fn build_full_ui_vertices_layered(m: &HudModel) -> HudUiLayers {
             );
 
             // Ghost recipe overlays inside crafting slots
-            let slot_rects = container_slot_rects(sw, sh, m.container.menu);
+            let slot_rects =
+                container_slot_rects_with_recipe_book(sw, sh, m.container.menu, rb_open);
             for &(gslot, gs) in &m.container.recipe_book.ghost_slots {
                 if let Some((_, rect)) = slot_rects.iter().find(|&&(idx, _)| idx == gslot) {
                     push_rect_px(
@@ -3413,8 +3631,10 @@ pub fn build_full_ui_vertices_layered(m: &HudModel) -> HudUiLayers {
             }
 
             if m.container.recipe_book.open {
-                let [rx, ry, rw, rh] = recipe_book_panel_bounds(sw, sh, m.container.menu);
-                push_rect_px(&mut out, sw, sh, [rx, ry, rw, rh], [22, 26, 36, 238]);
+                let panel = recipe_book_panel_bounds(sw, sh, m.container.menu);
+                let [rx, ry, rw, rh] = panel;
+                let (search_rect, craft_rect) = recipe_book_header_rects(panel);
+                push_rect_px(&mut out, sw, sh, panel, [22, 26, 36, 238]);
                 push_rect_px(
                     &mut out,
                     sw,
@@ -3432,13 +3652,7 @@ pub fn build_full_ui_vertices_layered(m: &HudModel) -> HudUiLayers {
                 );
 
                 // Search input + Craftable filter toggle
-                push_rect_px(
-                    &mut out,
-                    sw,
-                    sh,
-                    [rx + 10.0, ry + 32.0, 140.0, 24.0],
-                    [12, 14, 20, 245],
-                );
+                push_rect_px(&mut out, sw, sh, search_rect, [12, 14, 20, 245]);
                 let q_disp = if m.container.recipe_book.search_query.is_empty() {
                     "SEARCH..."
                 } else {
@@ -3447,7 +3661,7 @@ pub fn build_full_ui_vertices_layered(m: &HudModel) -> HudUiLayers {
                 push_text_px(
                     &mut out,
                     (sw, sh),
-                    (rx + 15.0, ry + 38.0),
+                    (search_rect[0] + 5.0, search_rect[1] + 6.0),
                     1.25,
                     q_disp,
                     if m.container.recipe_book.search_query.is_empty() {
@@ -3461,17 +3675,11 @@ pub fn build_full_ui_vertices_layered(m: &HudModel) -> HudUiLayers {
                 } else {
                     [82, 88, 108, 255]
                 };
-                push_rect_px(
-                    &mut out,
-                    sw,
-                    sh,
-                    [rx + 156.0, ry + 32.0, 50.0, 24.0],
-                    filt_col,
-                );
+                push_rect_px(&mut out, sw, sh, craft_rect, filt_col);
                 push_text_px(
                     &mut out,
                     (sw, sh),
-                    (rx + 162.0, ry + 38.0),
+                    (craft_rect[0] + 6.0, craft_rect[1] + 6.0),
                     1.2,
                     if m.container.recipe_book.craftable_only {
                         "CAN"
@@ -3701,27 +3909,35 @@ pub fn build_full_ui_vertices_layered(m: &HudModel) -> HudUiLayers {
             cx,
             (sh * 0.25).floor(),
             u * 2.0,
-            "You died!",
+            "You Died!",
             [255, 255, 255, 255],
         );
-        push_text_centered_px(
-            &mut out,
-            (sw, sh),
-            cx,
-            (sh * 0.25 + 28.0 * u).floor(),
-            u,
-            &format!("Level: {}", m.xp_level.max(0)),
-            [255, 255, 85, 255],
-        );
-        push_text_centered_px(
-            &mut out,
-            (sw, sh),
-            cx,
-            (sh * 0.25 + 52.0 * u).floor(),
-            u,
-            "Press [R] to Respawn",
-            [224, 224, 224, 255],
-        );
+        if m.xp_level >= 0 {
+            push_text_centered_px(
+                &mut out,
+                (sw, sh),
+                cx,
+                (sh * 0.25 + 28.0 * u).floor(),
+                u,
+                &format!("Level: {}", m.xp_level),
+                [255, 255, 85, 255],
+            );
+        }
+        let cursor = m.container.cursor_px;
+        for btn in death_screen_buttons(sw, sh) {
+            let hovered = point_in_rect(cursor, btn.rect);
+            if !(m.has_real_buttons && m.has_real_font) {
+                push_hud_mc_button(
+                    &mut out,
+                    (sw, sh),
+                    btn.rect,
+                    u,
+                    btn.label,
+                    hovered,
+                    btn.action == DeathScreenAction::Respawn,
+                );
+            }
+        }
     } else if m.paused {
         // 8. Authentic Minecraft-style "Game menu" Pause Overlay
         push_rect_px(&mut out, sw, sh, [0.0, 0.0, sw, sh], [8, 21, 33, 180]);
@@ -3757,25 +3973,9 @@ pub fn build_full_ui_vertices_layered(m: &HudModel) -> HudUiLayers {
         for (idx, label) in items.iter().enumerate() {
             let iy = y0 + (idx as f32) * (bh + gap);
             let rect = [bx, iy, bw, bh];
-            let hovered = cursor[0] >= rect[0]
-                && cursor[0] <= rect[0] + rect[2]
-                && cursor[1] >= rect[1]
-                && cursor[1] <= rect[1] + rect[3];
+            let hovered = point_in_rect(cursor, rect);
             if !(m.has_real_buttons && m.has_real_font) {
-                push_mc_button_px(&mut out, (sw, sh), rect, u, true, hovered, idx == 0);
-                push_text_centered_px(
-                    &mut out,
-                    (sw, sh),
-                    cx,
-                    (iy + (bh - 7.0 * u) * 0.5).floor(),
-                    u,
-                    label,
-                    if hovered {
-                        [255, 255, 160, 255]
-                    } else {
-                        [224, 224, 224, 255]
-                    },
-                );
+                push_hud_mc_button(&mut out, (sw, sh), rect, u, label, hovered, idx == 0);
             }
         }
     }
@@ -3786,6 +3986,31 @@ pub fn build_full_ui_vertices_layered(m: &HudModel) -> HudUiLayers {
         container_fg: container_fg_final,
         overlay: out,
     }
+}
+
+fn push_hud_mc_button(
+    out: &mut Vec<UiVertex>,
+    screen: (f32, f32),
+    rect: [f32; 4],
+    u: f32,
+    label: &str,
+    hovered: bool,
+    accent: bool,
+) {
+    push_mc_button_px(out, screen, rect, u, true, hovered, accent);
+    push_text_centered_px(
+        out,
+        screen,
+        rect[0] + rect[2] * 0.5,
+        (rect[1] + (rect[3] - 7.0 * u) * 0.5).floor(),
+        u,
+        label,
+        if hovered {
+            [255, 255, 160, 255]
+        } else {
+            [224, 224, 224, 255]
+        },
+    );
 }
 
 fn draw_mc_sprite_9x9(

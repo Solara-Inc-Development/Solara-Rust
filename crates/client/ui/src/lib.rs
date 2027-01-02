@@ -17,15 +17,20 @@ pub struct UiVertex {
 }
 
 pub use hud_layout::{
-    AdvancementEntryUi, AdvancementToastView, BossBarView, ContainerExtraHit, ContainerMenuKind,
-    ContainerWindowModel, F3DebugInfo, HudModel, HudUiLayers, MerchantOfferUi, QUICK_CRAFT_RECIPES,
+    AdvancementEntryUi, AdvancementToastView, BossBarView, CONTAINER_VIEWPORT_MARGIN_PX,
+    ContainerExtraHit, ContainerMenuKind, ContainerWindowModel, DeathScreenAction,
+    DeathScreenButton, F3DebugInfo, HotbarLayout, HudModel, HudUiLayers, MerchantOfferUi,
+    OffhandHudSlot, QUICK_CRAFT_RECIPES, RECIPE_BOOK_GAP_PX, RECIPE_BOOK_WIDTH_PX,
     RecipeBookEntryUi, RecipeBookHitAction, RecipeBookModel, ScoreboardSidebarView, TabListView,
     TitleOverlayView, UiSlotDisplay, anvil_rename_box_rect, build_full_ui_vertices,
     build_full_ui_vertices_layered, container_bg_key, container_gui_scale, container_logical_size,
-    container_panel_bounds, container_slot_rects, durability_bar_color_and_ratio,
+    container_panel_bounds, container_panel_bounds_with_recipe_book, container_slot_rects,
+    container_slot_rects_with_recipe_book, death_screen_buttons, durability_bar_color_and_ratio,
     enchant_offer_rects, format_enchantment_line, hit_test_container_extra,
-    hit_test_container_slot, hit_test_recipe_book, is_inside_container_panel,
-    is_inside_recipe_book_panel,
+    hit_test_container_slot, hit_test_container_slot_with_recipe_book, hit_test_death_screen,
+    hit_test_recipe_book, hud_hotbar_layout, is_inside_container_panel,
+    is_inside_container_panel_with_recipe_book, is_inside_recipe_book_panel, offhand_slot_layout,
+    recipe_book_panel_bounds, recipe_book_toggle_rect, recipe_book_toggle_rect_with_state,
 };
 pub use i18n::{LanguageCatalog, ResourcePackEntry, ResourcePackStack, ServerPackPrompt};
 pub use menus::{
@@ -726,5 +731,187 @@ mod tests {
             min_label_y(&with_armor) < min_label_y(&no_armor) - 10.0,
             "held item label must shift above armor/air row"
         );
+    }
+
+    #[test]
+    fn death_screen_buttons_hit_test_hover_and_gate_on_real_assets() {
+        for (sw, sh) in [(640.0, 480.0), (1280.0, 720.0), (1920.0, 1080.0)] {
+            let btns = death_screen_buttons(sw, sh);
+            assert_eq!(btns[0].label, "Respawn");
+            assert_eq!(btns[0].action, DeathScreenAction::Respawn);
+            assert_eq!(btns[1].label, "Title Screen");
+            assert_eq!(btns[1].action, DeathScreenAction::TitleScreen);
+            for b in btns {
+                let [x, y, w, h] = b.rect;
+                assert!(x >= 0.0 && y >= 0.0 && x + w <= sw && y + h <= sh);
+                assert_eq!(
+                    hit_test_death_screen(sw, sh, [x + w * 0.5, y + h * 0.5]),
+                    Some(b.action)
+                );
+            }
+            // Buttons must not overlap vertically.
+            assert!(btns[0].rect[1] + btns[0].rect[3] <= btns[1].rect[1]);
+            assert_eq!(hit_test_death_screen(sw, sh, [0.0, 0.0]), None);
+        }
+
+        // Gating matches Pause Menu: fallback renders unless BOTH button sprites and font exist.
+        let mk = |has_real_buttons: bool, has_real_font: bool, cursor_px: [f32; 2]| {
+            let m = HudModel {
+                width: 1280,
+                height: 720,
+                health: 0.0,
+                xp_level: 3,
+                has_real_buttons,
+                has_real_font,
+                container: ContainerWindowModel {
+                    cursor_px,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            build_full_ui_vertices_layered(&m).overlay
+        };
+        let fallback = mk(false, false, [0.0, 0.0]);
+        let btns_only = mk(true, false, [0.0, 0.0]);
+        let font_only = mk(false, true, [0.0, 0.0]);
+        let both_real = mk(true, true, [0.0, 0.0]);
+        assert_eq!(btns_only.len(), fallback.len());
+        assert_eq!(font_only.len(), fallback.len());
+        assert!(both_real.len() < fallback.len());
+
+        // Hovering Respawn emits the yellow hover label highlight [255, 255, 160, 255].
+        let respawn_r = death_screen_buttons(1280.0, 720.0)[0].rect;
+        let hovered = mk(
+            false,
+            false,
+            [
+                respawn_r[0] + respawn_r[2] * 0.5,
+                respawn_r[1] + respawn_r[3] * 0.5,
+            ],
+        );
+        assert!(hovered.iter().any(|v| v.color == [255, 255, 160, 255]));
+        assert!(!fallback.iter().any(|v| v.color == [255, 255, 160, 255]));
+    }
+
+    #[test]
+    fn offhand_hud_slot_aligns_left_of_hotbar_without_overlap() {
+        for (sw, sh) in [(640.0, 480.0), (1280.0, 720.0), (1920.0, 1080.0)] {
+            let hb = hud_hotbar_layout(sw, sh);
+            let off = offhand_slot_layout(sw, sh);
+            let [sx, sy, s_w, s_h] = off.sprite_rect;
+            let [fx, fy, fw, fh] = off.frame_rect;
+            let [ix, iy, iw, ih] = off.item_rect;
+
+            // 29x24 sprite sits flush to the left of hotbar_x.
+            assert!(sx >= 0.0 && sy >= 0.0);
+            assert!((sx + s_w - hb.hotbar_x).abs() < 0.01);
+            assert!((s_w - 29.0 * hb.scale).abs() <= 0.6);
+            assert!((s_h - 24.0 * hb.scale).abs() <= 0.6);
+            assert!((sy - (hb.hotbar_y - hb.scale).floor()).abs() < 0.01);
+
+            // Visible frame clears both real hotbar.png and fallback outer black border (bar_x - 2).
+            assert!(fx + fw < hb.bar_x - 2.0);
+            assert_eq!(fy, sy);
+            assert_eq!(fh, s_h);
+
+            // 16x16 item rect lies fully inside the visible frame rect at (hotbar_x - 26*s, hotbar_y + 3*s).
+            assert!(ix > fx && ix + iw < fx + fw);
+            assert!(iy > fy && iy + ih < fy + fh);
+            assert!((iw - 16.0 * hb.scale).abs() <= 0.6);
+            assert!((ih - 16.0 * hb.scale).abs() <= 0.6);
+        }
+    }
+
+    #[test]
+    fn recipe_book_avoids_overlap_and_shifts_container_slots_consistently() {
+        let menus = [
+            ContainerMenuKind::Player,
+            ContainerMenuKind::Crafting,
+            ContainerMenuKind::Furnace,
+        ];
+        // Include narrow viewports that force shifting (< 464 + pw) as well as 640x480 / 720p / 1080p.
+        let viewports = [
+            (380.0, 480.0),
+            (480.0, 480.0),
+            (640.0, 480.0),
+            (640.0, 640.0),
+            (1280.0, 720.0),
+            (1920.0, 1080.0),
+        ];
+        for menu in menus {
+            for (sw, sh) in viewports {
+                let c_closed = container_panel_bounds_with_recipe_book(sw, sh, menu, false);
+                let c_open = container_panel_bounds_with_recipe_book(sw, sh, menu, true);
+                let rb = recipe_book_panel_bounds(sw, sh, menu);
+
+                // Recipe book and container panel must never overlap horizontally.
+                let overlap = rb[0] < c_open[0] + c_open[2]
+                    && rb[0] + rb[2] > c_open[0]
+                    && rb[1] < c_open[1] + c_open[3]
+                    && rb[1] + rb[3] > c_open[1];
+                assert!(
+                    !overlap,
+                    "recipe book {rb:?} overlaps container {c_open:?} at {sw}x{sh} for {menu:?}"
+                );
+                assert!(rb[0] >= CONTAINER_VIEWPORT_MARGIN_PX - 0.01);
+                assert!(c_open[0] + c_open[2] <= sw - CONTAINER_VIEWPORT_MARGIN_PX + 0.01);
+
+                // When centered container leaves too little room on the left, container must shift right.
+                if c_closed[0]
+                    < CONTAINER_VIEWPORT_MARGIN_PX + RECIPE_BOOK_WIDTH_PX + RECIPE_BOOK_GAP_PX
+                {
+                    assert!(
+                        c_open[0] > c_closed[0],
+                        "expected container shift right at {sw}x{sh} for {menu:?}: closed={c_closed:?} open={c_open:?}"
+                    );
+                } else {
+                    assert_eq!(c_open, c_closed);
+                }
+
+                // Shifted slot rects, hit-testing, panel check, and toggle button must stay aligned.
+                let shift_dx = c_open[0] - c_closed[0];
+                let slots_closed = container_slot_rects_with_recipe_book(sw, sh, menu, false);
+                let slots_open = container_slot_rects_with_recipe_book(sw, sh, menu, true);
+                assert_eq!(slots_closed.len(), slots_open.len());
+                for ((i0, r0), (i1, r1)) in slots_closed.iter().zip(&slots_open) {
+                    assert_eq!(i0, i1);
+                    assert!((r1[0] - (r0[0] + shift_dx)).abs() < 0.01);
+                    assert!((r1[1] - r0[1]).abs() < 0.01);
+                    let mid = [r1[0] + r1[2] * 0.5, r1[1] + r1[3] * 0.5];
+                    assert_eq!(
+                        hit_test_container_slot_with_recipe_book(sw, sh, menu, true, mid),
+                        Some(*i1)
+                    );
+                    assert!(is_inside_container_panel_with_recipe_book(
+                        sw, sh, menu, true, mid
+                    ));
+                }
+
+                let toggle_closed = recipe_book_toggle_rect_with_state(sw, sh, menu, false);
+                let toggle_open = recipe_book_toggle_rect_with_state(sw, sh, menu, true);
+                assert!((toggle_open[0] - (toggle_closed[0] + shift_dx)).abs() < 0.01);
+                let model = ContainerWindowModel {
+                    open: true,
+                    menu,
+                    recipe_book: RecipeBookModel {
+                        open: true,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                };
+                assert_eq!(
+                    hit_test_recipe_book(
+                        sw,
+                        sh,
+                        &model,
+                        [
+                            toggle_open[0] + toggle_open[2] * 0.5,
+                            toggle_open[1] + toggle_open[3] * 0.5,
+                        ]
+                    ),
+                    Some(RecipeBookHitAction::ToggleOpen)
+                );
+            }
+        }
     }
 }
