@@ -288,7 +288,7 @@ trait PacketStream: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send 
 impl<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send> PacketStream for S {}
 
 struct FramedConnection<S> {
-    stream: S,
+    stream: tokio::io::BufReader<S>,
     cipher: Option<MinecraftCipher>,
     compression_threshold: Option<usize>,
     max_packet_bytes: usize,
@@ -300,7 +300,7 @@ struct FramedConnection<S> {
 impl<S: PacketStream> FramedConnection<S> {
     fn new(stream: S, max_packet_bytes: usize, rate_limit_per_sec: u32) -> Self {
         Self {
-            stream,
+            stream: tokio::io::BufReader::with_capacity(16 * 1024, stream),
             cipher: None,
             compression_threshold: None,
             max_packet_bytes: max_packet_bytes.clamp(4096, MAX_WIRE_FRAME_BYTES),
