@@ -168,8 +168,65 @@ impl ClientWorldMap {
                 | "lever"
                 | "repeater"
                 | "comparator"
+                | "sugar_cane"
+                | "bamboo_sapling"
+                | "kelp"
+                | "kelp_plant"
+                | "seagrass"
+                | "tall_seagrass"
+                | "nether_wart"
+                | "cobweb"
+                | "sweet_berry_bush"
+                | "cave_vines"
+                | "cave_vines_plant"
+                | "weeping_vines"
+                | "weeping_vines_plant"
+                | "twisting_vines"
+                | "twisting_vines_plant"
+                | "crimson_roots"
+                | "warped_roots"
+                | "nether_sprouts"
+                | "glow_lichen"
+                | "sculk_vein"
+                | "pink_petals"
+                | "wildflowers"
+                | "leaf_litter"
+                | "allium"
+                | "azure_bluet"
+                | "blue_orchid"
+                | "cornflower"
+                | "lily_of_the_valley"
+                | "oxeye_daisy"
+                | "wither_rose"
+                | "torchflower"
+                | "pitcher_plant"
+                | "sunflower"
+                | "lilac"
+                | "rose_bush"
+                | "peony"
+                | "brown_mushroom"
+                | "red_mushroom"
+                | "crimson_fungus"
+                | "warped_fungus"
+                | "spore_blossom"
+                | "structure_void"
+                | "light"
+                | "end_portal"
+                | "end_gateway"
+                | "tripwire"
+                | "tripwire_hook"
+                | "moss_carpet"
         ) || bare.ends_with("_button")
             || bare.ends_with("_pressure_plate")
+            || bare.ends_with("_sapling")
+            || bare.ends_with("_tulip")
+            || bare.ends_with("_carpet")
+            || bare.ends_with("_sign")
+            || bare.ends_with("_banner")
+            || bare.ends_with("_coral")
+            || bare.ends_with("_coral_fan")
+            || bare.ends_with("_wall_fan")
+            || (bare == "snow" && generated_blocks::state_property(st, "layers") == Some("1"))
         {
             return false;
         }
