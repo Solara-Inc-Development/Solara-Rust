@@ -233,12 +233,11 @@ pub struct WorldSpawnInfo {
 
 impl WorldSpawnInfo {
     fn decode(r: &mut PacketReader<'_>) -> ProtocolResult<Self> {
+        // MC 26.4.1 CommonPlayerSpawnInfo (8 fields; hashed_seed & is_debug removed).
         let dimension_type_id = r.read_varint()?;
         let dimension_name = r.read_string(32767)?;
-        let _seed = r.read_i64()?;
         let game_mode = r.read_u8()?;
         let _prev_game_mode = r.read_i8()?;
-        let _is_debug = r.read_bool()?;
         let _is_flat = r.read_bool()?;
         if r.read_bool()? {
             let _death_dim = r.read_string(32767)?;
@@ -2558,10 +2557,8 @@ mod tests {
         let mut w = PacketWriter::new();
         w.write_varint(7);
         w.write_string("solara:test");
-        w.write_i64(743);
         w.write_u8(2);
         w.write_i8(0);
-        w.write_bool(false);
         w.write_bool(false);
         w.write_bool(true);
         w.write_string("solara:other");
