@@ -160,6 +160,38 @@ impl PlayerVitals {
         let mitigated = (amount * (1.0 - armor_red) * (1.0 - epf_red))
             .max(0.25)
             .min(amount);
+        self.apply_mitigated_damage(mitigated)
+    }
+
+    /// Applies incoming damage using the Vanilla Java Edition 1.9+ armor + toughness curve:
+    /// `after_armor = dmg * (1 - clamp(defense - 4*dmg / (toughness + 8), defense/5, 20) / 25)`
+    /// followed by Enchantment Protection Factor (`4%` per EPF point, up to `80%`).
+    pub fn apply_damage_with_armor_toughness_and_epf(
+        &mut self,
+        amount: f32,
+        armor_points: u8,
+        armor_toughness: f32,
+        epf: u8,
+    ) -> f32 {
+        if !amount.is_finite() || amount <= 0.0 || self.hurt_invuln_ticks > 0 || self.is_dead() {
+            return 0.0;
+        }
+        let defense = f32::from(armor_points.min(20));
+        let toughness = if armor_toughness.is_finite() {
+            armor_toughness.clamp(0.0, 20.0)
+        } else {
+            0.0
+        };
+        let eff_defense = (defense - (4.0 * amount) / (toughness + 8.0)).clamp(defense * 0.2, 20.0);
+        let armor_red = eff_defense / 25.0;
+        let epf_red = (f32::from(epf.min(20)) * 0.04).clamp(0.0, 0.80);
+        let mitigated = (amount * (1.0 - armor_red) * (1.0 - epf_red))
+            .max(0.25)
+            .min(amount);
+        self.apply_mitigated_damage(mitigated)
+    }
+
+    fn apply_mitigated_damage(&mut self, mitigated: f32) -> f32 {
         let cur_abs = if self.absorption.is_finite() {
             self.absorption.max(0.0)
         } else {
