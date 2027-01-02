@@ -19,8 +19,8 @@ use client_protocol::config_play::{
     encode_perform_respawn, encode_place_recipe, encode_player_command, encode_player_input,
     encode_recipe_book_change_settings, encode_rename_item, encode_request_command_suggestions,
     encode_set_carried_item, encode_start_destroy_block, encode_stop_destroy_block,
-    encode_swing_arm, encode_use_item_air, encode_use_item_on, encode_use_item_on_cursor,
-    handle_play_packet, player_command_action, read_next_play_event,
+    encode_swap_offhand, encode_swing_arm, encode_use_item_air, encode_use_item_on,
+    encode_use_item_on_cursor, handle_play_packet, player_command_action, read_next_play_event,
 };
 use client_protocol::generated_packets;
 use client_protocol::packets::ProfileProperty;
@@ -1372,6 +1372,9 @@ fn spawn_live_network_bridge(
                                 }
                                 Ok(ClientWindowAction::Respawn) => {
                                     let _ = conn.send_packet(c2s::CLIENT_COMMAND, &encode_perform_respawn()).await;
+                                }
+                                Ok(ClientWindowAction::SwapOffhand) => {
+                                    let _ = conn.send_packet(c2s::PLAYER_ACTION, &encode_swap_offhand()).await;
                                 }
                                 Ok(ClientWindowAction::SaveOptions(opts)) => {
                                     save_options(&game_dir, &opts);

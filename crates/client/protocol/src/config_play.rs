@@ -1090,6 +1090,16 @@ pub fn encode_player_input(flags: PlayerInputFlags) -> Vec<u8> {
     vec![flags.raw]
 }
 
+/// Encodes `ServerboundPlayerActionPacket` (`SWAP_ITEM_WITH_OFFHAND = 6`).
+pub fn encode_swap_offhand() -> Vec<u8> {
+    let mut w = PacketWriter::with_capacity(16);
+    w.write_varint(6); // SWAP_ITEM_WITH_OFFHAND
+    w.write_block_pos(0, 0, 0);
+    w.write_u8(0);
+    w.write_varint(0);
+    w.into_inner()
+}
+
 /// Encodes `ServerboundPlayerActionPacket` (`START_DESTROY_BLOCK = 0`).
 pub fn encode_start_destroy_block(
     block_pos: (i32, i32, i32),

@@ -306,6 +306,7 @@ pub enum ClientWindowAction {
         slot_index: i32,
     },
     ContainerClose(i32),
+    SwapOffhand,
     PlaceRecipe {
         container_id: i32,
         recipe_id: u32,
@@ -8386,6 +8387,11 @@ impl ApplicationHandler for VoxelApp {
                             }
                         }
                         KeyCode::KeyF => {
+                            if let Some(b) = &self.bridge {
+                                let _ = b.action_tx.send(ClientWindowAction::SwapOffhand);
+                            }
+                        }
+                        KeyCode::F8 => {
                             self.survival_physics = !self.survival_physics;
                             if let Some(r) = &mut self.renderer {
                                 r.hud_mut().survival_physics = self.survival_physics;
