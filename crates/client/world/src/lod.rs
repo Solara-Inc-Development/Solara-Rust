@@ -28,10 +28,25 @@ fn compute_emissive_slow(state_id: u32) -> u8 {
         return 0;
     };
     match b.name.strip_prefix("minecraft:").unwrap_or(b.name) {
-        "glowstone" | "lantern" | "sea_lantern" | "jack_o_lantern" | "shroomlight" | "lava"
-        | "fire" => 15,
+        "glowstone"
+        | "lantern"
+        | "sea_lantern"
+        | "jack_o_lantern"
+        | "shroomlight"
+        | "lava"
+        | "fire"
+        | "beacon"
+        | "campfire"
+        | "ochre_froglight"
+        | "verdant_froglight"
+        | "pearlescent_froglight"
+        | "glow_berries" => 15,
         "torch" | "wall_torch" | "end_rod" => 14,
-        "soul_torch" | "soul_wall_torch" | "soul_lantern" | "soul_fire" => 10,
+        "crying_obsidian" | "soul_torch" | "soul_wall_torch" | "soul_lantern" | "soul_fire"
+        | "soul_campfire" => 10,
+        "glow_lichen" => 7,
+        "amethyst_cluster" => 5,
+        "magma_block" => 3,
         "redstone_torch" | "redstone_wall_torch" => {
             if generated_blocks::state_property(state_id, "lit") == Some("false") {
                 0
@@ -40,6 +55,18 @@ fn compute_emissive_slow(state_id: u32) -> u8 {
             }
         }
         "redstone_lamp" if generated_blocks::state_property(state_id, "lit") == Some("true") => 15,
+        "copper_bulb"
+        | "exposed_copper_bulb"
+        | "weathered_copper_bulb"
+        | "oxidized_copper_bulb"
+        | "waxed_copper_bulb"
+        | "waxed_exposed_copper_bulb"
+        | "waxed_weathered_copper_bulb"
+        | "waxed_oxidized_copper_bulb"
+            if generated_blocks::state_property(state_id, "lit") == Some("true") =>
+        {
+            15
+        }
         _ => 0,
     }
 }
@@ -274,7 +301,15 @@ impl CompactDistantChunk {
                 let uvs = [[0.0, 0.0], [0.0, 16.0], [16.0, 16.0], [16.0, 0.0]];
                 for i in 0..4 {
                     mesh.vertices.push(PackedVoxelVertex::pack_smooth(
-                        pts[i], uvs[i], 0, false, 3, 0, sky_sum, 0, rgba,
+                        pts[i],
+                        uvs[i],
+                        u16::from(crate::assets::LAYER_TINTED_SOLID),
+                        false,
+                        3,
+                        0,
+                        sky_sum,
+                        0,
+                        rgba,
                     ));
                 }
                 mesh.indices.extend_from_slice(&[
