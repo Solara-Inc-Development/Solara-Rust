@@ -7254,11 +7254,15 @@ impl VoxelApp {
     fn set_cursor_locked(&mut self, lock: bool) {
         if let Some(win) = &self.window {
             if lock {
-                if win.set_cursor_grab(CursorGrabMode::Locked).is_err() {
-                    let _ = win.set_cursor_grab(CursorGrabMode::Confined);
+                let grabbed = win.set_cursor_grab(CursorGrabMode::Locked).is_ok()
+                    || win.set_cursor_grab(CursorGrabMode::Confined).is_ok();
+                if grabbed {
+                    win.set_cursor_visible(false);
+                    self.cursor_locked = true;
+                } else {
+                    win.set_cursor_visible(true);
+                    self.cursor_locked = false;
                 }
-                win.set_cursor_visible(false);
-                self.cursor_locked = true;
             } else {
                 let _ = win.set_cursor_grab(CursorGrabMode::None);
                 win.set_cursor_visible(true);
@@ -8046,7 +8050,14 @@ impl ApplicationHandler for VoxelApp {
                         match code {
                             KeyCode::Escape => {
                                 self.chat_open = false;
-                                self.set_cursor_locked(true);
+                                let should_lock = !self.paused
+                                    && !self.inventory_open
+                                    && self.renderer.as_ref().is_some_and(|r| {
+                                        r.hud_model.health > 0.0 && !r.hud_model.container.open
+                                    });
+                                if should_lock {
+                                    self.set_cursor_locked(true);
+                                }
                                 if let Some(r) = &mut self.renderer {
                                     r.hud_mut().chat_open = false;
                                     r.hud_mut().chat_input.clear();
@@ -8061,18 +8072,27 @@ impl ApplicationHandler for VoxelApp {
                                     .map(|r| std::mem::take(&mut r.hud_mut().chat_input))
                                     .unwrap_or_default();
                                 self.chat_open = false;
-                                self.set_cursor_locked(true);
+                                let should_lock = !self.paused
+                                    && !self.inventory_open
+                                    && self.renderer.as_ref().is_some_and(|r| {
+                                        r.hud_model.health > 0.0 && !r.hud_model.container.open
+                                    });
+                                if should_lock {
+                                    self.set_cursor_locked(true);
+                                }
                                 if let Some(r) = &mut self.renderer {
                                     r.hud_mut().chat_open = false;
                                     r.hud_mut().tab_hint.clear();
                                     r.rebuild_hud();
                                 }
-                                if !msg.trim().is_empty()
+                                let trimmed = msg.trim();
+                                if !trimmed.is_empty()
                                     && let Some(b) = &self.bridge
                                 {
+                                    let capped: String = trimmed.chars().take(256).collect();
                                     let _ = b
                                         .action_tx
-                                        .send(ClientWindowAction::SendChatOrCommand(msg));
+                                        .send(ClientWindowAction::SendChatOrCommand(capped));
                                 }
                             }
                             KeyCode::Backspace => {
