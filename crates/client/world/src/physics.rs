@@ -548,11 +548,16 @@ impl PlayerBody {
             self.feet_pos[1] = next_y;
         } else {
             if dy < 0.0 {
-                // Snap cleanly onto top surface of supporting block
-                self.feet_pos[1] = (self.feet_pos[1] + 1e-4).floor();
-                // Ensure non-overlapping if already slightly below integer plane
-                while Aabb::from_feet_height(self.feet_pos, active_height).intersects_solid(world) {
+                // Snap cleanly onto the top surface of the supporting block beneath `next_y`
+                // without jumping upward when crossing a block plane during a fast fall.
+                let support_y = (next_y.ceil()).min((self.feet_pos[1] + 1e-4).floor());
+                self.feet_pos[1] = support_y;
+                let mut guard = 0u8;
+                while guard < 2
+                    && Aabb::from_feet_height(self.feet_pos, active_height).intersects_solid(world)
+                {
                     self.feet_pos[1] += 1.0;
+                    guard += 1;
                 }
                 self.on_ground = true;
             }
