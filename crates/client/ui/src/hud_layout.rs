@@ -3515,27 +3515,24 @@ pub fn build_full_ui_vertices_layered(m: &HudModel) -> HudUiLayers {
             && s.count > 0
             && (!s.label.is_empty() || s.custom_name_str().is_some())
         {
-            let title_line = s
-                .custom_name_str()
-                .map(|c| c.to_ascii_uppercase())
-                .unwrap_or_else(|| {
-                    if let Some(pid) = s.potion_id {
-                        let (_, pname) = solara_data::potion_color_and_name(pid);
-                        if s.item_id == solara_data::generated_items::id::SPLASH_POTION {
-                            format!("SPLASH POTION OF {pname}")
-                        } else if s.item_id == solara_data::generated_items::id::LINGERING_POTION {
-                            format!("LINGERING POTION OF {pname}")
-                        } else if s.item_id == solara_data::generated_items::id::TIPPED_ARROW {
-                            format!("ARROW OF {pname}")
-                        } else if pid == 0 {
-                            "WATER BOTTLE".to_owned()
-                        } else {
-                            format!("POTION OF {pname}")
-                        }
+            let title_line = s.custom_name_str().map(str::to_owned).unwrap_or_else(|| {
+                if let Some(pid) = s.potion_id {
+                    let (_, pname) = solara_data::potion_color_and_name(pid);
+                    if s.item_id == solara_data::generated_items::id::SPLASH_POTION {
+                        format!("SPLASH POTION OF {pname}")
+                    } else if s.item_id == solara_data::generated_items::id::LINGERING_POTION {
+                        format!("LINGERING POTION OF {pname}")
+                    } else if s.item_id == solara_data::generated_items::id::TIPPED_ARROW {
+                        format!("ARROW OF {pname}")
+                    } else if pid == 0 {
+                        "WATER BOTTLE".to_owned()
                     } else {
-                        s.label.to_ascii_uppercase()
+                        format!("POTION OF {pname}")
                     }
-                });
+                } else {
+                    s.label.to_ascii_uppercase()
+                }
+            });
             let mut ench_lines: Vec<String> = s
                 .enchantments_slice()
                 .iter()
@@ -3564,7 +3561,10 @@ pub fn build_full_ui_vertices_layered(m: &HudModel) -> HudUiLayers {
                 .min(sw - tw - 8.0)
                 .max(8.0)
                 .floor();
-            let ty = (m.container.cursor_px[1] - th - 4.0).max(8.0).floor();
+            let ty = (m.container.cursor_px[1] - th - 4.0)
+                .min((sh - th - 12.0).max(8.0))
+                .max(8.0)
+                .floor();
             // Authentic Minecraft Java Edition purple tooltip (#100010 notched background +
             // #5000FF -> #28007F inner border gradient; brighter violet accent when enchanted).
             let bg_col = [16, 0, 16, 240];
