@@ -14,6 +14,7 @@ pub const fn netherite_upgrade_target(base_item_id: u32) -> Option<u32> {
         item_id::DIAMOND_AXE => Some(item_id::NETHERITE_AXE),
         item_id::DIAMOND_SHOVEL => Some(item_id::NETHERITE_SHOVEL),
         item_id::DIAMOND_HOE => Some(item_id::NETHERITE_HOE),
+        item_id::DIAMOND_SPEAR => Some(item_id::NETHERITE_SPEAR),
         item_id::DIAMOND_HELMET => Some(item_id::NETHERITE_HELMET),
         item_id::DIAMOND_CHESTPLATE => Some(item_id::NETHERITE_CHESTPLATE),
         item_id::DIAMOND_LEGGINGS => Some(item_id::NETHERITE_LEGGINGS),
@@ -31,7 +32,7 @@ pub fn compute_smithing_output(
     base: ItemStack,
     addition: ItemStack,
 ) -> Option<ItemStack> {
-    if template.is_empty() || base.is_empty() || addition.is_empty() {
+    if template.is_empty() || base.is_empty() || addition.is_empty() || base.count > 1 {
         return None;
     }
 

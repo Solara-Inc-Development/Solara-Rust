@@ -74,7 +74,8 @@ pub fn brew_transform(bottle: ItemStack, reagent_item_id: u32) -> Option<ItemSta
             | item_id::MAGMA_CREAM
             | item_id::GHAST_TEAR
             | item_id::BLAZE_POWDER
-            | item_id::RABBIT_FOOT,
+            | item_id::RABBIT_FOOT
+            | item_id::REDSTONE,
         ) => 1, // mundane
         (0, item_id::GLOWSTONE_DUST) => 2, // thick
         (0, item_id::FERMENTED_SPIDER_EYE) => 37, // weakness
@@ -132,6 +133,7 @@ pub fn brew_transform(bottle: ItemStack, reagent_item_id: u32) -> Option<ItemSta
         (24, item_id::FERMENTED_SPIDER_EYE) => 26, // healing -> harming
         (25, item_id::FERMENTED_SPIDER_EYE) => 27, // strong_healing -> strong_harming
         (28, item_id::FERMENTED_SPIDER_EYE) => 26, // poison -> harming
+        (29, item_id::FERMENTED_SPIDER_EYE) => 26, // long_poison -> harming
         (30, item_id::FERMENTED_SPIDER_EYE) => 27, // strong_poison -> strong_harming
 
         _ => return None,

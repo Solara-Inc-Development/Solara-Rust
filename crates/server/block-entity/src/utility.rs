@@ -113,21 +113,21 @@ impl LecternBlockEntity {
     }
 
     pub fn set_page(&mut self, page: usize) {
-        if !self.pages.is_empty() {
+        if self.has_book && !self.pages.is_empty() {
             self.current_page = page.min(self.pages.len() - 1);
         }
     }
 
-    /// Official Vanilla comparator output (`0` if empty, `1..=15` scaled by current page).
+    /// Official Vanilla comparator output (`0` if empty, `15` for a 1-page book, `1..=15` scaled).
     pub fn comparator_power(&self) -> u8 {
         if !self.has_book || self.pages.is_empty() {
             return 0;
         }
         if self.pages.len() == 1 {
-            return 1;
+            return 15;
         }
-        let ratio = self.current_page as f32 / (self.pages.len() - 1) as f32;
-        (ratio * 14.0).floor() as u8 + 1
+        let page = self.current_page.min(self.pages.len() - 1);
+        ((page as u128 * 14) / (self.pages.len() - 1) as u128) as u8 + 1
     }
 }
 
@@ -280,13 +280,28 @@ impl Default for CampfireBlockEntity {
 impl CampfireBlockEntity {
     pub const COOK_TIME_TICKS: u16 = 600;
 
+    fn cook_output_for(raw_item_id: u32) -> Option<u32> {
+        match raw_item_id {
+            item_id::BEEF => Some(item_id::COOKED_BEEF),
+            item_id::PORKCHOP => Some(item_id::COOKED_PORKCHOP),
+            item_id::CHICKEN => Some(item_id::COOKED_CHICKEN),
+            item_id::MUTTON => Some(item_id::COOKED_MUTTON),
+            item_id::RABBIT => Some(item_id::COOKED_RABBIT),
+            item_id::COD => Some(item_id::COOKED_COD),
+            item_id::SALMON => Some(item_id::COOKED_SALMON),
+            item_id::POTATO => Some(item_id::BAKED_POTATO),
+            item_id::KELP => Some(item_id::DRIED_KELP),
+            _ => None,
+        }
+    }
+
     pub fn try_insert(&mut self, stack: ItemStack) -> bool {
-        if !self.lit || stack.is_empty() {
+        if !self.lit || stack.is_empty() || Self::cook_output_for(stack.item_id).is_none() {
             return false;
         }
         for i in 0..4 {
             if self.items[i].is_empty() {
-                self.items[i] = ItemStack::new(stack.item_id, 1);
+                self.items[i] = stack.with_count(1);
                 self.progress_ticks[i] = 0;
                 return true;
             }
@@ -304,21 +319,11 @@ impl CampfireBlockEntity {
             if self.items[i].is_empty() {
                 continue;
             }
+            let Some(out_id) = Self::cook_output_for(self.items[i].item_id) else {
+                continue;
+            };
             self.progress_ticks[i] = self.progress_ticks[i].saturating_add(1);
             if self.progress_ticks[i] >= Self::COOK_TIME_TICKS {
-                let raw = self.items[i];
-                let out_id = match raw.item_id {
-                    item_id::BEEF => item_id::COOKED_BEEF,
-                    item_id::PORKCHOP => item_id::COOKED_PORKCHOP,
-                    item_id::CHICKEN => item_id::COOKED_CHICKEN,
-                    item_id::MUTTON => item_id::COOKED_MUTTON,
-                    item_id::RABBIT => item_id::COOKED_RABBIT,
-                    item_id::COD => item_id::COOKED_COD,
-                    item_id::SALMON => item_id::COOKED_SALMON,
-                    item_id::POTATO => item_id::BAKED_POTATO,
-                    item_id::KELP => item_id::DRIED_KELP,
-                    other => other,
-                };
                 self.items[i] = ItemStack::EMPTY;
                 self.progress_ticks[i] = 0;
                 done.push(ItemStack::new(out_id, 1));
@@ -349,12 +354,17 @@ impl CandleState {
         if self.count >= 4 {
             return false;
         }
-        self.count += 1;
+        self.count = self.count.saturating_add(1);
         true
     }
 
     pub const fn light_level(self) -> u8 {
-        if self.lit { self.count * 3 } else { 0 }
+        if self.lit {
+            let clamped = if self.count > 4 { 4 } else { self.count };
+            clamped * 3
+        } else {
+            0
+        }
     }
 }
 
@@ -370,11 +380,12 @@ impl DecoratedPotBlockEntity {
         if stack.is_empty() {
             return false;
         }
+        let max_s = stack.max_stack_size();
         if self.item.is_empty() {
-            self.item = ItemStack::new(stack.item_id, 1);
+            self.item = stack.with_count(1);
             true
-        } else if self.item.item_id == stack.item_id && self.item.count < 64 {
-            self.item.count += 1;
+        } else if self.item.can_stack_with(&stack) && self.item.count < max_s {
+            self.item.count = self.item.count.saturating_add(1);
             true
         } else {
             false
@@ -385,7 +396,9 @@ impl DecoratedPotBlockEntity {
         if self.item.is_empty() {
             0
         } else {
-            ((u16::from(self.item.count) * 14) / 64) as u8 + 1
+            let max_s = u16::from(self.item.max_stack_size().max(1));
+            let count = u16::from(self.item.count).min(max_s);
+            ((count * 14) / max_s) as u8 + 1
         }
     }
 }
@@ -398,6 +411,17 @@ pub struct ChiseledBookshelfBlockEntity {
 }
 
 impl ChiseledBookshelfBlockEntity {
+    const fn is_bookshelf_book(id: u32) -> bool {
+        matches!(
+            id,
+            item_id::BOOK
+                | item_id::WRITABLE_BOOK
+                | item_id::WRITTEN_BOOK
+                | item_id::ENCHANTED_BOOK
+                | item_id::KNOWLEDGE_BOOK
+        )
+    }
+
     pub fn occupied_mask(&self) -> u8 {
         let mut mask = 0u8;
         for (i, s) in self.slots.iter().enumerate() {
@@ -412,21 +436,27 @@ impl ChiseledBookshelfBlockEntity {
         if slot >= 6 {
             return book;
         }
-        self.last_interacted_slot = Some(slot as u8);
         if self.slots[slot].is_empty() {
             if let Some(b) = book.filter(|s| !s.is_empty()) {
-                self.slots[slot] = ItemStack::new(b.item_id, 1);
+                if !Self::is_bookshelf_book(b.item_id) {
+                    return Some(b);
+                }
+                self.slots[slot] = b.with_count(1);
+                self.last_interacted_slot = Some(slot as u8);
                 return None;
             }
             None
         } else {
             let taken = self.slots[slot];
             self.slots[slot] = ItemStack::EMPTY;
+            self.last_interacted_slot = Some(slot as u8);
             Some(taken)
         }
     }
 
     pub fn comparator_power(&self) -> u8 {
-        self.last_interacted_slot.map_or(0, |s| s + 1)
+        self.last_interacted_slot
+            .filter(|&s| s < 6)
+            .map_or(0, |s| s + 1)
     }
 }

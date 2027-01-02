@@ -372,4 +372,262 @@ mod tests {
             ench_id::CHANNELING
         ));
     }
+
+    #[test]
+    fn hardening_and_vanilla_parity_regressions() {
+        // 1. ItemStack empty guard, max_stack_size parity, and full armor tier defense.
+        let empty_stale = ItemStack {
+            item_id: item_id::DIAMOND,
+            count: 0,
+            ..ItemStack::EMPTY
+        };
+        assert!(!ItemStack::new(item_id::DIAMOND, 1).can_stack_with(&empty_stale));
+        assert_eq!(ItemStack::new(item_id::BUNDLE, 1).max_stack_size(), 1);
+        assert_eq!(ItemStack::new(item_id::SHULKER_BOX, 1).max_stack_size(), 1);
+        assert_eq!(
+            ItemStack::new(item_id::WRITTEN_BOOK, 1).max_stack_size(),
+            16
+        );
+        assert_eq!(
+            ItemStack::new(item_id::ZOMBIE_SPAWN_EGG, 1).max_stack_size(),
+            64
+        );
+        assert_eq!(
+            ItemStack::new(item_id::NETHERITE_CHESTPLATE, 1).armor_slot_and_defense(),
+            Some((2, 8))
+        );
+        assert_eq!(
+            ItemStack::new(item_id::GOLDEN_HELMET, 1).armor_slot_and_defense(),
+            Some((3, 2))
+        );
+        assert_eq!(
+            ItemStack::new(item_id::CHAINMAIL_LEGGINGS, 1).armor_slot_and_defense(),
+            Some((1, 4))
+        );
+        assert_eq!(
+            ItemStack::new(item_id::TURTLE_HELMET, 1).armor_slot_and_defense(),
+            Some((3, 2))
+        );
+
+        // 2. Brewing parity: Water + Redstone -> Mundane, Long Poison + FSE -> Harming.
+        let water = ItemStack::with_potion(item_id::POTION, 1, 0);
+        assert_eq!(
+            brew_transform(water, item_id::REDSTONE).and_then(|s| s.potion_id_opt()),
+            Some(1)
+        );
+        let long_poison = ItemStack::with_potion(item_id::POTION, 1, 29);
+        assert_eq!(
+            brew_transform(long_poison, item_id::FERMENTED_SPIDER_EYE)
+                .and_then(|s| s.potion_id_opt()),
+            Some(26)
+        );
+
+        // 3. Bundle blocks nesting & preserves metadata when inserting.
+        let mut bundle = BundleContents::new();
+        let nested_b = ItemStack::new(item_id::BUNDLE, 1);
+        let nested_s = ItemStack::new(item_id::SHULKER_BOX, 1);
+        assert_eq!(bundle.try_insert(nested_b), nested_b);
+        assert_eq!(bundle.try_insert(nested_s), nested_s);
+        let mut named_em = ItemStack::new(item_id::EMERALD, 4);
+        named_em.set_custom_name("Shiny");
+        assert_eq!(bundle.try_insert(named_em), ItemStack::EMPTY);
+        assert_eq!(
+            bundle.try_insert(ItemStack::new(item_id::EMERALD, 4)),
+            ItemStack::EMPTY
+        );
+        assert_eq!(bundle.entries().len(), 2);
+        assert_eq!(bundle.entries()[0].custom_name_str(), Some("Shiny"));
+
+        // 4. Container click parity: mirrored recipe, atomic craft QuickMove, single-item slots,
+        //    armor Swap unequip, ShulkerBox nesting guard, Enchantment lapis QuickMove, Lectern bounds.
+        let mut mirrored_hoe = [ItemStack::EMPTY; 9];
+        mirrored_hoe[0] = ItemStack::new(item_id::IRON_INGOT, 1);
+        mirrored_hoe[1] = ItemStack::new(item_id::IRON_INGOT, 1);
+        mirrored_hoe[3] = ItemStack::new(item_id::STICK, 1);
+        mirrored_hoe[6] = ItemStack::new(item_id::STICK, 1);
+        assert_eq!(
+            match_crafting_grid(3, &mirrored_hoe),
+            Some(ItemStack::new(item_id::IRON_HOE, 1))
+        );
+
+        let mut full_inv = PlayerInventory::new_empty();
+        for s in &mut full_inv.main {
+            *s = ItemStack::new(item_id::STONE, 64);
+        }
+        full_inv.main[0] = ItemStack::new(item_id::STICK, 62); // only room for 2 more sticks, not 4!
+        let mut craft_grid = [ItemStack::EMPTY; 9];
+        craft_grid[0] = ItemStack::new(item_id::OAK_PLANKS, 1);
+        craft_grid[2] = ItemStack::new(item_id::OAK_PLANKS, 1);
+        let mut carried = ItemStack::EMPTY;
+        let mut drag_slots = Vec::new();
+        let mut drag_button = 0u8;
+        {
+            let mut view = WindowSlotView {
+                menu: MenuKind::Player,
+                player_inv: &mut full_inv,
+                container_slots: &mut [],
+                craft_grid: &mut craft_grid,
+                carried: &mut carried,
+                drag_slots: &mut drag_slots,
+                drag_button: &mut drag_button,
+            };
+            view.apply_click(0, 0, ClickMode::QuickMove);
+            assert_eq!(view.craft_grid[0].count, 1); // not destroyed on partial fit
+            assert_eq!(view.player_inv.main[0].count, 62);
+        }
+
+        // Armor Swap unequip to empty hotbar slot
+        let mut swap_inv = PlayerInventory::new_empty();
+        swap_inv.armor[3] = ItemStack::new(item_id::NETHERITE_HELMET, 1);
+        {
+            let mut view = WindowSlotView {
+                menu: MenuKind::Player,
+                player_inv: &mut swap_inv,
+                container_slots: &mut [],
+                craft_grid: &mut craft_grid,
+                carried: &mut carried,
+                drag_slots: &mut drag_slots,
+                drag_button: &mut drag_button,
+            };
+            view.apply_click(5, 0, ClickMode::Swap);
+        }
+        assert!(swap_inv.armor[3].is_empty());
+        assert_eq!(
+            swap_inv.main[0],
+            ItemStack::new(item_id::NETHERITE_HELMET, 1)
+        );
+
+        // Beacon slot 0 clamps placed stack to 1
+        let mut beacon_slots = [ItemStack::EMPTY; 1];
+        carried = ItemStack::new(item_id::EMERALD, 10);
+        {
+            let mut view = WindowSlotView {
+                menu: MenuKind::Beacon,
+                player_inv: &mut swap_inv,
+                container_slots: &mut beacon_slots,
+                craft_grid: &mut craft_grid,
+                carried: &mut carried,
+                drag_slots: &mut drag_slots,
+                drag_button: &mut drag_button,
+            };
+            view.apply_click(0, 0, ClickMode::Pickup);
+        }
+        assert_eq!(beacon_slots[0], ItemStack::new(item_id::EMERALD, 1));
+        assert_eq!(carried, ItemStack::new(item_id::EMERALD, 9));
+        carried = ItemStack::EMPTY;
+
+        // Enchantment QuickMove routes lapis to slot 1
+        let mut ench_slots = [ItemStack::EMPTY; 2];
+        let mut ench_inv = PlayerInventory::new_empty();
+        ench_inv.main[9] = ItemStack::new(item_id::LAPIS_LAZULI, 12);
+        {
+            let mut view = WindowSlotView {
+                menu: MenuKind::Enchantment,
+                player_inv: &mut ench_inv,
+                container_slots: &mut ench_slots,
+                craft_grid: &mut craft_grid,
+                carried: &mut carried,
+                drag_slots: &mut drag_slots,
+                drag_button: &mut drag_button,
+            };
+            view.apply_click(2, 0, ClickMode::QuickMove);
+        }
+        assert!(ench_slots[0].is_empty());
+        assert_eq!(ench_slots[1], ItemStack::new(item_id::LAPIS_LAZULI, 12));
+
+        // Lectern QuickMove does not spill into main[9]
+        let mut lectern_slots = [ItemStack::new(item_id::WRITTEN_BOOK, 1)];
+        let mut lec_inv = PlayerInventory::new_empty();
+        lec_inv.main[9] = ItemStack::new(item_id::BOOK, 1);
+        {
+            let mut view = WindowSlotView {
+                menu: MenuKind::Lectern,
+                player_inv: &mut lec_inv,
+                container_slots: &mut lectern_slots,
+                craft_grid: &mut craft_grid,
+                carried: &mut carried,
+                drag_slots: &mut drag_slots,
+                drag_button: &mut drag_button,
+            };
+            view.apply_click(1, 0, ClickMode::QuickMove);
+        }
+        assert_eq!(lectern_slots[0], ItemStack::new(item_id::WRITTEN_BOOK, 1));
+        assert_eq!(lec_inv.main[9], ItemStack::new(item_id::BOOK, 1));
+
+        // Shulker box blocks placing shulker boxes inside
+        let mut shulker_slots = [ItemStack::EMPTY; 27];
+        carried = ItemStack::new(item_id::RED_SHULKER_BOX, 1);
+        {
+            let mut view = WindowSlotView {
+                menu: MenuKind::ShulkerBox,
+                player_inv: &mut lec_inv,
+                container_slots: &mut shulker_slots,
+                craft_grid: &mut craft_grid,
+                carried: &mut carried,
+                drag_slots: &mut drag_slots,
+                drag_button: &mut drag_button,
+            };
+            view.apply_click(0, 0, ClickMode::Pickup);
+        }
+        assert!(shulker_slots[0].is_empty());
+        assert_eq!(carried, ItemStack::new(item_id::RED_SHULKER_BOX, 1));
+
+        // 5. PlayerInventory::craft_recipe rolls back atomically when inventory is full.
+        let mut rb_inv = PlayerInventory::new_empty();
+        for s in &mut rb_inv.main {
+            *s = ItemStack::new(item_id::STONE, 64);
+        }
+        rb_inv.main[0] = ItemStack::new(item_id::OAK_LOG, 2);
+        assert!(rb_inv.craft_recipe("oak_planks").is_err());
+        assert_eq!(rb_inv.main[0], ItemStack::new(item_id::OAK_LOG, 2));
+
+        // 6. Enchanting, Anvil, Grindstone, Smithing, and Creative guards.
+        assert!(compute_enchant_offers(7, 15, ItemStack::new(item_id::TRIDENT, 1)).costs[2] > 0);
+        assert!(compute_enchant_offers(7, 15, ItemStack::new(item_id::MACE, 1)).costs[2] > 0);
+        assert!(
+            compute_enchant_offers(7, 15, ItemStack::new(item_id::NETHERITE_CHESTPLATE, 1)).costs
+                [2]
+                > 0
+        );
+        let mut e_book = ItemStack::new(item_id::ENCHANTED_BOOK, 1);
+        e_book.add_enchantment(ench_id::SHARPNESS, 3);
+        assert!(
+            compute_anvil_output(ItemStack::new(item_id::BOOK, 1), e_book, "", false).is_none()
+        );
+        assert!(
+            compute_anvil_output(ItemStack::new(item_id::IRON_SWORD, 2), e_book, "", false)
+                .is_none()
+        );
+        assert!(
+            compute_grindstone_output(
+                ItemStack::new(item_id::IRON_SWORD, 1),
+                ItemStack::new(item_id::IRON_SWORD, 1),
+            )
+            .is_none()
+        );
+        let mut cursed_book = ItemStack::new(item_id::ENCHANTED_BOOK, 1);
+        cursed_book.add_enchantment(ench_id::SHARPNESS, 2);
+        cursed_book.add_enchantment(ench_id::VANISHING_CURSE, 1);
+        let g = compute_grindstone_output(cursed_book, ItemStack::EMPTY).expect("cursed grind");
+        assert_eq!(g.output.item_id, item_id::ENCHANTED_BOOK);
+        assert_eq!(g.output.enchantment_level(ench_id::VANISHING_CURSE), 1);
+        assert_eq!(g.output.enchantment_level(ench_id::SHARPNESS), 0);
+
+        assert_eq!(
+            netherite_upgrade_target(item_id::DIAMOND_SPEAR),
+            Some(item_id::NETHERITE_SPEAR)
+        );
+        assert!(
+            compute_smithing_output(
+                ItemStack::new(item_id::NETHERITE_UPGRADE_SMITHING_TEMPLATE, 1),
+                ItemStack::new(item_id::DIAMOND_SPEAR, 2),
+                ItemStack::new(item_id::NETHERITE_INGOT, 1),
+            )
+            .is_none()
+        );
+
+        let mut bad_name = ItemStack::new(item_id::STONE, 1);
+        bad_name.name_len = 200;
+        assert!(!validate_creative_slot_write(36, bad_name, true));
+    }
 }

@@ -164,6 +164,8 @@ pub fn validate_creative_slot_write(slot: i16, stack: ItemStack, is_creative: bo
         return true;
     }
     stack.count <= stack.max_stack_size()
+        && usize::from(stack.name_len) <= crate::item_stack::MAX_CUSTOM_NAME_BYTES
+        && usize::from(stack.ench_count) <= crate::item_stack::MAX_ITEM_ENCHANTMENTS
         && solara_data::generated_items::by_id(stack.item_id).is_some()
 }
 

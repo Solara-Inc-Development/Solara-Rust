@@ -423,11 +423,19 @@ pub fn item_enchantability(stack: ItemStack) -> i32 {
     if stack.is_empty() {
         return 0;
     }
-    if stack.item_id == item_id::BOOK {
+    if stack.item_id == item_id::BOOK
+        || stack.item_id == item_id::BOW
+        || stack.item_id == item_id::TRIDENT
+        || stack.item_id == item_id::CROSSBOW
+        || stack.item_id == item_id::FISHING_ROD
+    {
         return 1;
     }
-    if stack.item_id == item_id::BOW {
-        return 1;
+    if stack.item_id == item_id::MACE {
+        return 15;
+    }
+    if stack.item_id == item_id::TURTLE_HELMET {
+        return 9;
     }
     if stack.item_id == item_id::SHEARS || stack.item_id == item_id::SHIELD {
         return 0;
@@ -457,7 +465,7 @@ pub fn item_enchantability(stack: ItemStack) -> i32 {
         }
     }
     let (cat, _) = stack.tool_category_and_tier();
-    if cat != ToolCategory::None {
+    if cat != ToolCategory::None || short.ends_with("_spear") {
         if short.starts_with("wooden_") {
             return 15;
         }
@@ -606,8 +614,17 @@ where
             let clear_dx = dx / 2;
             let clear_dz = dz / 2;
             for dy in 0..=1 {
-                let shelf_pos = (tx + dx, ty + dy, tz + dz);
-                let gap_pos = (tx + clear_dx, ty + dy, tz + clear_dz);
+                let (Some(sx), Some(sy), Some(sz), Some(gx), Some(gz)) = (
+                    tx.checked_add(dx),
+                    ty.checked_add(dy),
+                    tz.checked_add(dz),
+                    tx.checked_add(clear_dx),
+                    tz.checked_add(clear_dz),
+                ) else {
+                    continue;
+                };
+                let shelf_pos = (sx, sy, sz);
+                let gap_pos = (gx, sy, gz);
                 if is_bookshelf_and_clear(shelf_pos, gap_pos) {
                     power = power.saturating_add(1).min(15);
                 }
@@ -747,7 +764,10 @@ pub fn roll_enchantments_for_slot(
 
     // Vanilla modified level formula
     let half_ench = (enchantability / 4).max(0) + 1;
-    let mut mod_level = xp_cost + 1 + rng.next_i32(half_ench) + rng.next_i32(half_ench);
+    let mut mod_level = xp_cost
+        .saturating_add(1)
+        .saturating_add(rng.next_i32(half_ench))
+        .saturating_add(rng.next_i32(half_ench));
     let bonus = 1.0 + (rng.next_f32() + rng.next_f32() - 1.0) * 0.15;
     mod_level = ((mod_level as f32) * bonus).round().max(1.0) as i32;
 
@@ -856,7 +876,7 @@ pub fn compute_anvil_output(
     let mut did_work = false;
     let mut only_rename = true;
 
-    let base_penalty = i32::from(left.repair_cost) + i32::from(right.repair_cost);
+    let base_penalty = i32::from(left.repair_cost).saturating_add(i32::from(right.repair_cost));
 
     if !right.is_empty() {
         let is_book = right.item_id == item_id::ENCHANTED_BOOK && right.has_enchantments();
@@ -867,6 +887,9 @@ pub fn compute_anvil_output(
             && left.damage > 0
             && let Some(max_dur) = left.max_durability()
         {
+            if left.count > 1 {
+                return None;
+            }
             // Material repair: each ingot/diamond restores 25% of max durability (cost +1 per unit)
             let per_unit = (max_dur / 4).max(1);
             let mut dmg = left.damage;
@@ -874,14 +897,14 @@ pub fn compute_anvil_output(
             while dmg > 0 && used < right.count {
                 dmg = dmg.saturating_sub(per_unit);
                 used += 1;
-                cost += 1;
+                cost = cost.saturating_add(1);
             }
             out.damage = dmg;
             right_consumed = used;
             did_work = used > 0;
             only_rename = false;
         } else if is_book || right.item_id == left.item_id {
-            if !is_book && left.count > 1 {
+            if left.count > 1 || (is_book && out.item_id == item_id::BOOK) {
                 return None;
             }
             // Same-item durability merge (+12% bonus)
@@ -896,7 +919,7 @@ pub fn compute_anvil_output(
                 let new_dmg = max_dur.saturating_sub(total_rem as u16);
                 if new_dmg < left.damage {
                     out.damage = new_dmg;
-                    cost += 2;
+                    cost = cost.saturating_add(2);
                     did_work = true;
                 }
             }
@@ -905,7 +928,7 @@ pub fn compute_anvil_output(
             let mut any_compatible = false;
             let mut any_incompatible = false;
             for &(eid, r_lvl) in right.enchantments_slice() {
-                if !enchantment_applies_to_item(eid, out, true) {
+                if r_lvl == 0 || !enchantment_applies_to_item(eid, out, true) {
                     continue;
                 }
                 let conflict = out.enchantments_slice().iter().any(|&(exist_id, _)| {
@@ -913,11 +936,16 @@ pub fn compute_anvil_output(
                 });
                 if conflict {
                     any_incompatible = true;
-                    cost += 1;
+                    cost = cost.saturating_add(1);
+                    continue;
+                }
+                let cur_lvl = out.enchantment_level(eid);
+                if cur_lvl == 0
+                    && usize::from(out.ench_count) >= crate::item_stack::MAX_ITEM_ENCHANTMENTS
+                {
                     continue;
                 }
                 any_compatible = true;
-                let cur_lvl = out.enchantment_level(eid);
                 let max_l = enchantment_max_level(eid);
                 let next_lvl = if cur_lvl == r_lvl && cur_lvl < max_l {
                     cur_lvl + 1
@@ -930,7 +958,7 @@ pub fn compute_anvil_output(
                 }
                 let (item_mult, book_mult) = anvil_cost_multiplier(eid);
                 let mult = if is_book { book_mult } else { item_mult };
-                cost += i32::from(next_lvl) * mult;
+                cost = cost.saturating_add(i32::from(next_lvl).saturating_mul(mult));
             }
             if any_incompatible && !any_compatible && !did_work {
                 return None;
@@ -1002,23 +1030,27 @@ pub fn compute_grindstone_output(top: ItemStack, bottom: ItemStack) -> Option<Gr
         for &(eid, lvl) in st.enchantments_slice() {
             if !is_curse_enchantment(eid) {
                 let (lo, _) = enchantment_power_range(eid, lvl);
-                min_xp += lo.max(1);
+                min_xp = min_xp.saturating_add(lo.max(1));
             }
         }
         if min_xp == 0 {
             0
         } else {
             // Vanilla refunds random in [ceil(min_xp / 2), min_xp] -> deterministic midpoint
-            ((min_xp + 1) / 2 + min_xp) / 2
+            (min_xp.saturating_add(1) / 2).saturating_add(min_xp) / 2
         }
     };
 
     if !top.is_empty() && !bottom.is_empty() {
-        // Must be identical damageable items to merge on a Grindstone
-        if top.item_id != bottom.item_id {
+        // Must be identical single damageable items to merge on a Grindstone
+        if top.item_id != bottom.item_id || top.count > 1 || bottom.count > 1 {
             return None;
         }
         let max_dur = top.max_durability()?;
+        let xp_refund = calc_xp(top).saturating_add(calc_xp(bottom));
+        if top.damage == 0 && bottom.damage == 0 && xp_refund == 0 {
+            return None;
+        }
         let rem_a = max_dur.saturating_sub(top.damage) as u32;
         let rem_b = max_dur.saturating_sub(bottom.damage) as u32;
         let bonus = (max_dur as u32 * 5) / 100;
@@ -1036,7 +1068,6 @@ pub fn compute_grindstone_output(top: ItemStack, bottom: ItemStack) -> Option<Gr
                 out.add_enchantment(eid, lvl);
             }
         }
-        let xp_refund = calc_xp(top) + calc_xp(bottom);
         return Some(GrindstoneResult {
             output: out,
             xp_refund,
@@ -1053,15 +1084,14 @@ pub fn compute_grindstone_output(top: ItemStack, bottom: ItemStack) -> Option<Gr
         return None;
     }
     let xp_refund = calc_xp(single);
-    let mut out = if single.item_id == item_id::ENCHANTED_BOOK {
+    let mut copy = single;
+    copy.clear_non_curse_enchantments();
+    copy.repair_cost = 0;
+    let out = if single.item_id == item_id::ENCHANTED_BOOK && !copy.has_enchantments() {
         ItemStack::new(item_id::BOOK, 1)
     } else {
-        let mut copy = single;
-        copy.clear_non_curse_enchantments();
-        copy.repair_cost = 0;
         copy
     };
-    out.repair_cost = 0;
     Some(GrindstoneResult {
         output: out,
         xp_refund,

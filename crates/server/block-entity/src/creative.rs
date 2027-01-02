@@ -46,7 +46,7 @@ impl CommandBlockEntity {
         }
         let active = self.always_active || self.powered;
         match self.mode {
-            CommandBlockMode::Impulse => active && (!prev_powered || self.always_active),
+            CommandBlockMode::Impulse => active && !prev_powered,
             CommandBlockMode::Repeat => active,
             CommandBlockMode::Chain => active,
         }
@@ -107,22 +107,30 @@ impl StructureBlockEntity {
         &self,
         mut read_block: impl FnMut(i32, i32, i32) -> u32,
     ) -> StructureSnapshot {
-        let [sx, sy, sz] = self.size;
+        let [sx, sy, sz] = [
+            self.size[0].min(Self::MAX_SIZE),
+            self.size[1].min(Self::MAX_SIZE),
+            self.size[2].min(Self::MAX_SIZE),
+        ];
         let mut blocks = Vec::with_capacity(usize::from(sx) * usize::from(sy) * usize::from(sz));
         for dy in 0..i32::from(sy) {
             for dz in 0..i32::from(sz) {
                 for dx in 0..i32::from(sx) {
-                    blocks.push(read_block(
-                        self.offset[0] + dx,
-                        self.offset[1] + dy,
-                        self.offset[2] + dz,
-                    ));
+                    let (Some(x), Some(y), Some(z)) = (
+                        self.offset[0].checked_add(dx),
+                        self.offset[1].checked_add(dy),
+                        self.offset[2].checked_add(dz),
+                    ) else {
+                        blocks.push(0);
+                        continue;
+                    };
+                    blocks.push(read_block(x, y, z));
                 }
             }
         }
         StructureSnapshot {
             name: self.name.clone(),
-            size: self.size,
+            size: [sx, sy, sz],
             blocks,
         }
     }
@@ -132,20 +140,26 @@ impl StructureBlockEntity {
         snap: &StructureSnapshot,
         mut write_block: impl FnMut(i32, i32, i32, u32),
     ) -> usize {
-        let [sx, sy, sz] = snap.size;
+        let [sx, sy, sz] = [
+            snap.size[0].min(Self::MAX_SIZE),
+            snap.size[1].min(Self::MAX_SIZE),
+            snap.size[2].min(Self::MAX_SIZE),
+        ];
         let mut idx = 0usize;
-        for dy in 0..i32::from(sy) {
+        'outer: for dy in 0..i32::from(sy) {
             for dz in 0..i32::from(sz) {
                 for dx in 0..i32::from(sx) {
-                    if let Some(&state) = snap.blocks.get(idx) {
-                        write_block(
-                            self.offset[0] + dx,
-                            self.offset[1] + dy,
-                            self.offset[2] + dz,
-                            state,
-                        );
-                        idx += 1;
+                    let Some(&state) = snap.blocks.get(idx) else {
+                        break 'outer;
+                    };
+                    if let (Some(x), Some(y), Some(z)) = (
+                        self.offset[0].checked_add(dx),
+                        self.offset[1].checked_add(dy),
+                        self.offset[2].checked_add(dz),
+                    ) {
+                        write_block(x, y, z, state);
                     }
+                    idx += 1;
                 }
             }
         }

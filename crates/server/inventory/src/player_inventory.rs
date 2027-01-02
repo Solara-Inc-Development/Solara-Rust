@@ -110,18 +110,25 @@ impl PlayerInventory {
         if self.count_item(recipe.input_a.0) < u32::from(recipe.input_a.1) {
             return Err("Not enough primary crafting materials in inventory.");
         }
-        if let Some((item_b, cnt_b)) = recipe.input_b
-            && self.count_item(item_b) < u32::from(cnt_b)
-        {
-            return Err("Not enough secondary crafting materials (e.g. sticks/coal).");
+        if let Some((item_b, cnt_b)) = recipe.input_b {
+            let needed_b = if item_b == recipe.input_a.0 {
+                u32::from(recipe.input_a.1).saturating_add(u32::from(cnt_b))
+            } else {
+                u32::from(cnt_b)
+            };
+            if self.count_item(item_b) < needed_b {
+                return Err("Not enough secondary crafting materials (e.g. sticks/coal).");
+            }
         }
+        let prev_main = self.main;
         let _ = self.consume_item(recipe.input_a.0, recipe.input_a.1);
         if let Some((item_b, cnt_b)) = recipe.input_b {
             let _ = self.consume_item(item_b, cnt_b);
         }
         let leftover = self.insert(recipe.output);
         if !leftover.is_empty() {
-            return Err("Crafted item partially overflowed full inventory.");
+            self.main = prev_main;
+            return Err("Not enough inventory space for crafted item.");
         }
         Ok(recipe.output)
     }
@@ -233,8 +240,9 @@ impl PlayerInventory {
     pub fn total_protection_epf(&self) -> u8 {
         self.armor
             .iter()
-            .map(|s| s.enchantment_level(ench_id::PROTECTION))
-            .sum::<u8>()
+            .fold(0u8, |acc, s| {
+                acc.saturating_add(s.enchantment_level(ench_id::PROTECTION))
+            })
             .min(20)
     }
 

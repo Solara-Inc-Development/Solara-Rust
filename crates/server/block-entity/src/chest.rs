@@ -27,12 +27,12 @@ impl ChestBlockEntity {
             return ItemStack::EMPTY;
         }
         let max_s = stack.max_stack_size();
-        if stack.damage == 0 && max_s > 1 {
+        if max_s > 1 {
             for s in &mut self.slots {
-                if s.item_id == stack.item_id && s.damage == 0 && s.count < max_s {
-                    let take = (max_s - s.count).min(stack.count);
-                    s.count += take;
-                    stack.count -= take;
+                if s.can_stack_with(&stack) && s.count < max_s {
+                    let take = max_s.saturating_sub(s.count).min(stack.count);
+                    s.count = s.count.saturating_add(take);
+                    stack.count = stack.count.saturating_sub(take);
                     if stack.count == 0 {
                         return ItemStack::EMPTY;
                     }
@@ -42,8 +42,8 @@ impl ChestBlockEntity {
         for s in &mut self.slots {
             if s.is_empty() {
                 let take = max_s.min(stack.count);
-                *s = ItemStack::with_damage(stack.item_id, take, stack.damage);
-                stack.count -= take;
+                *s = stack.with_count(take);
+                stack.count = stack.count.saturating_sub(take);
                 if stack.count == 0 {
                     return ItemStack::EMPTY;
                 }

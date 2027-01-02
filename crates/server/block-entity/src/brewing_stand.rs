@@ -55,7 +55,7 @@ impl BrewingStandBlockEntity {
         {
             self.fuel = BREWING_FUEL_USES_PER_POWDER;
             self.total_fuel = BREWING_FUEL_USES_PER_POWDER;
-            self.items[4].count -= 1;
+            self.items[4].count = self.items[4].count.saturating_sub(1);
             if self.items[4].count == 0 {
                 self.items[4] = ItemStack::EMPTY;
             }
@@ -76,7 +76,7 @@ impl BrewingStandBlockEntity {
                 self.active_reagent_item = 0;
                 return (true, false);
             }
-            self.brew_time -= 1;
+            self.brew_time = self.brew_time.saturating_sub(1);
             changed = true;
             if self.brew_time == 0 {
                 let reagent_id = self.items[3].item_id;
@@ -85,7 +85,7 @@ impl BrewingStandBlockEntity {
                         *bottle = next_bottle;
                     }
                 }
-                self.items[3].count -= 1;
+                self.items[3].count = self.items[3].count.saturating_sub(1);
                 if self.items[3].count == 0 {
                     self.items[3] = ItemStack::EMPTY;
                 }
@@ -93,7 +93,7 @@ impl BrewingStandBlockEntity {
                 return (true, true);
             }
         } else if can_brew && self.fuel > 0 {
-            self.fuel -= 1;
+            self.fuel = self.fuel.saturating_sub(1);
             self.brew_time = BREWING_TOTAL_TIME_TICKS;
             self.total_brew_time = BREWING_TOTAL_TIME_TICKS;
             self.active_reagent_item = self.items[3].item_id;

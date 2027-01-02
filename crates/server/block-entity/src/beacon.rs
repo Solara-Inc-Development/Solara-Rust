@@ -48,7 +48,7 @@ impl BeaconBlockEntity {
             {
                 self.primary_effect = None;
             }
-            if self.levels < 4 {
+            if self.levels < 4 || self.primary_effect.is_none() {
                 self.secondary_effect = None;
             }
         }
@@ -98,23 +98,37 @@ impl BeaconBlockEntity {
         self.pulse_ticks = 0;
         let range = beacon_range_blocks(self.levels);
         let duration = beacon_duration_ticks(self.levels);
-        let (primary_amp, secondary_extra) = match self.secondary_effect {
-            Some(s) if s == primary => (1u8, None),
-            Some(s) if s == effect_id::REGENERATION => (0u8, Some(s)),
-            _ => (0u8, None),
+        let (primary_amp, secondary_extra) = if self.levels >= 4 {
+            match self.secondary_effect {
+                Some(s) if s == primary => (1u8, None),
+                Some(s) if s == effect_id::REGENERATION => (0u8, Some(s)),
+                _ => (0u8, None),
+            }
+        } else {
+            (0u8, None)
         };
         Some((primary, secondary_extra, range, duration, primary_amp))
     }
 }
 
-/// Vanilla beacon horizontal/vertical effect range in blocks (`30 / 40 / 50 / 60`).
+/// Vanilla beacon horizontal/vertical effect range in blocks (`0` if inactive, `30 / 40 / 50 / 60`).
 pub const fn beacon_range_blocks(levels: u8) -> f64 {
-    20.0 + (levels as f64) * 10.0
+    if levels == 0 {
+        0.0
+    } else {
+        let clamped = if levels > 4 { 4 } else { levels };
+        20.0 + (clamped as f64) * 10.0
+    }
 }
 
-/// Vanilla beacon effect duration in ticks (`(9 + level * 2) * 20`).
+/// Vanilla beacon effect duration in ticks (`0` if inactive, `(9 + level * 2) * 20` clamped to level `4`).
 pub const fn beacon_duration_ticks(levels: u8) -> i32 {
-    (9 + (levels as i32) * 2) * 20
+    if levels == 0 {
+        0
+    } else {
+        let clamped = if levels > 4 { 4 } else { levels };
+        (9 + (clamped as i32) * 2) * 20
+    }
 }
 
 /// Checks pyramid layers `1..=4` under `pos` for valid `minecraft:beacon_base_blocks`.
@@ -125,11 +139,21 @@ where
     let (bx, by, bz) = pos;
     let mut level = 0u8;
     for tier in 1..=4i32 {
-        let y = by - tier;
+        let Some(y) = by.checked_sub(tier) else {
+            break;
+        };
         let mut ok = true;
         'layer: for dx in -tier..=tier {
+            let Some(x) = bx.checked_add(dx) else {
+                ok = false;
+                break 'layer;
+            };
             for dz in -tier..=tier {
-                if !is_beacon_base_block_key(get_block_key(bx + dx, y, bz + dz)) {
+                let Some(z) = bz.checked_add(dz) else {
+                    ok = false;
+                    break 'layer;
+                };
+                if !is_beacon_base_block_key(get_block_key(x, y, z)) {
                     ok = false;
                     break 'layer;
                 }

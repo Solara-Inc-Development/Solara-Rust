@@ -165,6 +165,7 @@ impl ItemStack {
     #[inline]
     pub fn can_stack_with(&self, other: &Self) -> bool {
         !self.is_empty()
+            && !other.is_empty()
             && self.item_id == other.item_id
             && self.damage == other.damage
             && self.repair_cost == other.repair_cost
@@ -338,21 +339,72 @@ impl ItemStack {
         }
         if self.max_durability().is_some()
             || self.item_id == item_id::ENCHANTED_BOOK
-            || self.item_id == item_id::WATER_BUCKET
-            || self.item_id == item_id::LAVA_BUCKET
+            || self.item_id == item_id::WRITABLE_BOOK
+            || self.item_id == item_id::KNOWLEDGE_BOOK
+            || self.item_id == item_id::TOTEM_OF_UNDYING
+            || self.item_id == item_id::ELYTRA
+            || self.item_id == item_id::SADDLE
+            || self.item_id == item_id::CAKE
+            || self.item_id == item_id::MUSHROOM_STEW
+            || self.item_id == item_id::RABBIT_STEW
+            || self.item_id == item_id::BEETROOT_SOUP
+            || self.item_id == item_id::SUSPICIOUS_STEW
+            || self.item_id == item_id::GOAT_HORN
+            || self.item_id == item_id::SPYGLASS
+            || self.item_id == item_id::BRUSH
+            || self.item_id == item_id::CARROT_ON_A_STICK
+            || self.item_id == item_id::WARPED_FUNGUS_ON_A_STICK
+            || matches!(
+                self.item_id,
+                item_id::WATER_BUCKET
+                    | item_id::LAVA_BUCKET
+                    | item_id::POWDER_SNOW_BUCKET
+                    | item_id::MILK_BUCKET
+                    | item_id::PUFFERFISH_BUCKET
+                    | item_id::SALMON_BUCKET
+                    | item_id::COD_BUCKET
+                    | item_id::TROPICAL_FISH_BUCKET
+                    | item_id::AXOLOTL_BUCKET
+                    | item_id::TADPOLE_BUCKET
+            )
+            || matches!(self.item_id, item_id::BUNDLE..=item_id::BLACK_BUNDLE)
+            || solara_data::is_shulker_box_item(self.item_id)
+            || solara_data::is_horse_armor_item(self.item_id)
             || self.is_potion_bottle()
         {
             return 1;
         }
-        match generated_items::by_id(self.item_id).map(|d| d.key) {
-            Some(
-                "minecraft:ender_pearl"
-                | "minecraft:snowball"
-                | "minecraft:egg"
-                | "minecraft:bucket",
-            ) => 16,
-            _ => 64,
+        if matches!(
+            self.item_id,
+            item_id::ENDER_PEARL
+                | item_id::SNOWBALL
+                | item_id::EGG
+                | item_id::BUCKET
+                | item_id::WRITTEN_BOOK
+                | item_id::HONEY_BOTTLE
+                | item_id::ARMOR_STAND
+        ) {
+            return 16;
         }
+        if let Some(key) = generated_items::by_id(self.item_id).map(|d| d.key) {
+            let short = key.strip_prefix("minecraft:").unwrap_or(key);
+            if short.ends_with("_bed")
+                || short.ends_with("_boat")
+                || short.ends_with("_raft")
+                || short.ends_with("minecart")
+                || short.starts_with("music_disc_")
+                || short == "turtle_helmet"
+            {
+                return 1;
+            }
+            if short.ends_with("_sign")
+                || short.ends_with("_banner")
+                || matches!(short, "brown_egg" | "blue_egg")
+            {
+                return 16;
+            }
+        }
+        64
     }
 
     /// Official Vanilla MC `26.3` `minecraft:max_damage` durability cap for tools, weapons & armor.
@@ -559,6 +611,14 @@ impl ItemStack {
             item_id::LEATHER_LEGGINGS => Some((1, 2)),
             item_id::LEATHER_CHESTPLATE => Some((2, 3)),
             item_id::LEATHER_HELMET => Some((3, 1)),
+            item_id::GOLDEN_BOOTS => Some((0, 1)),
+            item_id::GOLDEN_LEGGINGS => Some((1, 3)),
+            item_id::GOLDEN_CHESTPLATE => Some((2, 5)),
+            item_id::GOLDEN_HELMET => Some((3, 2)),
+            item_id::CHAINMAIL_BOOTS => Some((0, 1)),
+            item_id::CHAINMAIL_LEGGINGS => Some((1, 4)),
+            item_id::CHAINMAIL_CHESTPLATE => Some((2, 5)),
+            item_id::CHAINMAIL_HELMET => Some((3, 2)),
             item_id::IRON_BOOTS => Some((0, 2)),
             item_id::IRON_LEGGINGS => Some((1, 5)),
             item_id::IRON_CHESTPLATE => Some((2, 6)),
@@ -567,6 +627,11 @@ impl ItemStack {
             item_id::DIAMOND_LEGGINGS => Some((1, 6)),
             item_id::DIAMOND_CHESTPLATE => Some((2, 8)),
             item_id::DIAMOND_HELMET => Some((3, 3)),
+            item_id::NETHERITE_BOOTS => Some((0, 3)),
+            item_id::NETHERITE_LEGGINGS => Some((1, 6)),
+            item_id::NETHERITE_CHESTPLATE => Some((2, 8)),
+            item_id::NETHERITE_HELMET => Some((3, 3)),
+            item_id::TURTLE_HELMET => Some((3, 2)),
             _ => None,
         }
     }

@@ -304,8 +304,9 @@ impl RuntimeDataPack {
             let rolls = if pool.rolls_min >= pool.rolls_max {
                 pool.rolls_min
             } else {
-                let span = (pool.rolls_max - pool.rolls_min + 1) as u64;
-                pool.rolls_min + (next_u64(&mut rng_state) % span) as u8
+                let span = u64::from(pool.rolls_max) - u64::from(pool.rolls_min) + 1;
+                pool.rolls_min
+                    .saturating_add((next_u64(&mut rng_state) % span) as u8)
             };
             for _ in 0..rolls {
                 for entry in &pool.entries {
@@ -396,8 +397,8 @@ fn eval_loot_entry(
         let mut cnt = if entry.count_min >= entry.count_max {
             entry.count_min
         } else {
-            let span = (entry.count_max - entry.count_min + 1) as u64;
-            entry.count_min + (next_u64(rng) % span) as u8
+            let span = u64::from(entry.count_max) - u64::from(entry.count_min) + 1;
+            entry.count_min.saturating_add((next_u64(rng) % span) as u8)
         };
         if entry.fortune_bonus && fortune_level > 0 {
             let bonus = (next_u64(rng) % (fortune_level as u64 + 2)) as u8;
@@ -406,7 +407,13 @@ fn eval_loot_entry(
             }
         }
         if cnt > 0 {
-            out.push(ItemStack::new(item_id, cnt));
+            let max_s = ItemStack::new(item_id, 1).max_stack_size();
+            let mut rem = cnt;
+            while rem > 0 {
+                let take = rem.min(max_s);
+                out.push(ItemStack::new(item_id, take));
+                rem = rem.saturating_sub(take);
+            }
             return true;
         }
     }
@@ -449,13 +456,25 @@ fn collect_dir_datapack_files(
     Ok(())
 }
 
+fn is_safe_zip_path(path: &str) -> bool {
+    !path.is_empty()
+        && !path.starts_with('/')
+        && !path.contains('\\')
+        && !path.contains('\0')
+        && !path.contains(':')
+        && path
+            .split('/')
+            .all(|seg| !seg.is_empty() && seg != "." && seg != "..")
+}
+
 fn collect_zip_datapack_files(
     bytes: &[u8],
     out: &mut HashMap<String, Vec<u8>>,
 ) -> Result<(), String> {
     let entries = read_zip_entries(bytes, |name| {
-        is_relevant_datapack_path(name)
-            || (name.starts_with("META-INF/versions/") && name.ends_with(".jar"))
+        is_safe_zip_path(name)
+            && (is_relevant_datapack_path(name)
+                || (name.starts_with("META-INF/versions/") && name.ends_with(".jar")))
     })?;
     let mut nested_jar: Option<Vec<u8>> = None;
     for (name, data) in entries {
@@ -475,6 +494,9 @@ fn collect_zip_datapack_files(
 }
 
 fn is_relevant_datapack_path(path: &str) -> bool {
+    if !is_safe_zip_path(path) {
+        return false;
+    }
     let p = path.strip_prefix("data/").unwrap_or(path);
     p.ends_with(".json")
         && (p.starts_with("minecraft/tags/item/")
@@ -516,16 +538,18 @@ where
         bytes[eocd + 18],
         bytes[eocd + 19],
     ]) as usize;
-    if cd_offset.saturating_add(cd_size) > bytes.len() {
+    let Some(cd_end) = cd_offset.checked_add(cd_size) else {
+        return Err("corrupt ZIP central directory bounds".into());
+    };
+    if cd_end > bytes.len() {
         return Err("corrupt ZIP central directory bounds".into());
     }
 
     let mut out = HashMap::new();
     let mut pos = cd_offset;
-    let cd_end = cd_offset + cd_size;
     let mut entry_count = 0usize;
     let mut total_bytes = 0usize;
-    while pos + 46 <= cd_end {
+    while pos.checked_add(46).is_some_and(|e| e <= cd_end) {
         if bytes[pos..pos + 4] != [0x50, 0x4b, 0x01, 0x02] {
             break;
         }
@@ -742,8 +766,10 @@ fn parse_result_stack(val: Option<&Value>) -> Option<ItemStack> {
     let obj = val?.as_object()?;
     let id_str = obj.get("id")?.as_str()?;
     let item = generated_items::by_key(id_str)?;
-    let count = obj.get("count").and_then(|c| c.as_u64()).unwrap_or(1) as u8;
-    Some(ItemStack::new(item.id, count.max(1)))
+    let raw_count = obj.get("count").and_then(|c| c.as_u64()).unwrap_or(1);
+    let proto = ItemStack::new(item.id, 1);
+    let max_s = u64::from(proto.max_stack_size());
+    Some(proto.with_count(raw_count.clamp(1, max_s) as u8))
 }
 
 fn crafting_category_id(cat: Option<&str>) -> u32 {
@@ -770,7 +796,7 @@ fn parse_all_recipes(
 
     let mut recipes = Vec::new();
     let mut next_id = 1u32;
-    for (path, bytes) in keys {
+    'recipes: for (path, bytes) in keys {
         let Ok(Value::Object(obj)) = serde_json::from_slice::<Value>(bytes) else {
             continue;
         };
@@ -818,6 +844,9 @@ fn parse_all_recipes(
                                 .get(&k)
                                 .map(|v| resolve_ingredient(v, item_tags))
                                 .unwrap_or_default();
+                            if allowed.is_empty() {
+                                continue 'recipes;
+                            }
                             slots.push(allowed);
                         }
                     }
@@ -838,9 +867,10 @@ fn parse_all_recipes(
                 let mut ingredients = Vec::with_capacity(ing_vals.len());
                 for v in ing_vals {
                     let ids = resolve_ingredient(v, item_tags);
-                    if !ids.is_empty() {
-                        ingredients.push(ids);
+                    if ids.is_empty() {
+                        continue 'recipes;
                     }
+                    ingredients.push(ids);
                 }
                 if ingredients.is_empty() {
                     continue;
@@ -875,7 +905,8 @@ fn parse_all_recipes(
                 let cooking_ticks = obj
                     .get("cookingtime")
                     .and_then(|v| v.as_u64())
-                    .unwrap_or(default_ticks as u64) as u16;
+                    .unwrap_or(default_ticks as u64)
+                    .min(u64::from(u16::MAX)) as u16;
                 let experience = obj
                     .get("experience")
                     .and_then(|v| v.as_f64())
@@ -1128,18 +1159,20 @@ fn parse_conditions(
 fn parse_number_provider(val: Option<&Value>, default: u8) -> (u8, u8) {
     match val {
         Some(Value::Number(n)) => {
-            let v = n.as_u64().unwrap_or(default as u64) as u8;
+            let v = n.as_u64().unwrap_or(default as u64).min(u64::from(u8::MAX)) as u8;
             (v, v)
         }
         Some(Value::Object(obj)) => {
             let min = obj
                 .get("min")
                 .and_then(|v| v.as_u64())
-                .unwrap_or(default as u64) as u8;
+                .unwrap_or(default as u64)
+                .min(u64::from(u8::MAX)) as u8;
             let max = obj
                 .get("max")
                 .and_then(|v| v.as_u64())
-                .unwrap_or(min as u64) as u8;
+                .unwrap_or(min as u64)
+                .min(u64::from(u8::MAX)) as u8;
             (min, max.max(min))
         }
         _ => (default, default),
@@ -1239,5 +1272,56 @@ mod tests {
         let err = read_zip_entries(&bomb_zip, is_relevant_datapack_path)
             .expect_err("zip bomb must be rejected");
         assert!(err.contains("exceeds limit"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn datapack_rejects_zip_slip_and_clamps_counts_and_unknown_ingredients() {
+        assert!(!is_relevant_datapack_path(
+            "data/minecraft/recipe/../../etc/passwd.json"
+        ));
+        assert!(!is_relevant_datapack_path(
+            "data/minecraft/recipe/a\\..\\b.json"
+        ));
+        assert!(!is_relevant_datapack_path(
+            "data/minecraft/recipe/bad\0.json"
+        ));
+        assert!(!is_safe_zip_path("META-INF/versions/../evil.jar"));
+        assert!(is_relevant_datapack_path("data/minecraft/recipe/ok.json"));
+
+        // Result count > max_stack_size and u8 overflow (256) clamp cleanly instead of wrapping.
+        let mut raw = HashMap::new();
+        raw.insert(
+            "data/minecraft/recipe/bad_shaped.json".to_string(),
+            br#"{"type":"minecraft:crafting_shaped","pattern":["X"],"key":{"X":"minecraft:not_a_real_item"},"result":{"id":"minecraft:diamond","count":1}}"#.to_vec(),
+        );
+        raw.insert(
+            "data/minecraft/recipe/bad_shapeless.json".to_string(),
+            br#"{"type":"minecraft:crafting_shapeless","ingredients":["minecraft:diamond","minecraft:not_a_real_item"],"result":{"id":"minecraft:emerald","count":1}}"#.to_vec(),
+        );
+        raw.insert(
+            "data/minecraft/recipe/clamped_pearl.json".to_string(),
+            br#"{"type":"minecraft:crafting_shapeless","ingredients":["minecraft:diamond"],"result":{"id":"minecraft:ender_pearl","count":256}}"#.to_vec(),
+        );
+        let recipes = parse_all_recipes(&raw, &HashMap::new());
+        assert_eq!(recipes.len(), 1);
+        assert_eq!(recipes[0].result.count, 16);
+
+        // Loot rolls_max=255 must not overflow u8, and oversized drops split to max_stack_size.
+        let loot_json = br#"{"type":"minecraft:block","pools":[{"rolls":{"min":0,"max":255},"entries":[{"type":"minecraft:item","name":"minecraft:ender_pearl","functions":[{"function":"minecraft:set_count","count":{"min":20,"max":20}}]}]}]}"#;
+        let mut lraw = HashMap::new();
+        lraw.insert(
+            "data/minecraft/loot_table/blocks/test_ore.json".to_string(),
+            loot_json.to_vec(),
+        );
+        let dp = RuntimeDataPack {
+            from_external_data: true,
+            item_tags: HashMap::new(),
+            recipes,
+            block_loots: parse_all_block_loots(&lraw, &HashMap::new()),
+        };
+        let drops = dp
+            .evaluate_block_drops("minecraft:test_ore", None, false, 0, 123)
+            .expect("loot");
+        assert!(drops.iter().all(|s| s.count <= s.max_stack_size()));
     }
 }

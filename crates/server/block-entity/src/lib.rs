@@ -175,4 +175,163 @@ mod tests {
         assert_eq!(count, 8);
         assert_eq!(written[0], (1, 2, 3, 123));
     }
+
+    #[test]
+    fn furnace_parity_lava_bucket_fuels_fallbacks_and_metadata_safety() {
+        assert_eq!(fuel_burn_ticks(item_id::CHARCOAL), Some(600));
+        assert_eq!(fuel_burn_ticks(item_id::BLAZE_ROD), Some(720));
+        assert_eq!(fuel_burn_ticks(item_id::DRIED_KELP_BLOCK), Some(1200));
+        assert_eq!(fuel_burn_ticks(item_id::LAVA_BUCKET), Some(6000));
+        assert_eq!(fuel_burn_ticks(item_id::COAL_BLOCK), Some(4800));
+        assert_eq!(fuel_burn_ticks(item_id::CRIMSON_PLANKS), None);
+        assert_eq!(fuel_burn_ticks(item_id::WARPED_PLANKS), None);
+
+        assert_eq!(
+            smelt_output_for(item_id::RAW_COPPER),
+            Some(item_id::COPPER_INGOT)
+        );
+        assert_eq!(
+            smelt_output_for(item_id::ANCIENT_DEBRIS),
+            Some(item_id::NETHERITE_SCRAP)
+        );
+        assert_eq!(smelt_output_for(item_id::OAK_LOG), Some(item_id::CHARCOAL));
+        assert_eq!(smelt_output_for(item_id::WET_SPONGE), Some(item_id::SPONGE));
+
+        // Lava bucket returns empty bucket when consumed and cannot stack past 1.
+        let mut f = FurnaceBlockEntity::new();
+        assert_eq!(f.interact(ItemStack::new(item_id::RAW_COPPER, 2)).0, 2);
+        assert_eq!(f.interact(ItemStack::new(item_id::LAVA_BUCKET, 1)).0, 1);
+        assert_eq!(f.interact(ItemStack::new(item_id::LAVA_BUCKET, 1)).0, 0);
+        assert!(!f.tick_smelt());
+        assert_eq!(f.fuel, ItemStack::new(item_id::BUCKET, 1));
+        assert_eq!(f.burn_ticks_left, 6000);
+        for _ in 1..COOK_DURATION_TICKS {
+            let _ = f.tick_smelt();
+        }
+        assert_eq!(f.output, ItemStack::new(item_id::COPPER_INGOT, 1));
+
+        // Overflow safety on corrupt cook_progress_ticks.
+        f.cook_progress_ticks = u16::MAX;
+        assert!(f.tick_smelt());
+        assert_eq!(f.output, ItemStack::new(item_id::COPPER_INGOT, 2));
+
+        // Do not stack or strip metadata in furnace input slot.
+        let mut f2 = FurnaceBlockEntity::new();
+        let mut named = ItemStack::new(item_id::BEEF, 2);
+        named.set_custom_name("Prime");
+        assert_eq!(f2.interact(named).0, 2);
+        assert_eq!(f2.input.custom_name_str(), Some("Prime"));
+        assert_eq!(f2.interact(ItemStack::new(item_id::BEEF, 1)).0, 0);
+    }
+
+    #[test]
+    fn chest_preserves_metadata_and_refuses_mismatched_stack_merge() {
+        let mut chest = ChestBlockEntity::new();
+        let mut named_a = ItemStack::new(item_id::APPLE, 10);
+        named_a.set_custom_name("Gold-ish");
+        let plain = ItemStack::new(item_id::APPLE, 5);
+        assert_eq!(chest.deposit(named_a), ItemStack::EMPTY);
+        assert_eq!(chest.deposit(plain), ItemStack::EMPTY);
+        assert_eq!(chest.slots[0].count, 10);
+        assert_eq!(chest.slots[0].custom_name_str(), Some("Gold-ish"));
+        assert_eq!(chest.slots[1], plain);
+    }
+
+    #[test]
+    fn beacon_utility_and_creative_bounds_and_parity() {
+        // Beacon range/duration inactive at 0, clamped at 4, safe at i32::MAX.
+        assert_eq!(beacon_range_blocks(0), 0.0);
+        assert_eq!(beacon_duration_ticks(0), 0);
+        assert_eq!(beacon_range_blocks(99), 60.0);
+        assert_eq!(beacon_duration_ticks(99), 340);
+        assert_eq!(
+            compute_beacon_pyramid_level((i32::MAX, i32::MIN, 0), |_, _, _| {
+                "minecraft:diamond_block"
+            }),
+            0
+        );
+        let mut b = BeaconBlockEntity::new();
+        b.levels = 2;
+        b.primary_effect = Some(solara_data::generated_effects::id::SPEED);
+        b.secondary_effect = Some(solara_data::generated_effects::id::REGENERATION);
+        assert_eq!(b.tick_pulse(), None);
+        b.pulse_ticks = BEACON_PULSE_INTERVAL_TICKS;
+        let pulse = b.tick_pulse().expect("pulse");
+        assert_eq!(pulse.1, None);
+        assert_eq!(pulse.4, 0);
+
+        // Lectern: 1-page book outputs 15; direct out-of-bounds page clamped.
+        let mut lectern = LecternBlockEntity::default();
+        assert!(lectern.place_book(None, None, vec!["only page".into()]));
+        assert_eq!(lectern.comparator_power(), 15);
+        lectern.current_page = 999;
+        assert_eq!(lectern.comparator_power(), 15);
+
+        // Campfire rejects non-cookable items.
+        let mut fire = CampfireBlockEntity::default();
+        assert!(!fire.try_insert(ItemStack::new(item_id::COBBLESTONE, 1)));
+        assert!(fire.try_insert(ItemStack::new(item_id::KELP, 1)));
+
+        // Candle light clamps at 12.
+        let c = CandleState {
+            count: 200,
+            lit: true,
+        };
+        assert_eq!(c.light_level(), 12);
+
+        // Decorated Pot respects max_stack_size (16 for ender pearl, 1 for sword) and metadata.
+        let mut pot = DecoratedPotBlockEntity::default();
+        for _ in 0..16 {
+            assert!(pot.insert_one(ItemStack::new(item_id::ENDER_PEARL, 1)));
+        }
+        assert!(!pot.insert_one(ItemStack::new(item_id::ENDER_PEARL, 1)));
+        assert_eq!(pot.comparator_power(), 15);
+
+        let mut sword_pot = DecoratedPotBlockEntity::default();
+        let mut named_sword = ItemStack::new(item_id::IRON_SWORD, 1);
+        named_sword.set_custom_name("Urn Blade");
+        assert!(sword_pot.insert_one(named_sword));
+        assert!(!sword_pot.insert_one(named_sword));
+        assert_eq!(sword_pot.item.custom_name_str(), Some("Urn Blade"));
+        assert_eq!(sword_pot.comparator_power(), 15);
+
+        // Chiseled Bookshelf rejects non-books, ignores no-op empty clicks, clamps comparator.
+        let mut shelf = ChiseledBookshelfBlockEntity::default();
+        let rock = ItemStack::new(item_id::STONE, 1);
+        assert_eq!(shelf.interact_slot(2, Some(rock)), Some(rock));
+        assert_eq!(shelf.last_interacted_slot, None);
+        assert_eq!(shelf.comparator_power(), 0);
+        assert_eq!(shelf.interact_slot(2, None), None);
+        assert_eq!(shelf.last_interacted_slot, None);
+        let mut e_book = ItemStack::new(item_id::ENCHANTED_BOOK, 1);
+        e_book.set_custom_name("Tome");
+        assert_eq!(shelf.interact_slot(1, Some(e_book)), None);
+        assert_eq!(shelf.slots[1].custom_name_str(), Some("Tome"));
+        shelf.last_interacted_slot = Some(99);
+        assert_eq!(shelf.comparator_power(), 0);
+
+        // Impulse + always_active fires only on rising edge; StructureBlock clamps & handles overflow.
+        let cb = CommandBlockEntity {
+            mode: CommandBlockMode::Impulse,
+            command: "/say once".into(),
+            always_active: true,
+            ..Default::default()
+        };
+        assert!(cb.should_execute(false, true));
+        assert!(!cb.should_execute(true, true));
+
+        let sb = StructureBlockEntity {
+            offset: [i32::MAX, 0, 0],
+            size: [255, 255, 255],
+            ..Default::default()
+        };
+        let short_snap = StructureSnapshot {
+            name: "bad".into(),
+            size: [255, 255, 255],
+            blocks: vec![1, 2, 3],
+        };
+        let mut calls = 0usize;
+        assert_eq!(sb.load_region(&short_snap, |_, _, _, _| calls += 1), 3);
+        assert_eq!(calls, 1); // dx=0 fits at i32::MAX, dx=1/2 overflow and skip cleanly
+    }
 }

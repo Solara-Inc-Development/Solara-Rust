@@ -571,10 +571,18 @@ static SHAPED_RECIPES: &[ShapedPattern] = &[
 /// Evaluates `2x2` or `3x3` crafting grid contents against shaped & shapeless Survival recipes,
 /// including `minecraft:crafting_imbue` Tipped Arrows (`8 arrow + 1 lingering_potion`).
 pub fn match_crafting_grid(grid_side: usize, grid: &[ItemStack]) -> Option<ItemStack> {
-    if grid_side == 3 && grid.len() >= 9 {
+    if grid_side == 0 || grid_side > usize::from(u8::MAX) {
+        return None;
+    }
+    let cell_count = grid_side.checked_mul(grid_side)?;
+    if grid.len() < cell_count {
+        return None;
+    }
+    let active_grid = &grid[..cell_count];
+    if grid_side == 3 {
         let mut arrow_cnt = 0usize;
         let mut lingering = None;
-        for &st in &grid[..9] {
+        for &st in active_grid {
             if st.is_empty() {
                 continue;
             }
@@ -599,17 +607,14 @@ pub fn match_crafting_grid(grid_side: usize, grid: &[ItemStack]) -> Option<ItemS
         }
     }
     if let Some(dp) = crate::datapack::active_datapack()
-        && let Some(res) = dp.match_crafting_grid(grid, grid_side as u8, grid_side as u8)
+        && let Some(res) = dp.match_crafting_grid(active_grid, grid_side as u8, grid_side as u8)
     {
         return Some(res);
-    }
-    if grid_side == 0 || grid.len() < grid_side * grid_side {
-        return None;
     }
 
     // 1. Shapeless recipes
     let mut non_empty = Vec::new();
-    for &st in &grid[..grid_side * grid_side] {
+    for &st in active_grid {
         if !st.is_empty() {
             non_empty.push(st.item_id);
         }
@@ -634,7 +639,7 @@ pub fn match_crafting_grid(grid_side: usize, grid: &[ItemStack]) -> Option<ItemS
     let mut max_y = 0usize;
     for y in 0..grid_side {
         for x in 0..grid_side {
-            if !grid[y * grid_side + x].is_empty() {
+            if !active_grid[y * grid_side + x].is_empty() {
                 min_x = min_x.min(x);
                 max_x = max_x.max(x);
                 min_y = min_y.min(y);
@@ -647,21 +652,27 @@ pub fn match_crafting_grid(grid_side: usize, grid: &[ItemStack]) -> Option<ItemS
 
     for pat in SHAPED_RECIPES {
         if pat.w == bw && pat.h == bh {
-            let mut matched = true;
+            let mut normal_ok = true;
+            let mut mirror_ok = true;
             for py in 0..bh {
                 for px in 0..bw {
-                    let actual = grid[(min_y + py) * grid_side + (min_x + px)].item_id;
-                    let expected = pat.cells[py * pat.w + px];
-                    if actual != expected {
-                        matched = false;
+                    let st = active_grid[(min_y + py) * grid_side + (min_x + px)];
+                    let actual = if st.is_empty() { 0 } else { st.item_id };
+                    if actual != pat.cells[py * pat.w + px] {
+                        normal_ok = false;
+                    }
+                    if actual != pat.cells[py * pat.w + (pat.w - 1 - px)] {
+                        mirror_ok = false;
+                    }
+                    if !normal_ok && !mirror_ok {
                         break;
                     }
                 }
-                if !matched {
+                if !normal_ok && !mirror_ok {
                     break;
                 }
             }
-            if matched {
+            if normal_ok || mirror_ok {
                 return Some(pat.output);
             }
         }
@@ -699,6 +710,61 @@ impl<'a> WindowSlotView<'a> {
 
     pub fn is_craft_output(&self, slot: usize) -> bool {
         matches!(self.menu, MenuKind::Player | MenuKind::Crafting) && slot == 0
+    }
+
+    fn is_output_slot(&self, slot: usize) -> bool {
+        self.is_craft_output(slot)
+            || (self.menu == MenuKind::Stonecutter && slot == 1)
+            || (matches!(self.menu, MenuKind::Smithing | MenuKind::Loom) && slot == 3)
+            || (matches!(
+                self.menu,
+                MenuKind::Anvil
+                    | MenuKind::Grindstone
+                    | MenuKind::Furnace
+                    | MenuKind::Smoker
+                    | MenuKind::BlastFurnace
+                    | MenuKind::Merchant
+                    | MenuKind::Cartography
+            ) && slot == 2)
+    }
+
+    fn is_single_item_slot(&self, slot: usize) -> bool {
+        (matches!(self.menu, MenuKind::Enchantment | MenuKind::Beacon) && slot == 0)
+            || (self.menu == MenuKind::BrewingStand && (0..=2).contains(&slot))
+    }
+
+    fn can_fit_all(&self, stack: ItemStack, range: std::ops::Range<usize>) -> bool {
+        if stack.is_empty() {
+            return true;
+        }
+        let max_s = stack.max_stack_size();
+        let mut remaining = u32::from(stack.count);
+        if max_s > 1 {
+            for idx in range.clone() {
+                let cur = self.get_slot(idx);
+                if can_stack_together(cur, stack) && cur.count < max_s {
+                    remaining =
+                        remaining.saturating_sub(u32::from(max_s.saturating_sub(cur.count)));
+                    if remaining == 0 {
+                        return true;
+                    }
+                }
+            }
+        }
+        for idx in range {
+            if self.get_slot(idx).is_empty() && self.can_place_in_slot(idx, stack) {
+                let cap = if self.is_single_item_slot(idx) {
+                    1
+                } else {
+                    u32::from(max_s)
+                };
+                remaining = remaining.saturating_sub(cap);
+                if remaining == 0 {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     pub fn get_slot(&self, slot: usize) -> ItemStack {
@@ -988,7 +1054,7 @@ impl<'a> WindowSlotView<'a> {
         let count = self.crafting_side() * self.crafting_side();
         for st in &mut self.craft_grid[..count] {
             if !st.is_empty() {
-                st.count -= 1;
+                st.count = st.count.saturating_sub(1);
                 if st.count == 0 {
                     *st = ItemStack::EMPTY;
                 }
@@ -997,21 +1063,28 @@ impl<'a> WindowSlotView<'a> {
     }
 
     fn can_place_in_slot(&self, slot: usize, stack: ItemStack) -> bool {
-        if self.is_craft_output(slot) {
+        if self.is_output_slot(slot) {
             return false;
         }
         if self.menu == MenuKind::Player && (5..=8).contains(&slot) {
+            if stack.is_empty() {
+                return true;
+            }
             let expected_armor_idx = 8 - slot;
             return stack
                 .armor_slot_and_defense()
                 .is_some_and(|(a_idx, _)| a_idx == expected_armor_idx);
         }
+        if self.menu == MenuKind::ShulkerBox
+            && slot < 27
+            && !stack.is_empty()
+            && solara_data::is_shulker_box_item(stack.item_id)
+        {
+            return false;
+        }
         if self.menu == MenuKind::Beacon && slot == 0 && !stack.is_empty() {
             return solara_data::is_beacon_payment_item(stack.item_id)
                 && (stack.count == 1 || self.get_slot(0).is_empty());
-        }
-        if self.menu == MenuKind::Smithing && slot == 3 {
-            return false;
         }
         if self.menu == MenuKind::Enchantment && slot == 1 && !stack.is_empty() {
             return stack.item_id == item_id::LAPIS_LAZULI;
@@ -1030,14 +1103,7 @@ impl<'a> WindowSlotView<'a> {
                 _ => true,
             };
         }
-        !(matches!(
-            self.menu,
-            MenuKind::Anvil
-                | MenuKind::Grindstone
-                | MenuKind::Furnace
-                | MenuKind::Smoker
-                | MenuKind::BlastFurnace
-        ) && slot == 2)
+        true
     }
 
     fn move_into_range(
@@ -1053,11 +1119,11 @@ impl<'a> WindowSlotView<'a> {
             for idx in range.clone() {
                 let cur = self.get_slot(idx);
                 if can_stack_together(cur, stack) && cur.count < max_s {
-                    let take = (max_s - cur.count).min(stack.count);
+                    let take = max_s.saturating_sub(cur.count).min(stack.count);
                     let mut next = cur;
-                    next.count += take;
+                    next.count = next.count.saturating_add(take);
                     self.set_slot(idx, next);
-                    stack.count -= take;
+                    stack.count = stack.count.saturating_sub(take);
                     if stack.count == 0 {
                         return ItemStack::EMPTY;
                     }
@@ -1066,16 +1132,13 @@ impl<'a> WindowSlotView<'a> {
         }
         for idx in range {
             if self.get_slot(idx).is_empty() && self.can_place_in_slot(idx, stack) {
-                let take = if (self.menu == MenuKind::Enchantment && idx == 0)
-                    || (self.menu == MenuKind::Beacon && idx == 0)
-                    || (self.menu == MenuKind::BrewingStand && (0..=2).contains(&idx))
-                {
+                let take = if self.is_single_item_slot(idx) {
                     1
                 } else {
                     max_s.min(stack.count)
                 };
                 self.set_slot(idx, stack.with_count(take));
-                stack.count -= take;
+                stack.count = stack.count.saturating_sub(take);
                 if stack.count == 0 {
                     return ItemStack::EMPTY;
                 }
@@ -1115,27 +1178,46 @@ impl<'a> WindowSlotView<'a> {
                         }
                     }
                     2 => {
-                        if !self.carried.is_empty() && !self.drag_slots.is_empty() {
+                        if !self.carried.is_empty()
+                            && !self.drag_slots.is_empty()
+                            && (*self.drag_button == 0 || *self.drag_button == 1)
+                        {
                             let mut rem = *self.carried;
+                            if *self.drag_button == 0
+                                && usize::from(rem.count) < self.drag_slots.len()
+                            {
+                                self.drag_slots.clear();
+                                return drops;
+                            }
                             let per_slot = if *self.drag_button == 1 {
                                 1u8
                             } else {
-                                (rem.count / (self.drag_slots.len() as u8)).max(1)
+                                (usize::from(rem.count) / self.drag_slots.len()).max(1) as u8
                             };
                             let slots = self.drag_slots.clone();
                             for s in slots {
                                 if rem.is_empty() {
                                     break;
                                 }
+                                if !self.can_place_in_slot(s, rem) {
+                                    continue;
+                                }
                                 let cur = self.get_slot(s);
                                 if cur.is_empty() || can_stack_together(cur, rem) {
-                                    let max_s = rem.max_stack_size();
+                                    let max_s = if self.is_single_item_slot(s) {
+                                        1
+                                    } else {
+                                        rem.max_stack_size()
+                                    };
                                     let cur_cnt = cur.count;
                                     let add =
                                         per_slot.min(max_s.saturating_sub(cur_cnt)).min(rem.count);
                                     if add > 0 {
-                                        self.set_slot(s, rem.with_count(cur_cnt + add));
-                                        rem.count -= add;
+                                        self.set_slot(
+                                            s,
+                                            rem.with_count(cur_cnt.saturating_add(add)),
+                                        );
+                                        rem.count = rem.count.saturating_sub(add);
                                     }
                                 }
                             }
@@ -1159,7 +1241,7 @@ impl<'a> WindowSlotView<'a> {
                             *self.carried = ItemStack::EMPTY;
                         } else if button_num == 1 {
                             drops.push(self.carried.with_count(1));
-                            self.carried.count -= 1;
+                            self.carried.count = self.carried.count.saturating_sub(1);
                             if self.carried.count == 0 {
                                 *self.carried = ItemStack::EMPTY;
                             }
@@ -1179,7 +1261,11 @@ impl<'a> WindowSlotView<'a> {
                             *self.carried = out;
                             self.consume_one_craft_input();
                         } else if can_stack_together(*self.carried, out)
-                            && self.carried.count + out.count <= out.max_stack_size()
+                            && self
+                                .carried
+                                .count
+                                .checked_add(out.count)
+                                .is_some_and(|sum| sum <= out.max_stack_size())
                         {
                             self.carried.count += out.count;
                             self.consume_one_craft_input();
@@ -1195,23 +1281,24 @@ impl<'a> WindowSlotView<'a> {
                         self.set_slot(s, ItemStack::EMPTY);
                     } else if self.can_place_in_slot(s, *self.carried) {
                         if cur.is_empty() {
-                            if self.menu == MenuKind::Enchantment
-                                && s == 0
-                                && self.carried.count > 1
-                            {
+                            if self.is_single_item_slot(s) && self.carried.count > 1 {
                                 self.set_slot(s, self.carried.with_count(1));
-                                self.carried.count -= 1;
+                                self.carried.count = self.carried.count.saturating_sub(1);
                             } else {
                                 self.set_slot(s, *self.carried);
                                 *self.carried = ItemStack::EMPTY;
                             }
                         } else if can_stack_together(cur, *self.carried) {
-                            let max_s = cur.max_stack_size();
-                            let move_cnt = (max_s - cur.count).min(self.carried.count);
+                            let max_s = if self.is_single_item_slot(s) {
+                                1
+                            } else {
+                                cur.max_stack_size()
+                            };
+                            let move_cnt = max_s.saturating_sub(cur.count).min(self.carried.count);
                             let mut next = cur;
-                            next.count += move_cnt;
+                            next.count = next.count.saturating_add(move_cnt);
                             self.set_slot(s, next);
-                            self.carried.count -= move_cnt;
+                            self.carried.count = self.carried.count.saturating_sub(move_cnt);
                             if self.carried.count == 0 {
                                 *self.carried = ItemStack::EMPTY;
                             }
@@ -1224,7 +1311,7 @@ impl<'a> WindowSlotView<'a> {
                     if self.carried.is_empty() {
                         if !cur.is_empty() {
                             let take = cur.count.div_ceil(2);
-                            let left = cur.count - take;
+                            let left = cur.count.saturating_sub(take);
                             *self.carried = cur.with_count(take);
                             self.set_slot(
                                 s,
@@ -1238,17 +1325,18 @@ impl<'a> WindowSlotView<'a> {
                     } else if self.can_place_in_slot(s, *self.carried) {
                         if cur.is_empty() {
                             self.set_slot(s, self.carried.with_count(1));
-                            self.carried.count -= 1;
+                            self.carried.count = self.carried.count.saturating_sub(1);
                             if self.carried.count == 0 {
                                 *self.carried = ItemStack::EMPTY;
                             }
                         } else if can_stack_together(cur, *self.carried)
+                            && !self.is_single_item_slot(s)
                             && cur.count < cur.max_stack_size()
                         {
                             let mut next = cur;
-                            next.count += 1;
+                            next.count = next.count.saturating_add(1);
                             self.set_slot(s, next);
-                            self.carried.count -= 1;
+                            self.carried.count = self.carried.count.saturating_sub(1);
                             if self.carried.count == 0 {
                                 *self.carried = ItemStack::EMPTY;
                             }
@@ -1270,13 +1358,10 @@ impl<'a> WindowSlotView<'a> {
                 if self.is_craft_output(s) {
                     for _ in 0..64 {
                         let out = self.get_slot(s);
-                        if out.is_empty() {
+                        if out.is_empty() || !self.can_fit_all(out, main_start..hot_end) {
                             break;
                         }
-                        let rem = self.move_into_range(out, main_start..hot_end);
-                        if rem.count == out.count {
-                            break;
-                        }
+                        let _ = self.move_into_range(out, main_start..hot_end);
                         self.consume_one_craft_input();
                     }
                     return drops;
@@ -1313,10 +1398,36 @@ impl<'a> WindowSlotView<'a> {
                         | MenuKind::Hopper
                 ) {
                     self.move_into_range(cur, 0..cont_n)
-                } else if self.menu == MenuKind::Beacon {
+                } else if matches!(
+                    self.menu,
+                    MenuKind::Beacon | MenuKind::Lectern | MenuKind::Stonecutter
+                ) {
                     self.move_into_range(cur, 0..1)
-                } else if self.menu == MenuKind::Smithing {
+                } else if self.menu == MenuKind::Enchantment {
+                    if cur.item_id == item_id::LAPIS_LAZULI {
+                        self.move_into_range(cur, 1..2)
+                    } else {
+                        self.move_into_range(cur, 0..1)
+                    }
+                } else if self.menu == MenuKind::Smithing || self.menu == MenuKind::Loom {
                     self.move_into_range(cur, 0..3)
+                } else if matches!(
+                    self.menu,
+                    MenuKind::Furnace | MenuKind::Smoker | MenuKind::BlastFurnace
+                ) {
+                    if matches!(
+                        cur.item_id,
+                        item_id::COAL
+                            | item_id::CHARCOAL
+                            | item_id::COAL_BLOCK
+                            | item_id::BLAZE_ROD
+                            | item_id::LAVA_BUCKET
+                            | item_id::DRIED_KELP_BLOCK
+                    ) {
+                        self.move_into_range(cur, 1..2)
+                    } else {
+                        self.move_into_range(cur, 0..2)
+                    }
                 } else if self.menu == MenuKind::BrewingStand {
                     if crate::brewing::is_brewing_fuel(cur.item_id) {
                         let rem = self.move_into_range(cur, 4..5);
@@ -1353,11 +1464,13 @@ impl<'a> WindowSlotView<'a> {
                 };
                 if let Some(t) = target_slot
                     && t < total
-                    && !self.is_craft_output(s)
+                    && !self.is_output_slot(s)
                 {
                     let a = self.get_slot(s);
                     let b = self.get_slot(t);
-                    if self.can_place_in_slot(s, b) && self.can_place_in_slot(t, a) {
+                    let single_ok = (!self.is_single_item_slot(s) || b.count <= 1)
+                        && (!self.is_single_item_slot(t) || a.count <= 1);
+                    if single_ok && self.can_place_in_slot(s, b) && self.can_place_in_slot(t, a) {
                         self.set_slot(s, b);
                         self.set_slot(t, a);
                     }
@@ -1383,7 +1496,7 @@ impl<'a> WindowSlotView<'a> {
                         self.set_slot(s, ItemStack::EMPTY);
                     } else {
                         drops.push(cur.with_count(1));
-                        let rem = cur.count - 1;
+                        let rem = cur.count.saturating_sub(1);
                         self.set_slot(
                             s,
                             if rem == 0 {
@@ -1402,14 +1515,14 @@ impl<'a> WindowSlotView<'a> {
                         if self.carried.count >= max_s {
                             break;
                         }
-                        if self.is_craft_output(idx) {
+                        if self.is_output_slot(idx) {
                             continue;
                         }
                         let cur = self.get_slot(idx);
                         if can_stack_together(cur, *self.carried) {
-                            let take = (max_s - self.carried.count).min(cur.count);
-                            self.carried.count += take;
-                            let left = cur.count - take;
+                            let take = max_s.saturating_sub(self.carried.count).min(cur.count);
+                            self.carried.count = self.carried.count.saturating_add(take);
+                            let left = cur.count.saturating_sub(take);
                             self.set_slot(
                                 idx,
                                 if left == 0 {
