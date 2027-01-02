@@ -46,10 +46,12 @@ fn value_noise_2d(seed: u64, x: f64, z: f64) -> f64 {
     let zi = z.floor() as i32;
     let xf = fade(x - xi as f64);
     let zf = fade(z - zi as f64);
+    let xi1 = xi.wrapping_add(1);
+    let zi1 = zi.wrapping_add(1);
     let v00 = hash3(seed, xi, 0, zi);
-    let v10 = hash3(seed, xi + 1, 0, zi);
-    let v01 = hash3(seed, xi, 0, zi + 1);
-    let v11 = hash3(seed, xi + 1, 0, zi + 1);
+    let v10 = hash3(seed, xi1, 0, zi);
+    let v01 = hash3(seed, xi, 0, zi1);
+    let v11 = hash3(seed, xi1, 0, zi1);
     lerp(lerp(v00, v10, xf), lerp(v01, v11, xf), zf)
 }
 
@@ -63,6 +65,9 @@ fn fbm_2d(seed: u64, mut x: f64, mut z: f64, octaves: usize) -> f64 {
         x *= 2.02;
         z *= 2.02;
         amp *= 0.5;
+    }
+    if norm == 0.0 {
+        return 0.0;
     }
     sum / norm
 }

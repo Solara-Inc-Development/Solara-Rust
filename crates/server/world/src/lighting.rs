@@ -36,10 +36,20 @@ pub struct ChunkLighting {
 
 impl ChunkLighting {
     pub fn get_sky(&self, x: usize, world_y: i32, z: usize) -> u8 {
-        let ry = (world_y - self.min_y) as usize;
+        if x >= 16 || z >= 16 {
+            return 0;
+        }
+        let rel = i64::from(world_y) - i64::from(self.min_y);
+        if rel < 0 {
+            return 0;
+        }
+        let ry = rel as usize;
         let sec = ry / 16;
+        let Some(section) = self.sky_sections.get(sec) else {
+            return 0;
+        };
         let idx = ((ry % 16) << 8) | (z << 4) | x;
-        let byte = self.sky_sections[sec][idx >> 1];
+        let byte = section[idx >> 1];
         if (idx & 1) == 0 {
             byte & 0x0F
         } else {
@@ -48,10 +58,20 @@ impl ChunkLighting {
     }
 
     pub fn get_block(&self, x: usize, world_y: i32, z: usize) -> u8 {
-        let ry = (world_y - self.min_y) as usize;
+        if x >= 16 || z >= 16 {
+            return 0;
+        }
+        let rel = i64::from(world_y) - i64::from(self.min_y);
+        if rel < 0 {
+            return 0;
+        }
+        let ry = rel as usize;
         let sec = ry / 16;
+        let Some(section) = self.block_sections.get(sec) else {
+            return 0;
+        };
         let idx = ((ry % 16) << 8) | (z << 4) | x;
-        let byte = self.block_sections[sec][idx >> 1];
+        let byte = section[idx >> 1];
         if (idx & 1) == 0 {
             byte & 0x0F
         } else {
@@ -185,7 +205,11 @@ fn compute_block_emission_slow(state_id: u32) -> u8 {
 }
 
 fn bfs_propagate(chunk: &WorldChunk, sections: &mut [[u8; 2048]], queue: &mut Vec<u32>) {
-    let world_height = (chunk.sections.len() * 16) as isize;
+    // `pack_light_node` stores `ry` in 10 bits (`0..=1023`).
+    let world_height = (chunk.sections.len() * 16).min(1024) as isize;
+    if world_height == 0 {
+        return;
+    }
     let lut = block_light_lut();
     const DIRS: [(isize, isize, isize); 6] = [
         (-1, 0, 0),
@@ -240,7 +264,7 @@ pub fn compute_chunk_lighting(chunk: &WorldChunk) -> ChunkLighting {
     let mut block_sections = vec![[0u8; SECTION_VOLUME / 2]; sec_count];
 
     with_lighting_scratch(|scratch| {
-        if chunk.has_skylight {
+        if chunk.has_skylight && sec_count > 0 {
             // Highest non-empty section optimization: everything above `top_non_empty` is pure 15 sky light!
             let top_non_empty = chunk
                 .sections
@@ -252,7 +276,7 @@ pub fn compute_chunk_lighting(chunk: &WorldChunk) -> ChunkLighting {
                 sec.fill(0xFF);
             }
 
-            let max_scan_ry = ((top_non_empty + 1) * 16).min(world_height) - 1;
+            let max_scan_ry = ((top_non_empty + 1) * 16).min(world_height).min(1024) - 1;
 
             for z in 0..16 {
                 for x in 0..16 {
@@ -341,5 +365,15 @@ mod tests {
         // Emissive glowstone at (8, -58, 8) = 15, neighbor (9, -58, 8) = 14
         assert_eq!(light.get_block(8, -58, 8), 15);
         assert_eq!(light.get_block(9, -58, 8), 14);
+    }
+
+    #[test]
+    fn lighting_getters_clamp_oob_and_handle_empty_chunks() {
+        let empty = WorldChunk::new_empty_with_bounds(ChunkPos { x: 0, z: 0 }, 0, 0, true);
+        let light = compute_chunk_lighting(&empty);
+        assert_eq!(light.get_sky(0, -100, 0), 0);
+        assert_eq!(light.get_sky(16, 0, 0), 0);
+        assert_eq!(light.get_block(0, i32::MIN, 0), 0);
+        assert_eq!(light.get_block(0, i32::MAX, 16), 0);
     }
 }

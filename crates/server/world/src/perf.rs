@@ -304,8 +304,18 @@ pub fn value_noise_2d_x4(seed: u64, x: [f64; 4], z: [f64; 4]) -> [f64; 4] {
     }
     let xf = fade_x4(xf_raw);
     let zf = fade_x4(zf_raw);
-    let xi1 = [xi[0] + 1, xi[1] + 1, xi[2] + 1, xi[3] + 1];
-    let zi1 = [zi[0] + 1, zi[1] + 1, zi[2] + 1, zi[3] + 1];
+    let xi1 = [
+        xi[0].wrapping_add(1),
+        xi[1].wrapping_add(1),
+        xi[2].wrapping_add(1),
+        xi[3].wrapping_add(1),
+    ];
+    let zi1 = [
+        zi[0].wrapping_add(1),
+        zi[1].wrapping_add(1),
+        zi[2].wrapping_add(1),
+        zi[3].wrapping_add(1),
+    ];
     let y0 = [0i32; 4];
 
     let v00 = hash3_x4(seed, xi, y0, zi);
@@ -339,9 +349,24 @@ pub fn value_noise_3d_x4(seed: u64, x: [f64; 4], y: [f64; 4], z: [f64; 4]) -> [f
     let xf = fade_x4(xf_raw);
     let yf = fade_x4(yf_raw);
     let zf = fade_x4(zf_raw);
-    let xi1 = [xi[0] + 1, xi[1] + 1, xi[2] + 1, xi[3] + 1];
-    let yi1 = [yi[0] + 1, yi[1] + 1, yi[2] + 1, yi[3] + 1];
-    let zi1 = [zi[0] + 1, zi[1] + 1, zi[2] + 1, zi[3] + 1];
+    let xi1 = [
+        xi[0].wrapping_add(1),
+        xi[1].wrapping_add(1),
+        xi[2].wrapping_add(1),
+        xi[3].wrapping_add(1),
+    ];
+    let yi1 = [
+        yi[0].wrapping_add(1),
+        yi[1].wrapping_add(1),
+        yi[2].wrapping_add(1),
+        yi[3].wrapping_add(1),
+    ];
+    let zi1 = [
+        zi[0].wrapping_add(1),
+        zi[1].wrapping_add(1),
+        zi[2].wrapping_add(1),
+        zi[3].wrapping_add(1),
+    ];
 
     let c000 = hash3_x4(seed, xi, yi, zi);
     let c100 = hash3_x4(seed, xi1, yi, zi);
@@ -375,6 +400,9 @@ pub fn fbm_2d_x4(seed: u64, mut x: [f64; 4], mut z: [f64; 4], octaves: usize) ->
         }
         norm += amp;
         amp *= 0.5;
+    }
+    if norm == 0.0 {
+        return [0.0; 4];
     }
     let inv = 1.0 / norm;
     [sum[0] * inv, sum[1] * inv, sum[2] * inv, sum[3] * inv]
@@ -455,5 +483,6 @@ mod tests {
         for v in n3 {
             assert!((-1.0..=1.0).contains(&v));
         }
+        assert_eq!(fbm_2d_x4(1, xs, zs, 0), [0.0; 4]);
     }
 }

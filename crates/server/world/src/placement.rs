@@ -629,7 +629,12 @@ pub fn compute_neighbor_updates(
 
     for &(cx, cy, cz) in changed_positions {
         for (dx, dy, dz) in OFFSETS {
-            let np = (cx + dx, cy + dy, cz + dz);
+            let (Some(nx), Some(ny), Some(nz)) =
+                (cx.checked_add(dx), cy.checked_add(dy), cz.checked_add(dz))
+            else {
+                continue;
+            };
+            let np = (nx, ny, nz);
             if changed_positions.contains(&np) || visited.contains(&np) {
                 continue;
             }
@@ -663,7 +668,11 @@ pub fn paired_chest_positions(
     match ctype {
         "left" => {
             let (dx, dy, dz) = facing.rotate_cw().offset();
-            let other_pos = (pos.0 + dx, pos.1 + dy, pos.2 + dz);
+            let other_pos = (
+                pos.0.checked_add(dx)?,
+                pos.1.checked_add(dy)?,
+                pos.2.checked_add(dz)?,
+            );
             let other = get_block(other_pos.0, other_pos.1, other_pos.2);
             if bare_block_name(other) == bare
                 && state_property(other, "facing") == Some(facing.as_str())
@@ -676,7 +685,11 @@ pub fn paired_chest_positions(
         }
         "right" => {
             let (dx, dy, dz) = facing.rotate_ccw().offset();
-            let other_pos = (pos.0 + dx, pos.1 + dy, pos.2 + dz);
+            let other_pos = (
+                pos.0.checked_add(dx)?,
+                pos.1.checked_add(dy)?,
+                pos.2.checked_add(dz)?,
+            );
             let other = get_block(other_pos.0, other_pos.1, other_pos.2);
             if bare_block_name(other) == bare
                 && state_property(other, "facing") == Some(facing.as_str())
@@ -704,9 +717,9 @@ pub fn structural_break_followup(
     if is_door_name(bare) {
         let half = state_property(broken_state, "half")?;
         let other_pos = if half == "lower" {
-            (pos.0, pos.1 + 1, pos.2)
+            (pos.0, pos.1.checked_add(1)?, pos.2)
         } else {
-            (pos.0, pos.1 - 1, pos.2)
+            (pos.0, pos.1.checked_sub(1)?, pos.2)
         };
         let other = get_block(other_pos.0, other_pos.1, other_pos.2);
         if bare_block_name(other) == bare {
@@ -721,7 +734,11 @@ pub fn structural_break_followup(
             facing.opposite()
         };
         let (dx, dy, dz) = dir.offset();
-        let other_pos = (pos.0 + dx, pos.1 + dy, pos.2 + dz);
+        let other_pos = (
+            pos.0.checked_add(dx)?,
+            pos.1.checked_add(dy)?,
+            pos.2.checked_add(dz)?,
+        );
         let other = get_block(other_pos.0, other_pos.1, other_pos.2);
         if bare_block_name(other) == bare {
             return Some((other_pos, default_state::AIR));
@@ -826,9 +843,9 @@ pub fn resolve_block_placement(
         req.clicked_pos
     } else {
         (
-            req.clicked_pos.0 + fdx,
-            req.clicked_pos.1 + fdy,
-            req.clicked_pos.2 + fdz,
+            req.clicked_pos.0.checked_add(fdx)?,
+            req.clicked_pos.1.checked_add(fdy)?,
+            req.clicked_pos.2.checked_add(fdz)?,
         )
     };
     if !(-64..320).contains(&target_pos.1) {
@@ -1005,7 +1022,11 @@ pub fn resolve_block_placement(
     // 5. 2-Block Beds (`*_bed`)
     if is_bed_name(bare_item) {
         let (hdx, hdy, hdz) = player_facing.offset();
-        let head_pos = (target_pos.0 + hdx, target_pos.1 + hdy, target_pos.2 + hdz);
+        let head_pos = (
+            target_pos.0.checked_add(hdx)?,
+            target_pos.1.checked_add(hdy)?,
+            target_pos.2.checked_add(hdz)?,
+        );
         if !is_replaceable_state(get_block(head_pos.0, head_pos.1, head_pos.2)) {
             return None;
         }
@@ -1471,6 +1492,34 @@ mod tests {
         assert!(
             pair.is_some(),
             "adjacent chests must pair into double chest"
+        );
+    }
+
+    #[test]
+    fn placement_does_not_overflow_at_i32_extremes() {
+        assert!(
+            resolve_block_placement(
+                PlacementRequest {
+                    item_key: "minecraft:stone",
+                    clicked_pos: (i32::MAX, 10, i32::MIN),
+                    face_direction: 5, // +X overflows
+                    cursor: [0.5, 0.5, 0.5],
+                    player_yaw_deg: 0.0,
+                    player_pitch_deg: 0.0,
+                    sneaking: false,
+                },
+                &|_, _, _| default_state::AIR,
+            )
+            .is_none()
+        );
+        assert!(
+            paired_chest_positions(
+                (i32::MAX, 10, 0),
+                generated_blocks::parse_block_state_spec("minecraft:chest[facing=north,type=left]")
+                    .unwrap(),
+                &|_, _, _| default_state::AIR,
+            )
+            .is_none()
         );
     }
 }

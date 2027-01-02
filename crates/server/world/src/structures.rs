@@ -1177,7 +1177,7 @@ pub fn place_ocean_ruin(chunk: &mut WorldChunk, floor_y: i32) {
 pub fn place_buried_treasure(chunk: &mut WorldChunk, floor_y: i32) {
     let sand = generated_blocks::default_state::SAND;
     let chest = block_or("minecraft:chest", sand);
-    let y = floor_y - 2;
+    let y = floor_y.saturating_sub(2);
     chunk.set_world_block(7, y, 7, chest);
     chunk.set_world_block(7, y + 1, 7, sand);
 }
@@ -1306,10 +1306,9 @@ pub fn place_trial_chambers(chunk: &mut WorldChunk, base_y: i32, _seed: u64) {
     let copper_block = block_or("minecraft:copper_block", tuff_bricks);
     let chiseled_copper = block_or("minecraft:chiseled_copper", copper_block);
     let copper_grate = block_or("minecraft:copper_grate", copper_block);
-    let copper_bulb = block_or(
-        "minecraft:copper_bulb[lit=true,powered=false]",
-        copper_block,
-    );
+    let copper_bulb =
+        generated_blocks::parse_block_state_spec("minecraft:copper_bulb[lit=true,powered=false]")
+            .unwrap_or(copper_block);
     let trial_spawner =
         crate::trial_chamber::TrialSpawnerState::WaitingForPlayers.block_state_id(false);
     let ominous_spawner =
@@ -1375,4 +1374,18 @@ pub fn place_trial_chambers(chunk: &mut WorldChunk, base_y: i32, _seed: u64) {
     chunk.set_world_block(11, base_y + 7, 4, copper_bulb);
     chunk.set_world_block(4, base_y + 7, 11, copper_bulb);
     chunk.set_world_block(11, base_y + 7, 11, copper_bulb);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trial_chambers_places_lit_copper_bulb() {
+        let mut chunk = WorldChunk::new_empty(ChunkPos { x: 10, z: 10 });
+        place_trial_chambers(&mut chunk, -32, 42);
+        let bulb = chunk.get_world_block(4, -25, 4);
+        assert_eq!(crate::placement::bare_block_name(bulb), "copper_bulb");
+        assert_eq!(generated_blocks::state_property(bulb, "lit"), Some("true"));
+    }
 }

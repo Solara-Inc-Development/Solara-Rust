@@ -54,7 +54,19 @@ pub fn block_hardness(state_id: u32) -> Option<f32> {
     let short = name.strip_prefix("minecraft:").unwrap_or(name);
     match short {
         "air" | "cave_air" | "void_air" | "water" | "lava" => None,
-        "bedrock" | "barrier" | "end_portal_frame" | "command_block" | "structure_block" => None,
+        "bedrock"
+        | "barrier"
+        | "end_portal"
+        | "end_gateway"
+        | "nether_portal"
+        | "end_portal_frame"
+        | "command_block"
+        | "chain_command_block"
+        | "repeating_command_block"
+        | "structure_block"
+        | "jigsaw"
+        | "moving_piston"
+        | "bubble_column" => None,
         "torch" | "wall_torch" | "short_grass" | "tall_grass" | "dandelion" | "poppy"
         | "sugar_cane" | "dead_bush" | "fire" | "wheat" | "carrots" | "potatoes" | "beetroots" => {
             Some(0.0)
@@ -196,7 +208,11 @@ pub fn mining_progress_per_tick_enchanted(
     let spec = block_harvest_spec(state_id);
     let mut speed = if spec.preferred_tool != HarvestTool::None && held_tool == spec.preferred_tool
     {
-        let mut s = tool_speed.max(1.0);
+        let mut s = if tool_speed.is_finite() {
+            tool_speed.max(1.0)
+        } else {
+            1.0
+        };
         if efficiency_level > 0 {
             let e = f32::from(efficiency_level);
             s += e * e + 1.0;
@@ -253,7 +269,9 @@ pub fn expected_break_ticks_enchanted(
         on_ground,
         in_water,
     )?;
-    if inc >= 1.0 {
+    if !inc.is_finite() || inc <= 0.0 {
+        None
+    } else if inc >= 1.0 {
         Some(0)
     } else {
         Some((1.0 / inc).ceil() as u32)
@@ -263,7 +281,7 @@ pub fn expected_break_ticks_enchanted(
 /// Converts normalized mining progress (`0.0..1.0`) into Vanilla crack stage `0..=9`.
 #[inline]
 pub fn crack_stage_from_progress(progress: f32) -> Option<u8> {
-    if progress <= 0.0 || progress >= 1.0 {
+    if !progress.is_finite() || progress <= 0.0 || progress >= 1.0 {
         None
     } else {
         Some(((progress * 10.0).floor() as u8).min(9))
@@ -327,5 +345,29 @@ mod tests {
         .unwrap();
         assert_eq!(iron_ticks, 15); // 3.0 * 30 / 6.0 = 15 ticks (0.75s)
         assert_eq!(hand_ticks, 300); // 3.0 * 100 / 1.0 = 300 ticks (15.0s)
+    }
+
+    #[test]
+    fn mining_handles_non_finite_values_and_unbreakable_portals() {
+        assert_eq!(crack_stage_from_progress(f32::NAN), None);
+        assert_eq!(crack_stage_from_progress(f32::INFINITY), None);
+        assert_eq!(
+            block_hardness(
+                generated_blocks::default_state_by_name("minecraft:end_portal").unwrap()
+            ),
+            None
+        );
+        let stone = generated_blocks::default_state::STONE;
+        assert!(
+            expected_break_ticks(
+                stone,
+                HarvestTool::Pickaxe,
+                HarvestTier::Iron,
+                f32::NAN,
+                true,
+                false
+            )
+            .is_some()
+        );
     }
 }

@@ -117,9 +117,18 @@ pub fn farmland_with_moisture(moisture: u8) -> Option<u32> {
 pub fn has_nearby_water(pos: (i32, i32, i32), get_block: impl Fn(i32, i32, i32) -> u32) -> bool {
     let (x, y, z) = pos;
     for dy in 0..=1 {
+        let Some(wy) = y.checked_add(dy) else {
+            continue;
+        };
         for dz in -4..=4 {
+            let Some(wz) = z.checked_add(dz) else {
+                continue;
+            };
             for dx in -4..=4 {
-                if is_water_or_waterlogged(get_block(x + dx, y + dy, z + dz)) {
+                let Some(wx) = x.checked_add(dx) else {
+                    continue;
+                };
+                if is_water_or_waterlogged(get_block(wx, wy, wz)) {
                     return true;
                 }
             }
@@ -143,7 +152,8 @@ pub fn try_till_with_hoe(
     if !tillable {
         return None;
     }
-    if !is_air_state(get_block(x, y + 1, z)) {
+    let above_y = y.checked_add(1)?;
+    if !is_air_state(get_block(x, above_y, z)) {
         return None;
     }
     let moisture = if has_nearby_water(clicked_pos, &get_block) {
@@ -169,8 +179,10 @@ pub fn try_plant_crop(
     if !is_farmland_state(get_block(x, y, z)) {
         return None;
     }
-    let plant_pos = (x, y + 1, z);
-    if plant_pos.1 >= 320 || !is_air_state(get_block(plant_pos.0, plant_pos.1, plant_pos.2)) {
+    let plant_pos = (x, y.checked_add(1)?, z);
+    if !(-64..320).contains(&plant_pos.1)
+        || !is_air_state(get_block(plant_pos.0, plant_pos.1, plant_pos.2))
+    {
         return None;
     }
     let state = crop.state_with_age(0)?;
@@ -188,7 +200,7 @@ pub fn apply_bone_meal_to_crop(state_id: u32, rng_seed: u64) -> Option<u32> {
         CropKind::Beetroots => 1,
         _ => 2 + ((rng_seed % 4) as u8), // Vanilla +2..=5
     };
-    crop.state_with_age((age + inc).min(max_age))
+    crop.state_with_age(age.saturating_add(inc).min(max_age))
 }
 
 /// Computes a random-tick update for `farmland` moisture or `crop` growth at `(wx, wy, wz)`.
@@ -210,7 +222,10 @@ pub fn step_farming_random_tick(
             return farmland_with_moisture(m - 1);
         }
         // Dry farmland with no crop on top reverts to dirt
-        let above = get_block(pos.0, pos.1 + 1, pos.2);
+        let Some(above_y) = pos.1.checked_add(1) else {
+            return Some(default_state::DIRT);
+        };
+        let above = get_block(pos.0, above_y, pos.2);
         if inspect_crop_state(above).is_none() {
             return Some(default_state::DIRT);
         }
@@ -222,7 +237,8 @@ pub fn step_farming_random_tick(
         if age >= crop.max_age() {
             return None;
         }
-        let below = get_block(pos.0, pos.1 - 1, pos.2);
+        let below_y = pos.1.checked_sub(1)?;
+        let below = get_block(pos.0, below_y, pos.2);
         let hydrated = farmland_moisture(below).unwrap_or(0) > 0;
         // Hydrated farmland grows ~3x faster than dry farmland
         let chance_mod = if hydrated { 2 } else { 6 };
@@ -243,7 +259,7 @@ pub fn crop_harvest_drops(
     let (crop, age) = inspect_crop_state(state_id)?;
     let mature = age >= crop.max_age();
     let fortune_bonus = if fortune_level > 0 {
-        ((rng_seed % (u64::from(fortune_level) + 2)) as u8).min(fortune_level + 1)
+        ((rng_seed % (u64::from(fortune_level) + 2)) as u8).min(fortune_level.saturating_add(1))
     } else {
         0
     };
@@ -319,9 +335,8 @@ pub fn apply_fortune_ore_count(
     if !affected {
         return base_count;
     }
-    let roll = (rng_seed % (u64::from(fortune_level) + 2)) as i32;
-    let mult = (roll).max(1) as u8;
-    base_count.saturating_mul(mult).min(64)
+    let roll = (rng_seed % (u64::from(fortune_level) + 2)).clamp(1, 64);
+    u64::from(base_count).saturating_mul(roll).min(64) as u8
 }
 
 /// Vanilla XP orb points dropped when mining ores without `Silk Touch`.
@@ -378,5 +393,24 @@ mod tests {
         assert!(drops[1].0 == item_id::WHEAT_SEEDS && drops[1].1 >= 2);
         assert_eq!(ore_mining_xp("minecraft:diamond_ore", false), 5);
         assert_eq!(ore_mining_xp("minecraft:diamond_ore", true), 0);
+    }
+
+    #[test]
+    fn farming_handles_extreme_fortune_and_coordinates() {
+        let mature = CropKind::Wheat.state_with_age(7).unwrap();
+        let drops = crop_harvest_drops(mature, 255, 256).unwrap();
+        assert_eq!(drops[0], (item_id::WHEAT, 1));
+        assert_eq!(
+            apply_fortune_ore_count(1, "minecraft:diamond_ore", 255, 256),
+            64
+        );
+        assert!(!has_nearby_water(
+            (i32::MAX, i32::MAX, i32::MIN),
+            |_, _, _| air_state()
+        ));
+    }
+
+    fn air_state() -> u32 {
+        default_state::AIR
     }
 }

@@ -50,6 +50,9 @@ where
     if actor_sneaking && kind.muffled_by_sneak() {
         return false;
     }
+    if !event_pos.iter().all(|v| v.is_finite()) {
+        return false;
+    }
     if let Some(target_f) = calibrated_freq
         && target_f != kind.frequency()
     {
@@ -60,15 +63,20 @@ where
     let dy = event_pos[1] - (sensor_pos.1 as f64 + 0.5);
     let dz = event_pos[2] - (sensor_pos.2 as f64 + 0.5);
     let dist_sq = dx * dx + dy * dy + dz * dz;
-    if dist_sq > radius * radius {
+    if !dist_sq.is_finite() || dist_sq > radius * radius {
         return false;
     }
-    // Check 4 interior samples for wool occlusion
-    for step in 1..=4 {
-        let t = (step as f64) / 5.0;
+    // Dense interior ray sampling (<= 0.5-block step, capped) so 1-block wool walls never slip through.
+    let dist = dist_sq.sqrt();
+    let steps = (dist * 2.0).ceil().clamp(1.0, 64.0) as usize;
+    for step in 1..steps {
+        let t = (step as f64) / (steps as f64);
         let sx = (sensor_pos.0 as f64 + 0.5 + dx * t).floor() as i32;
         let sy = (sensor_pos.1 as f64 + 0.5 + dy * t).floor() as i32;
         let sz = (sensor_pos.2 as f64 + 0.5 + dz * t).floor() as i32;
+        if (sx, sy, sz) == sensor_pos {
+            continue;
+        }
         if is_wool(sx, sy, sz) {
             return false;
         }
@@ -86,8 +94,11 @@ pub fn sculk_catalyst_spread_positions(
     let mut out = Vec::new();
     for dz in -radius..=radius {
         for dx in -radius..=radius {
-            if dx * dx + dz * dz <= radius * radius + 1 && out.len() < (charge as usize) {
-                out.push((origin.0 + dx, origin.1, origin.2 + dz));
+            if dx * dx + dz * dz <= radius * radius + 1
+                && out.len() < (charge as usize)
+                && let (Some(px), Some(pz)) = (origin.0.checked_add(dx), origin.2.checked_add(dz))
+            {
+                out.push((px, origin.1, pz));
             }
         }
     }
@@ -203,5 +214,28 @@ mod tests {
         assert_eq!(w4.warning_level, 4);
         assert!(w4.spawn_warden);
         assert!(!sculk_catalyst_spread_positions((0, 0, 0), 10).is_empty());
+    }
+
+    #[test]
+    fn sensor_rejects_nan_and_catches_thin_wool_at_calibrated_range() {
+        assert!(!sensor_can_hear(
+            (0, 0, 0),
+            [f64::NAN, 0.5, 0.5],
+            VibrationKind::Explosion,
+            false,
+            None,
+            |_, _, _| false
+        ));
+        // 1-block wool wall at x=5 along a 15-block calibrated vibration ray
+        assert!(!sensor_can_hear(
+            (0, 0, 0),
+            [15.0, 0.5, 0.5],
+            VibrationKind::Explosion,
+            false,
+            Some(15),
+            |x, _, _| x == 5
+        ));
+        // Overflow boundary does not panic
+        assert!(!sculk_catalyst_spread_positions((i32::MAX, 0, i32::MIN), 20).is_empty());
     }
 }

@@ -12,6 +12,7 @@ pub const WATER_TICK_DELAY: u64 = 5;
 pub const LAVA_TICK_DELAY_OVERWORLD: u64 = 30;
 pub const LAVA_TICK_DELAY_NETHER: u64 = 10;
 pub const FIRE_TICK_DELAY: u64 = 30;
+pub const MAX_PENDING_FLUID_TICKS: usize = 65_536;
 
 const LAVA_DEFAULT_STATE: u32 = 105;
 const OBSIDIAN_DEFAULT_STATE: u32 = 4925;
@@ -222,6 +223,9 @@ impl FluidTickQueue {
         if pos.1 < crate::OVERWORLD_MIN_Y || pos.1 >= crate::OVERWORLD_MIN_Y + 384 {
             return;
         }
+        if self.pending.len() >= MAX_PENDING_FLUID_TICKS {
+            return;
+        }
         if self.pending.insert((target_tick, pos)) {
             self.by_tick.entry(target_tick).or_default().push(pos);
         }
@@ -237,7 +241,13 @@ impl FluidTickQueue {
             (0, 0, -1),
             (0, 0, 1),
         ] {
-            self.schedule(target_tick, (pos.0 + dx, pos.1 + dy, pos.2 + dz));
+            if let (Some(nx), Some(ny), Some(nz)) = (
+                pos.0.checked_add(dx),
+                pos.1.checked_add(dy),
+                pos.2.checked_add(dz),
+            ) {
+                self.schedule(target_tick, (nx, ny, nz));
+            }
         }
     }
 
@@ -291,7 +301,10 @@ fn slope_distance(
     if depth > 4 {
         return 5;
     }
-    let below = get_block(start.0, start.1 - 1, start.2);
+    let Some(below_y) = start.1.checked_sub(1) else {
+        return 5;
+    };
+    let below = get_block(start.0, below_y, start.2);
     if !blocks_fluid_flow(below) && fluid_at(below).is_none_or(|(k, l)| k == kind && l > 0) {
         return depth;
     }
@@ -304,7 +317,10 @@ fn slope_distance(
             continue;
         }
         let (dx, _, dz) = next_dir.offset();
-        let np = (start.0 + dx, start.1, start.2 + dz);
+        let (Some(nx), Some(nz)) = (start.0.checked_add(dx), start.2.checked_add(dz)) else {
+            continue;
+        };
+        let np = (nx, start.1, nz);
         let nst = get_block(np.0, np.1, np.2);
         if blocks_fluid_flow(nst) {
             continue;
@@ -696,15 +712,22 @@ pub fn raycast_fluid_or_block(
     max_dist: f64,
     get_block: &dyn Fn(i32, i32, i32) -> u32,
 ) -> Option<(Coord3, Coord3)> {
+    if !eye.iter().all(|v| v.is_finite())
+        || !dir.iter().all(|v| v.is_finite())
+        || !max_dist.is_finite()
+        || max_dist <= 0.0
+    {
+        return None;
+    }
     let len = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
-    if len < 1e-6 {
+    if !len.is_finite() || len < 1e-6 {
         return None;
     }
     let dx = dir[0] / len;
     let dy = dir[1] / len;
     let dz = dir[2] / len;
     let step = 0.05;
-    let steps = (max_dist / step) as usize;
+    let steps = (max_dist.min(128.0) / step) as usize;
     let mut prev = (
         eye[0].floor() as i32,
         eye[1].floor() as i32,
@@ -865,5 +888,29 @@ mod tests {
         .unwrap();
         assert_eq!(emptied, "minecraft:bucket");
         assert_eq!(state_property(wl_edits[0].1, "waterlogged"), Some("true"));
+    }
+
+    #[test]
+    fn fluid_raycast_rejects_nan_and_inf_and_queue_bounds() {
+        assert!(
+            raycast_fluid_or_block(
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                f64::INFINITY,
+                &|_, _, _| 0
+            )
+            .is_none()
+        );
+        assert!(
+            raycast_fluid_or_block([f64::NAN, 0.0, 0.0], [1.0, 0.0, 0.0], 5.0, &|_, _, _| 0)
+                .is_none()
+        );
+        assert!(
+            raycast_fluid_or_block([0.0, 0.0, 0.0], [f64::NAN, 0.0, 0.0], 5.0, &|_, _, _| 0)
+                .is_none()
+        );
+        let mut q = FluidTickQueue::new();
+        q.schedule_pos_and_neighbors(1, (i32::MAX, 0, i32::MIN));
+        assert!(q.pending_count() > 0 && q.pending_count() <= 7);
     }
 }

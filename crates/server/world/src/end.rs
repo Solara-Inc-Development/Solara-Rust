@@ -271,9 +271,11 @@ fn value_noise_2d(seed: u64, x: f64, z: f64) -> f64 {
     let zi = z.floor() as i32;
     let xf = fade(x - xi as f64);
     let zf = fade(z - zi as f64);
+    let xi1 = xi.wrapping_add(1);
+    let zi1 = zi.wrapping_add(1);
     lerp(
-        lerp(hash2(seed, xi, zi), hash2(seed, xi + 1, zi), xf),
-        lerp(hash2(seed, xi, zi + 1), hash2(seed, xi + 1, zi + 1), xf),
+        lerp(hash2(seed, xi, zi), hash2(seed, xi1, zi), xf),
+        lerp(hash2(seed, xi, zi1), hash2(seed, xi1, zi1), xf),
         zf,
     )
 }

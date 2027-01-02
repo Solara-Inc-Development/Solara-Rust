@@ -23,6 +23,7 @@ pub const BUTTON_STONE_DELAY: u64 = 20;
 pub const BUTTON_WOOD_DELAY: u64 = 30;
 pub const PRESSURE_PLATE_DELAY: u64 = 20;
 pub const MAX_WIRE_COMPONENT_NODES: usize = 4096;
+pub const MAX_QUEUED_REDSTONE_TICKS: usize = 65_536;
 
 /// Trait/closure alias for reading block state IDs from the world.
 pub type BlockReader<'a> = dyn Fn(i32, i32, i32) -> u32 + 'a;
@@ -607,7 +608,14 @@ pub fn received_strong_power(
 ) -> u8 {
     let mut best = 0u8;
     for (dx, dy, dz) in CARDINAL_OFFSETS {
-        let src = (pos.0 + dx, pos.1 + dy, pos.2 + dz);
+        let (Some(sx), Some(sy), Some(sz)) = (
+            pos.0.checked_add(dx),
+            pos.1.checked_add(dy),
+            pos.2.checked_add(dz),
+        ) else {
+            continue;
+        };
+        let src = (sx, sy, sz);
         let out_dir = (-dx, -dy, -dz);
         best = best.max(strong_power_emitted(
             src,
@@ -631,7 +639,14 @@ pub fn received_power(
 ) -> u8 {
     let mut best = 0u8;
     for (dx, dy, dz) in CARDINAL_OFFSETS {
-        let src = (pos.0 + dx, pos.1 + dy, pos.2 + dz);
+        let (Some(sx), Some(sy), Some(sz)) = (
+            pos.0.checked_add(dx),
+            pos.1.checked_add(dy),
+            pos.2.checked_add(dz),
+        ) else {
+            continue;
+        };
+        let src = (sx, sy, sz);
         let out_dir = (-dx, -dy, -dz);
         best = best.max(weak_power_emitted(
             src,
@@ -1038,6 +1053,9 @@ impl RedstoneEngine {
     }
 
     pub fn schedule(&mut self, tick: u64, pos: Coord3) {
+        if self.queued.len() >= MAX_QUEUED_REDSTONE_TICKS {
+            return;
+        }
         if self.queued.insert((tick, pos)) {
             self.by_tick.entry(tick).or_default().push(pos);
         }
@@ -1119,18 +1137,25 @@ impl RedstoneEngine {
                     if dist > 2 {
                         continue;
                     }
-                    let p = (pos.0 + dx, pos.1 + dy, pos.2 + dz);
+                    let (Some(px), Some(py), Some(pz)) = (
+                        pos.0.checked_add(dx),
+                        pos.1.checked_add(dy),
+                        pos.2.checked_add(dz),
+                    ) else {
+                        continue;
+                    };
+                    let p = (px, py, pz);
                     let st = get_block(p.0, p.1, p.2);
                     if is_redstone_torch(st) {
-                        self.schedule(now_tick + TORCH_TICK_DELAY, p);
+                        self.schedule(now_tick.saturating_add(TORCH_TICK_DELAY), p);
                     } else if is_repeater(st) {
-                        self.schedule(now_tick + repeater_delay_gt(st), p);
+                        self.schedule(now_tick.saturating_add(repeater_delay_gt(st)), p);
                     } else if is_comparator(st) {
-                        self.schedule(now_tick + COMPARATOR_TICK_DELAY, p);
+                        self.schedule(now_tick.saturating_add(COMPARATOR_TICK_DELAY), p);
                     } else if is_redstone_lamp(st) {
                         let wants = received_power(p, false, get_block, &self.comparator_power) > 0;
                         let delay = if wants { 0 } else { LAMP_OFF_DELAY };
-                        self.schedule(now_tick + delay, p);
+                        self.schedule(now_tick.saturating_add(delay), p);
                     } else if is_redstone_openable(st)
                         || is_pressure_plate(st)
                         || is_daylight_detector(st)
@@ -1158,7 +1183,14 @@ impl RedstoneEngine {
         match bare {
             "redstone_torch" | "redstone_wall_torch" => {
                 if let Some(off) = attached_support_offset(st) {
-                    let sup = (pos.0 + off.0, pos.1 + off.1, pos.2 + off.2);
+                    let (Some(sx), Some(sy), Some(sz)) = (
+                        pos.0.checked_add(off.0),
+                        pos.1.checked_add(off.1),
+                        pos.2.checked_add(off.2),
+                    ) else {
+                        return (edits, burned_out);
+                    };
+                    let sup = (sx, sy, sz);
                     let powered =
                         received_power(sup, false, q.get_block, &self.comparator_power) > 0;
                     let is_lit = is_lit_prop(st);
@@ -1166,7 +1198,7 @@ impl RedstoneEngine {
                     if should_lit != is_lit {
                         if should_lit && self.record_torch_toggle(pos, now_tick) {
                             burned_out = true;
-                            self.schedule(now_tick + TORCH_BURNOUT_COOLDOWN, pos);
+                            self.schedule(now_tick.saturating_add(TORCH_BURNOUT_COOLDOWN), pos);
                         } else {
                             let _ = self.record_torch_toggle(pos, now_tick);
                             if let Some(ns) = with_state_property(
@@ -1363,6 +1395,9 @@ impl RedstoneEngine {
 /// away from the face center (`0.0` = dead bullseye -> `15`).
 #[inline]
 pub fn target_power_from_distance(norm_dist: f32) -> u8 {
+    if !norm_dist.is_finite() {
+        return 1;
+    }
     let d = norm_dist.clamp(0.0, 1.0);
     ((1.0 - d) * 15.0).round().clamp(1.0, 15.0) as u8
 }
@@ -1580,5 +1615,18 @@ mod tests {
         assert_eq!(edits.len(), 2);
         assert_eq!(state_property(edits[0].1, "open"), Some("true"));
         assert_eq!(state_property(edits[1].1, "open"), Some("true"));
+    }
+
+    #[test]
+    fn redstone_guards_nan_target_and_overflow_coords() {
+        assert_eq!(target_power_from_distance(f32::NAN), 1);
+        assert_eq!(target_power_from_distance(f32::INFINITY), 1);
+        let cmp = HashMap::new();
+        assert_eq!(
+            received_power((i32::MAX, i32::MIN, i32::MAX), false, &|_, _, _| 0, &cmp),
+            0
+        );
+        let mut eng = RedstoneEngine::new();
+        eng.schedule_around((i32::MAX, i32::MAX, i32::MIN), u64::MAX - 1, &|_, _, _| 0);
     }
 }

@@ -224,6 +224,27 @@ pub fn is_immovable_by_piston(state_id: u32) -> bool {
             | "crafter"
             | "jukebox"
             | "spawner"
+            | "trial_spawner"
+            | "vault"
+            | "conduit"
+            | "budding_amethyst"
+            | "lodestone"
+            | "barrel"
+            | "lectern"
+            | "campfire"
+            | "soul_campfire"
+            | "beehive"
+            | "bee_nest"
+            | "chiseled_bookshelf"
+            | "decorated_pot"
+            | "bell"
+            | "daylight_detector"
+            | "sculk_catalyst"
+            | "sculk_shrieker"
+            | "sculk_sensor"
+            | "calibrated_sculk_sensor"
+            | "structure_block"
+            | "jigsaw"
             | "command_block"
             | "chain_command_block"
             | "repeating_command_block"
@@ -318,7 +339,15 @@ pub fn piston_should_extend(
         if dir == facing {
             continue;
         }
-        let npos = dir.offset_pos(pos);
+        let (dx, dy, dz) = dir.offset();
+        let (Some(nx), Some(ny), Some(nz)) = (
+            pos.0.checked_add(dx),
+            pos.1.checked_add(dy),
+            pos.2.checked_add(dz),
+        ) else {
+            continue;
+        };
+        let npos = (nx, ny, nz);
         let nst = get_block(npos.0, npos.1, npos.2);
         if crate::redstone::weak_power_emitted(
             npos,
@@ -337,8 +366,11 @@ pub fn piston_should_extend(
         }
     }
     // Quasi-connectivity: power at the block directly above the piston also energizes it
-    let above = (pos.0, pos.1 + 1, pos.2);
-    received_power(above, false, get_block, comparator_power) > 0
+    if let Some(above_y) = pos.1.checked_add(1) {
+        let above = (pos.0, above_y, pos.2);
+        return received_power(above, false, get_block, comparator_power) > 0;
+    }
+    false
 }
 
 /// Solves a piston extend or retract operation honoring Vanilla's `12`-block limit,
@@ -354,7 +386,15 @@ pub fn solve_piston_structure(
     let air = default_state_by_name("air")?;
 
     if extending {
-        let head_pos = facing.offset_pos(piston_pos);
+        let (hx, hy, hz) = facing.offset();
+        let head_pos = (
+            piston_pos.0.checked_add(hx)?,
+            piston_pos.1.checked_add(hy)?,
+            piston_pos.2.checked_add(hz)?,
+        );
+        if !(-64..320).contains(&head_pos.1) {
+            return None;
+        }
         let (moved_coords, destroyed) =
             collect_push_cluster(piston_pos, head_pos, facing, head_pos, get_block)?;
 
@@ -470,8 +510,13 @@ fn collect_push_cluster(
     while let Some(cur) = queue.pop_front() {
         let cur_st = get_block(cur.0, cur.1, cur.2);
         // Push target directly ahead of `cur`
-        let ahead = move_dir.offset_pos(cur);
-        if ahead == piston_pos {
+        let (mdx, mdy, mdz) = move_dir.offset();
+        let ahead = (
+            cur.0.checked_add(mdx)?,
+            cur.1.checked_add(mdy)?,
+            cur.2.checked_add(mdz)?,
+        );
+        if ahead == piston_pos || !(-64..320).contains(&ahead.1) {
             return None;
         }
         let ahead_st = get_block(ahead.0, ahead.1, ahead.2);
@@ -490,7 +535,15 @@ fn collect_push_cluster(
         // Slime / honey lateral & rear stickiness
         if is_sticky_block(cur_st) {
             for sdir in Dir6::ALL {
-                let adj = sdir.offset_pos(cur);
+                let (sdx, sdy, sdz) = sdir.offset();
+                let (Some(ax), Some(ay), Some(az)) = (
+                    cur.0.checked_add(sdx),
+                    cur.1.checked_add(sdy),
+                    cur.2.checked_add(sdz),
+                ) else {
+                    continue;
+                };
+                let adj = (ax, ay, az);
                 if adj == piston_pos || adj == head_pos || to_move.contains(&adj) {
                     continue;
                 }
@@ -514,7 +567,11 @@ fn collect_push_cluster(
 
     let (dx, dy, dz) = move_dir.offset();
     let mut ordered: Vec<Coord3> = to_move.into_iter().collect();
-    ordered.sort_by_key(|&(x, y, z)| -(x * dx + y * dy + z * dz));
+    ordered.sort_by_key(|&(x, y, z)| {
+        -(i64::from(x) * i64::from(dx)
+            + i64::from(y) * i64::from(dy)
+            + i64::from(z) * i64::from(dz))
+    });
     let destroyed: Vec<(Coord3, u32)> = destroyed_map.into_iter().collect();
     Some((ordered, destroyed))
 }
@@ -788,5 +845,27 @@ mod tests {
         assert_eq!(plan.moved.len(), 1);
         assert_eq!(plan.moved[0].0, (2, 1, 0));
         assert_eq!(plan.moved[0].1, (1, 1, 0));
+    }
+
+    #[test]
+    fn piston_respects_build_height_and_new_immovable_blocks() {
+        let piston_up =
+            with_state_property(default_state_by_name("piston").unwrap(), "facing", "up").unwrap();
+        let top_world = HashMap::from([((0, 319, 0), piston_up)]);
+        assert!(
+            solve_piston_structure((0, 319, 0), Dir6::Up, true, false, &|x, y, z| {
+                top_world.get(&(x, y, z)).copied().unwrap_or(0)
+            })
+            .is_none()
+        );
+        assert!(is_immovable_by_piston(
+            default_state_by_name("vault").unwrap()
+        ));
+        assert!(is_immovable_by_piston(
+            default_state_by_name("trial_spawner").unwrap()
+        ));
+        assert!(is_immovable_by_piston(
+            default_state_by_name("barrel").unwrap()
+        ));
     }
 }

@@ -122,6 +122,10 @@ pub fn solve_explosion(
     seed: u32,
     get_block: &dyn Fn(i32, i32, i32) -> u32,
 ) -> ExplosionPlan {
+    if !power.is_finite() || power <= 0.0 || !origin.iter().all(|v| v.is_finite()) {
+        return ExplosionPlan::default();
+    }
+    let clamped_power = power.min(100.0);
     let mut rng = if seed == 0 { 0xA5A5_5A5A } else { seed };
     let mut destroy_set: HashSet<Coord3> = HashSet::new();
     let mut tnt_set: HashSet<Coord3> = HashSet::new();
@@ -150,12 +154,15 @@ pub fn solve_explosion(
                 dy /= len;
                 dz /= len;
 
-                let mut ray_power = power * (0.7 + xorshift(&mut rng) * 0.6);
+                let mut ray_power = clamped_power * (0.7 + xorshift(&mut rng) * 0.6);
                 let mut px = origin[0];
                 let mut py = origin[1];
                 let mut pz = origin[2];
 
                 while ray_power > 0.0 {
+                    if !px.is_finite() || !py.is_finite() || !pz.is_finite() {
+                        break;
+                    }
                     let bx = px.floor() as i32;
                     let by = py.floor() as i32;
                     let bz = pz.floor() as i32;
@@ -189,11 +196,13 @@ pub fn solve_explosion(
     let mut fire_blocks = Vec::new();
     if spawn_fire {
         for &(p, _) in &destroyed_blocks {
-            if xorshift(&mut rng) < 0.25 {
-                let below = get_block(p.0, p.1 - 1, p.2);
+            if xorshift(&mut rng) < 0.25
+                && let Some(below_y) = p.1.checked_sub(1)
+            {
+                let below = get_block(p.0, below_y, p.2);
                 if !is_air_state(below)
                     && !is_replaceable_state(below)
-                    && !destroy_set.contains(&(p.0, p.1 - 1, p.2))
+                    && !destroy_set.contains(&(p.0, below_y, p.2))
                 {
                     fire_blocks.push(p);
                 }
@@ -215,12 +224,19 @@ pub fn explosion_entity_impact(
     power: f32,
     entity_pos: [f64; 3],
 ) -> Option<(f32, [f64; 3])> {
+    if !power.is_finite()
+        || power <= 0.0
+        || !origin.iter().all(|v| v.is_finite())
+        || !entity_pos.iter().all(|v| v.is_finite())
+    {
+        return None;
+    }
     let diameter = f64::from(power) * 2.0;
     let dx = entity_pos[0] - origin[0];
     let dy = entity_pos[1] - origin[1];
     let dz = entity_pos[2] - origin[2];
     let dist = (dx * dx + dy * dy + dz * dz).sqrt();
-    if dist > diameter {
+    if !dist.is_finite() || dist > diameter {
         return None;
     }
     let impact = (1.0 - dist / diameter).clamp(0.0, 1.0);
@@ -246,7 +262,7 @@ pub fn is_falling_block(state_id: u32) -> bool {
 
 /// Computes landing impact damage dealt by a falling block (e.g. Anvil) after dropping `fall_distance`.
 pub fn falling_block_impact_damage(state_id: u32, fall_distance: f64) -> f32 {
-    if fall_distance <= 1.0 {
+    if !fall_distance.is_finite() || fall_distance <= 1.0 {
         return 0.0;
     }
     let bare = bare_block_name(state_id);
@@ -320,6 +336,26 @@ mod tests {
         );
         assert_eq!(
             falling_block_impact_damage(default_state_by_name("sand").unwrap(), 10.0),
+            0.0
+        );
+    }
+
+    #[test]
+    fn physics_guards_against_nan_and_inf() {
+        assert!(
+            solve_explosion([0.0, 0.0, 0.0], f32::INFINITY, false, 1, &|_, _, _| 0)
+                .destroyed_blocks
+                .is_empty()
+        );
+        assert!(
+            solve_explosion([f64::NAN, 0.0, 0.0], 4.0, false, 1, &|_, _, _| 0)
+                .destroyed_blocks
+                .is_empty()
+        );
+        assert!(explosion_entity_impact([0.0, 0.0, 0.0], 4.0, [f64::NAN, 0.0, 0.0]).is_none());
+        assert!(explosion_entity_impact([0.0, 0.0, 0.0], f32::NAN, [0.0, 0.0, 0.0]).is_none());
+        assert_eq!(
+            falling_block_impact_damage(default_state_by_name("anvil").unwrap(), f64::NAN),
             0.0
         );
     }

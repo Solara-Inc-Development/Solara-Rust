@@ -90,15 +90,29 @@ where
             if cdx.abs() == 2 && cdz.abs() == 2 {
                 continue;
             }
-            let cx = fx + cdx;
-            let cz = fz + cdz;
+            let (Some(cx), Some(cz)) = (fx.checked_add(cdx), fz.checked_add(cdz)) else {
+                continue;
+            };
             let mut all_eyes = true;
             'ring: for side in -1..=1 {
+                let (Some(sx), Some(sz)) = (cx.checked_add(side), cz.checked_add(side)) else {
+                    all_eyes = false;
+                    break 'ring;
+                };
+                let (Some(cz_m2), Some(cz_p2), Some(cx_m2), Some(cx_p2)) = (
+                    cz.checked_sub(2),
+                    cz.checked_add(2),
+                    cx.checked_sub(2),
+                    cx.checked_add(2),
+                ) else {
+                    all_eyes = false;
+                    break 'ring;
+                };
                 let ring_coords = [
-                    (cx + side, fy, cz - 2),
-                    (cx + side, fy, cz + 2),
-                    (cx - 2, fy, cz + side),
-                    (cx + 2, fy, cz + side),
+                    (sx, fy, cz_m2),
+                    (sx, fy, cz_p2),
+                    (cx_m2, fy, sz),
+                    (cx_p2, fy, sz),
                 ];
                 for (rx, ry, rz) in ring_coords {
                     if end_portal_frame_has_eye(get_block(rx, ry, rz)) != Some(true) {
@@ -111,7 +125,7 @@ where
                 let mut interior = Vec::with_capacity(9);
                 for iz in -1..=1 {
                     for ix in -1..=1 {
-                        interior.push([cx + ix, fy, cz + iz]);
+                        interior.push([cx.checked_add(ix)?, fy, cz.checked_add(iz)?]);
                     }
                 }
                 return Some(interior);
@@ -152,21 +166,43 @@ pub fn nether_portal_state(axis: PortalAxis) -> u32 {
 /// Scales Overworld XZ coordinates to Nether (`1:8`) and clamps Y into safe Nether cavern bounds.
 #[inline]
 pub fn scale_overworld_to_nether(pos: [f64; 3]) -> [i32; 3] {
-    [
-        (pos[0] / 8.0).floor() as i32,
-        (pos[1].round() as i32).clamp(38, 108),
-        (pos[2] / 8.0).floor() as i32,
-    ]
+    let x = if pos[0].is_finite() {
+        (pos[0] / 8.0).floor().clamp(-29_999_984.0, 29_999_984.0) as i32
+    } else {
+        0
+    };
+    let y = if pos[1].is_finite() {
+        (pos[1].round() as i32).clamp(38, 108)
+    } else {
+        64
+    };
+    let z = if pos[2].is_finite() {
+        (pos[2] / 8.0).floor().clamp(-29_999_984.0, 29_999_984.0) as i32
+    } else {
+        0
+    };
+    [x, y, z]
 }
 
 /// Scales Nether XZ coordinates back to Overworld (`8:1`) and clamps Y into Overworld bounds.
 #[inline]
 pub fn scale_nether_to_overworld(pos: [f64; 3]) -> [i32; 3] {
-    [
-        (pos[0] * 8.0).floor() as i32,
-        (pos[1].round() as i32).clamp(-56, 200),
-        (pos[2] * 8.0).floor() as i32,
-    ]
+    let x = if pos[0].is_finite() {
+        (pos[0] * 8.0).floor().clamp(-29_999_984.0, 29_999_984.0) as i32
+    } else {
+        0
+    };
+    let y = if pos[1].is_finite() {
+        (pos[1].round() as i32).clamp(-56, 200)
+    } else {
+        64
+    };
+    let z = if pos[2].is_finite() {
+        (pos[2] * 8.0).floor().clamp(-29_999_984.0, 29_999_984.0) as i32
+    } else {
+        0
+    };
+    [x, y, z]
 }
 
 /// Validates an obsidian frame enclosing `start` (an air block inside the frame) along either
@@ -203,24 +239,25 @@ where
     // Find bottom-most air inside frame
     let mut bottom_y = sy;
     for _ in 0..=MAX_PORTAL_HEIGHT {
-        let next = get_block(sx, bottom_y - 1, sz);
+        let next_y = bottom_y.checked_sub(1)?;
+        let next = get_block(sx, next_y, sz);
         if is_obsidian(next) {
             break;
         }
         if !generated_blocks::is_air_state(next) {
             return None;
         }
-        bottom_y -= 1;
+        bottom_y = next_y;
     }
-    if !is_obsidian(get_block(sx, bottom_y - 1, sz)) {
+    if !is_obsidian(get_block(sx, bottom_y.checked_sub(1)?, sz)) {
         return None;
     }
 
     // Find left-most air along axis
     let mut min_u = 0i32;
     for step in 1..=MAX_PORTAL_WIDTH {
-        let nx = sx - dx * step;
-        let nz = sz - dz * step;
+        let nx = sx.checked_sub(dx * step)?;
+        let nz = sz.checked_sub(dz * step)?;
         let st = get_block(nx, bottom_y, nz);
         if is_obsidian(st) {
             min_u = -(step - 1);
@@ -238,7 +275,7 @@ where
     let mut width = 0i32;
     for step in 0..=MAX_PORTAL_WIDTH {
         let u = min_u + step;
-        let st = get_block(sx + dx * u, bottom_y, sz + dz * u);
+        let st = get_block(sx.checked_add(dx * u)?, bottom_y, sz.checked_add(dz * u)?);
         if is_obsidian(st) {
             width = step;
             break;
@@ -254,10 +291,10 @@ where
     // Compute height scanning upward until top obsidian row
     let mut height = 0i32;
     'height_loop: for h in 0..=MAX_PORTAL_HEIGHT {
-        let y = bottom_y + h;
+        let y = bottom_y.checked_add(h)?;
         for step in 0..width {
             let u = min_u + step;
-            let st = get_block(sx + dx * u, y, sz + dz * u);
+            let st = get_block(sx.checked_add(dx * u)?, y, sz.checked_add(dz * u)?);
             if is_obsidian(st) {
                 height = h;
                 break 'height_loop;
@@ -269,9 +306,15 @@ where
         // Check left/right side frame blocks on this interior row
         let left_u = min_u - 1;
         let right_u = min_u + width;
-        if !is_obsidian(get_block(sx + dx * left_u, y, sz + dz * left_u))
-            || !is_obsidian(get_block(sx + dx * right_u, y, sz + dz * right_u))
-        {
+        if !is_obsidian(get_block(
+            sx.checked_add(dx * left_u)?,
+            y,
+            sz.checked_add(dz * left_u)?,
+        )) || !is_obsidian(get_block(
+            sx.checked_add(dx * right_u)?,
+            y,
+            sz.checked_add(dz * right_u)?,
+        )) {
             return None;
         }
     }
@@ -280,11 +323,13 @@ where
     }
 
     // Verify top & bottom obsidian spans across entire interior width
+    let below_y = bottom_y.checked_sub(1)?;
+    let top_y = bottom_y.checked_add(height)?;
     for step in 0..width {
         let u = min_u + step;
-        if !is_obsidian(get_block(sx + dx * u, bottom_y - 1, sz + dz * u))
-            || !is_obsidian(get_block(sx + dx * u, bottom_y + height, sz + dz * u))
-        {
+        let wx = sx.checked_add(dx * u)?;
+        let wz = sz.checked_add(dz * u)?;
+        if !is_obsidian(get_block(wx, below_y, wz)) || !is_obsidian(get_block(wx, top_y, wz)) {
             return None;
         }
     }
@@ -316,7 +361,14 @@ where
         (0, 0, 1),
         (0, 0, -1),
     ] {
-        let p = [origin[0] + dx, origin[1] + dy, origin[2] + dz];
+        let (Some(px), Some(py), Some(pz)) = (
+            origin[0].checked_add(dx),
+            origin[1].checked_add(dy),
+            origin[2].checked_add(dz),
+        ) else {
+            continue;
+        };
+        let p = [px, py, pz];
         if is_nether_portal(get_block(p[0], p[1], p[2])) && visited.insert(p) {
             queue.push_back(p);
         }
@@ -334,7 +386,14 @@ where
             (0, 0, 1),
             (0, 0, -1),
         ] {
-            let np = [p[0] + dx, p[1] + dy, p[2] + dz];
+            let (Some(nx), Some(ny), Some(nz)) = (
+                p[0].checked_add(dx),
+                p[1].checked_add(dy),
+                p[2].checked_add(dz),
+            ) else {
+                continue;
+            };
+            let np = [nx, ny, nz];
             if is_nether_portal(get_block(np[0], np[1], np[2])) && visited.insert(np) {
                 queue.push_back(np);
             }
@@ -451,5 +510,18 @@ mod tests {
         })
         .expect("complete 12-frame End Portal");
         assert_eq!(interior.len(), 9);
+    }
+
+    #[test]
+    fn portal_scaling_clamps_non_finite_and_world_border() {
+        assert_eq!(
+            scale_overworld_to_nether([f64::NAN, f64::NAN, f64::INFINITY]),
+            [0, 64, 0]
+        );
+        assert_eq!(
+            scale_nether_to_overworld([1e12, 100.0, -1e12]),
+            [29_999_984, 100, -29_999_984]
+        );
+        assert!(find_portal_frame_blocks([i32::MAX, i32::MIN, 0], |_, _, _| 0).is_none());
     }
 }

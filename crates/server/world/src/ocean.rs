@@ -31,7 +31,17 @@ where
                 if dx == 0 && dy == 0 && dz == 0 {
                     continue;
                 }
-                if !is_water(get_block_key(cx + dx, cy + dy, cz + dz)) {
+                let (Some(wx), Some(wy), Some(wz)) =
+                    (cx.checked_add(dx), cy.checked_add(dy), cz.checked_add(dz))
+                else {
+                    return ConduitStatus {
+                        active: false,
+                        frame_blocks: 0,
+                        radius: 0.0,
+                        can_attack_hostiles: false,
+                    };
+                };
+                if !is_water(get_block_key(wx, wy, wz)) {
                     return ConduitStatus {
                         active: false,
                         frame_blocks: 0,
@@ -51,7 +61,9 @@ where
                 let on_yz = dx == 0 && (dy.abs() == 2 || dz.abs() == 2);
                 let on_xz = dy == 0 && (dx.abs() == 2 || dz.abs() == 2);
                 if (on_xy || on_yz || on_xz)
-                    && is_conduit_frame_block_key(get_block_key(cx + dx, cy + dy, cz + dz))
+                    && let (Some(wx), Some(wy), Some(wz)) =
+                        (cx.checked_add(dx), cy.checked_add(dy), cz.checked_add(dz))
+                    && is_conduit_frame_block_key(get_block_key(wx, wy, wz))
                 {
                     frame_blocks += 1;
                 }
@@ -87,14 +99,19 @@ where
         if dist >= 6 || drained.len() >= 65 {
             continue;
         }
-        for (nx, ny, nz) in [
-            (x + 1, y, z),
-            (x - 1, y, z),
-            (x, y + 1, z),
-            (x, y - 1, z),
-            (x, y, z + 1),
-            (x, y, z - 1),
+        for (dx, dy, dz) in [
+            (1, 0, 0),
+            (-1, 0, 0),
+            (0, 1, 0),
+            (0, -1, 0),
+            (0, 0, 1),
+            (0, 0, -1),
         ] {
+            let (Some(nx), Some(ny), Some(nz)) =
+                (x.checked_add(dx), y.checked_add(dy), z.checked_add(dz))
+            else {
+                continue;
+            };
             if !visited.insert((nx, ny, nz)) {
                 continue;
             }
@@ -114,26 +131,34 @@ where
 pub fn nearest_buried_treasure(seed: u64, from_xz: (i32, i32)) -> (i32, i32, i32) {
     let cell_x = from_xz.0.div_euclid(160);
     let cell_z = from_xz.1.div_euclid(160);
-    let mut best: Option<(i64, (i32, i32, i32))> = None;
+    let mut best: Option<(i128, (i32, i32, i32))> = None;
     for dz in -1..=1 {
         for dx in -1..=1 {
-            let gx = cell_x + dx;
-            let gz = cell_z + dz;
+            let (Some(gx), Some(gz)) = (cell_x.checked_add(dx), cell_z.checked_add(dz)) else {
+                continue;
+            };
             let mut h = seed
                 ^ (gx as i64 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
                 ^ (gz as i64 as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9)
                 ^ 0xB021_ED72;
             h = (h ^ (h >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-            let wx = gx * 160 + ((h & 0x7F) as i32) - 64;
-            let wz = gz * 160 + (((h >> 8) & 0x7F) as i32) - 64;
-            let dist2 = (i64::from(wx - from_xz.0)).pow(2) + (i64::from(wz - from_xz.1)).pow(2);
+            let wx = (i64::from(gx) * 160 + i64::from((h & 0x7F) as i32) - 64)
+                .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+            let wz = (i64::from(gz) * 160 + i64::from(((h >> 8) & 0x7F) as i32) - 64)
+                .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+            let ddx = i128::from(wx) - i128::from(from_xz.0);
+            let ddz = i128::from(wz) - i128::from(from_xz.1);
+            let dist2 = ddx * ddx + ddz * ddz;
             if best.is_none_or(|(bd, _)| dist2 < bd) {
                 best = Some((dist2, (wx, -56, wz)));
             }
         }
     }
-    best.map(|(_, p)| p)
-        .unwrap_or((from_xz.0 + 48, -56, from_xz.1 + 48))
+    best.map(|(_, p)| p).unwrap_or((
+        from_xz.0.saturating_add(48),
+        -56,
+        from_xz.1.saturating_add(48),
+    ))
 }
 
 #[cfg(test)]
@@ -169,5 +194,14 @@ mod tests {
         let t1 = nearest_buried_treasure(12345, (0, 0));
         let t2 = nearest_buried_treasure(12345, (0, 0));
         assert_eq!(t1, t2);
+    }
+
+    #[test]
+    fn ocean_helpers_do_not_overflow_at_coordinate_extremes() {
+        assert!(
+            !evaluate_conduit((i32::MAX, i32::MAX, i32::MIN), |_, _, _| "minecraft:water").active
+        );
+        let _ = collect_sponge_water_blocks((i32::MAX, i32::MIN, 0), |_, _, _| true);
+        let _ = nearest_buried_treasure(99, (i32::MAX, i32::MIN));
     }
 }
