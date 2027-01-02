@@ -312,13 +312,10 @@ impl ChunkSection {
         self.blocks.get(Self::section_index(x, y, z))
     }
 
-    /// Samples the `4x4x4` section biome palette (`0..66` in MC `26.3`).
+    /// Samples the `16x16x16` section biome palette (`0..67` in MC `26.4.1`).
     #[inline]
     pub fn biome_id(&self, x: usize, y: usize, z: usize) -> u32 {
-        let bx = (x >> 2) & 3;
-        let by = (y >> 2) & 3;
-        let bz = (z >> 2) & 3;
-        self.biomes.get((by << 4) | (bz << 2) | bx)
+        self.biomes.get(Self::section_index(x, y, z))
     }
 
     pub fn set_uniform_biome(&mut self, biome_id: u32) {
@@ -372,13 +369,13 @@ impl ChunkSection {
         self.blocks.set(idx, state_id);
     }
 
-    /// Decodes a single MC 26.3 `LevelChunkSection`:
-    /// `i16 nonEmptyBlockCount`, `i16 fluidCount`, `PalettedContainer(4096) states`, `PalettedContainer(64) biomes`.
+    /// Decodes a single MC 26.4.1 `LevelChunkSection`:
+    /// `i16 nonEmptyBlockCount`, `i16 fluidCount`, `PalettedContainer(4096) states`, `PalettedContainer(4096) biomes`.
     pub fn read_network(r: &mut PacketReader<'_>) -> ProtocolResult<Self> {
         let non_air_raw = r.read_i16()?;
         let _fluid_raw = r.read_i16()?;
         let blocks = PalettedBlocks::read_network_container(r, SECTION_VOLUME, 8)?;
-        let biomes = PalettedBlocks::read_network_container(r, 64, 3)?;
+        let biomes = PalettedBlocks::read_network_container(r, SECTION_VOLUME, 8)?;
         Ok(Self {
             non_air_blocks: non_air_raw.max(0) as u16,
             blocks,
