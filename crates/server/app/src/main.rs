@@ -47,7 +47,7 @@ impl ServerPlugin for SolaraCorePlugin {
 #[derive(Parser, Debug)]
 #[command(
     name = "solara-server",
-    about = "High-performance Rust Minecraft: Java Edition 26.3 server"
+    about = "High-performance Rust Minecraft: Java Edition 26.4.1 server"
 )]
 struct Cli {
     /// Directory containing server.properties, solara-server.toml, ops.json, and world/region/
@@ -202,7 +202,7 @@ async fn main() -> Result<()> {
         singleplayer_local,
         world_dir = %world_dir.display(),
         seed = shared.world.seed() as i64,
-        "Solara-Server is listening for Minecraft 26.3 connections"
+        "Solara-Server is listening for Minecraft 26.4.1 connections"
     );
 
     loop {

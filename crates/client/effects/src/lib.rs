@@ -401,14 +401,14 @@ mod tests {
     }
 
     #[test]
-    fn all_40_mob_effects_render_badges_and_step_expires_cleanly() {
+    fn all_41_mob_effects_render_badges_and_step_expires_cleanly() {
         let mut fx = ClientEffects::new();
         for id in 0..solara_data::generated_effects::TOTAL_MOB_EFFECTS as u32 {
             fx.apply_or_refresh(id, 0, 20);
         }
-        assert_eq!(fx.active_count(), 40);
+        assert_eq!(fx.active_count(), 41);
         let badges = fx.hud_badges();
-        assert_eq!(badges.len(), 40);
+        assert_eq!(badges.len(), 41);
         assert!(badges.iter().all(|(lbl, _)| lbl.ends_with("0:01")));
 
         assert!(!fx.step(0.25)); // 0.75s left -> still rounds up to 0:01

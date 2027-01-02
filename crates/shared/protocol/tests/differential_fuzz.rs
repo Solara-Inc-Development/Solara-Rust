@@ -1,4 +1,4 @@
-//! Differential parity & deterministic fuzzing suite for `solara-protocol` (MC 26.3, protocol 777).
+//! Differential parity & deterministic fuzzing suite for `solara-protocol` (MC 26.4.1, protocol 779).
 //!
 //! Covers:
 //! - Vanilla VarInt / VarLong reference vectors & boundary/overlong/fuzz inputs
@@ -6,7 +6,7 @@
 //! - AES-128-CFB8 byte-wise stream cipher parity against raw AES-128 block encryption
 //! - Mojang signed two's-complement SHA-1 hex digest parity
 //! - Stack-safe iterative NBT golden vectors, depth/OOM limits & mutation fuzzing
-//! - Handshake, Status, Login (incl. MC 26.3 `session_id`), BungeeCord & Resource Pack parity/fuzz
+//! - Handshake, Status, Login (MC 26.4.1 X25519 key exchange, options, `session_id`), BungeeCord & Resource Pack parity/fuzz
 
 use solara_protocol::buf::{PacketReader, PacketWriter};
 use solara_protocol::crypto::{MinecraftCipher, mojang_server_hash};
@@ -17,10 +17,11 @@ use solara_protocol::nbt::{
     MAX_NBT_DEPTH, NbtTag, read_named_nbt, read_network_nbt, write_named_nbt, write_network_nbt,
 };
 use solara_protocol::packets::{
-    ClientIntent, HandshakeC2s, LoginCustomQueryAnswerC2s, LoginFinishedS2c, LoginHelloC2s,
-    LoginHelloS2c, LoginKeyC2s, ProfileProperty, ServerStatusJson, ServerStatusResponse,
-    decode_disconnect_reason, decode_select_trade, encode_select_trade, offline_player_uuid,
-    parse_bungeecord_address,
+    CONNECTION_OPT_COMPRESSION, CONNECTION_OPT_ENCRYPTION, ClientIntent, HandshakeC2s,
+    LoginApplyOptionsS2c, LoginCustomQueryAnswerC2s, LoginFinishedS2c, LoginHelloC2s, LoginKeyC2s,
+    LoginKeyS2c, LoginOptionsAppliedC2s, LoginSetupCompressionS2c, ProfileProperty,
+    ServerStatusJson, ServerStatusResponse, decode_disconnect_reason, decode_select_trade,
+    encode_select_trade, offline_player_uuid, parse_bungeecord_address,
 };
 use solara_protocol::resource_pack::{
     ResourcePackPush, ResourcePackResponse, ResourcePackStatus, is_safe_resource_pack_url,
@@ -63,6 +64,7 @@ fn varint_and_varlong_vanilla_reference_vectors_and_fuzz() {
         (128, &[0x80, 0x01]),
         (255, &[0xff, 0x01]),
         (777, &[0x89, 0x06]),
+        (779, &[0x8b, 0x06]),
         (25565, &[0xdd, 0xc7, 0x01]),
         (2_097_151, &[0xff, 0xff, 0x7f]),
         (i32::MAX, &[0xff, 0xff, 0xff, 0xff, 0x07]),
@@ -237,7 +239,7 @@ fn aes_128_cfb8_and_mojang_sha1_differential_parity() {
         0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE,
         0xFF,
     ];
-    let plaintext = b"MC 26.3 Wilderness Bound AES-128-CFB8 parity check!";
+    let plaintext = b"MC 26.4.1 AES-128-CFB8 parity check!";
 
     let mut enc = MinecraftCipher::new(&key);
     let mut cipher_bytes = plaintext.to_vec();
@@ -277,7 +279,7 @@ fn nbt_vanilla_vectors_stack_safety_and_fuzz() {
         ("float".into(), NbtTag::Float(3.25)),
         ("double".into(), NbtTag::Double(-64.5)),
         ("bytes".into(), NbtTag::ByteArray(vec![1, -2, 127, -128])),
-        ("str".into(), NbtTag::String("solara:26.3".into())),
+        ("str".into(), NbtTag::String("solara:26.4.1".into())),
         ("ints".into(), NbtTag::IntArray(vec![0, 777, -1])),
         ("longs".into(), NbtTag::LongArray(vec![i64::MIN, i64::MAX])),
         (
@@ -359,8 +361,8 @@ fn nbt_vanilla_vectors_stack_safety_and_fuzz() {
 
 #[test]
 fn handshake_status_login_bungee_resource_pack_parity_and_fuzz() {
-    assert_eq!(MINECRAFT_VERSION, "26.3");
-    assert_eq!(PROTOCOL_VERSION, 777);
+    assert_eq!(MINECRAFT_VERSION, "26.4.1");
+    assert_eq!(PROTOCOL_VERSION, 779);
 
     // Offline UUID parity with Vanilla Java UUID.nameUUIDFromBytes("OfflinePlayer:" + name)
     assert_eq!(
@@ -388,17 +390,17 @@ fn handshake_status_login_bungee_resource_pack_parity_and_fuzz() {
     }
 
     // Status JSON Vanilla format compatibility
-    let status = ServerStatusJson::new("Solara-Rust 26.3", 12, 100);
+    let status = ServerStatusJson::new("Solara-Rust 26.4.1", 12, 100);
     let pkt = status.encode_packet().expect("encode status");
     let mut sr = PacketReader::new(&pkt);
     let parsed = ServerStatusResponse::decode(&mut sr).expect("decode status");
-    assert_eq!(parsed.version.name, "26.3");
-    assert_eq!(parsed.version.protocol, 777);
+    assert_eq!(parsed.version.name, "26.4.1");
+    assert_eq!(parsed.version.protocol, 779);
     assert_eq!(parsed.players.online, 12);
     assert_eq!(parsed.players.max, 100);
-    assert_eq!(parsed.description.as_plain_text(), "Solara-Rust 26.3");
+    assert_eq!(parsed.description.as_plain_text(), "Solara-Rust 26.4.1");
 
-    // LoginHello C2S/S2C, LoginKey, and LoginFinished (MC 26.3 trailing session_id UUID)
+    // LoginHello, LoginKey (X25519 + 32B sig), SetupCompression, ApplyOptions, OptionsApplied, LoginFinished (26.4.1)
     let hello_c2s = LoginHelloC2s {
         username: "SolaraPlayer".into(),
         profile_id: Uuid::new_v4(),
@@ -407,23 +409,50 @@ fn handshake_status_login_bungee_resource_pack_parity_and_fuzz() {
     let mut r = PacketReader::new(&hello_c2s_bytes);
     assert_eq!(LoginHelloC2s::decode(&mut r).expect("hello c2s"), hello_c2s);
 
-    let hello_s2c = LoginHelloS2c {
-        server_id: String::new(),
-        public_key_der: vec![1, 2, 3, 4],
-        verify_token: vec![9, 8, 7, 6],
+    let key_s2c = LoginKeyS2c {
+        salt: 0x1122_3344_5566_7788,
+        server_id: "server".into(),
+        server_key_der: vec![0x30; 44],
         should_authenticate: true,
     };
-    let hello_s2c_bytes = hello_s2c.encode();
-    let mut r = PacketReader::new(&hello_s2c_bytes);
-    assert_eq!(LoginHelloS2c::decode(&mut r).expect("hello s2c"), hello_s2c);
+    let key_s2c_bytes = key_s2c.encode();
+    let mut r = PacketReader::new(&key_s2c_bytes);
+    assert_eq!(LoginKeyS2c::decode(&mut r).expect("key s2c"), key_s2c);
 
     let key_c2s = LoginKeyC2s {
-        shared_secret_encrypted: vec![0xAA; 128],
-        verify_token_encrypted: vec![0x55; 128],
+        client_key_der: vec![0x30; 44],
+        signature: [0x55; 32],
     };
     let key_c2s_bytes = key_c2s.encode();
+    assert_eq!(key_c2s_bytes.len(), 1 + 44 + 32);
     let mut r = PacketReader::new(&key_c2s_bytes);
     assert_eq!(LoginKeyC2s::decode(&mut r).expect("key c2s"), key_c2s);
+
+    let comp = LoginSetupCompressionS2c { threshold: 256 };
+    let comp_bytes = comp.encode();
+    let mut r = PacketReader::new(&comp_bytes);
+    assert_eq!(
+        LoginSetupCompressionS2c::decode(&mut r).expect("setup compression"),
+        comp
+    );
+
+    let apply = LoginApplyOptionsS2c {
+        options: CONNECTION_OPT_ENCRYPTION,
+    };
+    let apply_bytes = apply.encode();
+    let mut r = PacketReader::new(&apply_bytes);
+    assert_eq!(
+        LoginApplyOptionsS2c::decode(&mut r).expect("apply options"),
+        apply
+    );
+
+    let applied = LoginOptionsAppliedC2s;
+    let applied_bytes = applied.encode();
+    let mut r = PacketReader::new(&applied_bytes);
+    assert_eq!(
+        LoginOptionsAppliedC2s::decode(&mut r).expect("options applied"),
+        applied
+    );
 
     let finished = LoginFinishedS2c {
         uuid: Uuid::new_v4(),
@@ -434,6 +463,7 @@ fn handshake_status_login_bungee_resource_pack_parity_and_fuzz() {
             signature: Some("sig".into()),
         }],
         session_id: Uuid::new_v4(),
+        options: CONNECTION_OPT_COMPRESSION,
     };
     let finished_bytes = finished.encode();
     let mut r = PacketReader::new(&finished_bytes);
@@ -508,8 +538,11 @@ fn handshake_status_login_bungee_resource_pack_parity_and_fuzz() {
         let _ = HandshakeC2s::decode(&mut PacketReader::new(&data));
         let _ = ServerStatusResponse::decode(&mut PacketReader::new(&data));
         let _ = LoginHelloC2s::decode(&mut PacketReader::new(&data));
-        let _ = LoginHelloS2c::decode(&mut PacketReader::new(&data));
+        let _ = LoginKeyS2c::decode(&mut PacketReader::new(&data));
         let _ = LoginKeyC2s::decode(&mut PacketReader::new(&data));
+        let _ = LoginSetupCompressionS2c::decode(&mut PacketReader::new(&data));
+        let _ = LoginApplyOptionsS2c::decode(&mut PacketReader::new(&data));
+        let _ = LoginOptionsAppliedC2s::decode(&mut PacketReader::new(&data));
         let _ = LoginFinishedS2c::decode(&mut PacketReader::new(&data));
         let _ = LoginCustomQueryAnswerC2s::decode(&mut PacketReader::new(&data));
         let _ = decode_disconnect_reason(&mut PacketReader::new(&data));

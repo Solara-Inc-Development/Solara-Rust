@@ -257,8 +257,8 @@ mod tests {
     fn plugin_hooks_mutate_and_guard_events() {
         let info = ServerInfo {
             brand: "solara-server".into(),
-            minecraft_version: "26.3".into(),
-            protocol_version: 777,
+            minecraft_version: "26.4.1".into(),
+            protocol_version: 779,
             online_players: 0,
             max_players: 100,
         };
@@ -271,7 +271,7 @@ mod tests {
             description: "Default".into(),
             online_players: 0,
             max_players: 100,
-            protocol_version: 777,
+            protocol_version: 779,
         };
         mgr.fire_status_ping(&mut ping);
         assert_eq!(ping.description, "Powered by Solara-Server");

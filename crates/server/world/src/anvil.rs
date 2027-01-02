@@ -20,7 +20,7 @@ const HEADER_SECTORS: usize = 2; // 4 KiB locations + 4 KiB timestamps
 const COMPRESSION_GZIP: u8 = 1;
 const COMPRESSION_ZLIB: u8 = 2;
 const COMPRESSION_NONE: u8 = 3;
-const ANVIL_DATA_VERSION: i32 = 5023; // MC 26.3 version.json world_version
+const ANVIL_DATA_VERSION: i32 = 5141; // MC 26.4.1 version.json world_version
 const MAX_CHUNK_NBT_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Debug, Error)]
@@ -649,7 +649,7 @@ mod tests {
         let pos = ChunkPos { x: 0, z: 0 };
         let chunk = WorldChunk::generate_spawn_world(pos);
         let nbt = chunk_to_nbt(&chunk);
-        assert_eq!(nbt.get("DataVersion"), Some(&NbtTag::Int(5023)));
+        assert_eq!(nbt.get("DataVersion"), Some(&NbtTag::Int(5141)));
 
         // Invalid SolaraStateId falls back cleanly to Name lookup or air.
         let bad_state_nbt = NbtTag::Compound(vec![

@@ -151,6 +151,7 @@ pub enum ContainerMenuKind {
     DoubleChest,
     Generic3x3,
     Crafter,
+    Jukebox,
     Hopper,
     Merchant,
     Furnace,
@@ -183,23 +184,24 @@ impl ContainerMenuKind {
             5 => Some(Self::DoubleChest),
             6 => Some(Self::Generic3x3),
             7 => Some(Self::Crafter),
-            8 => Some(Self::Anvil),
-            9 => Some(Self::Beacon),
-            10 => Some(Self::BlastFurnace),
-            11 => Some(Self::BrewingStand),
-            12 => Some(Self::Crafting),
-            13 => Some(Self::Enchantment),
-            14 => Some(Self::Furnace),
-            15 => Some(Self::Grindstone),
-            16 => Some(Self::Hopper),
-            17 => Some(Self::Lectern),
-            18 => Some(Self::Loom),
-            19 => Some(Self::Merchant),
-            20 => Some(Self::ShulkerBox),
-            21 => Some(Self::Smithing),
-            22 => Some(Self::Smoker),
-            23 => Some(Self::Cartography),
-            24 => Some(Self::Stonecutter),
+            8 => Some(Self::Jukebox),
+            9 => Some(Self::Anvil),
+            10 => Some(Self::Beacon),
+            11 => Some(Self::BlastFurnace),
+            12 => Some(Self::BrewingStand),
+            13 => Some(Self::Crafting),
+            14 => Some(Self::Enchantment),
+            15 => Some(Self::Furnace),
+            16 => Some(Self::Grindstone),
+            17 => Some(Self::Hopper),
+            18 => Some(Self::Lectern),
+            19 => Some(Self::Loom),
+            20 => Some(Self::Merchant),
+            21 => Some(Self::ShulkerBox),
+            22 => Some(Self::Smithing),
+            23 => Some(Self::Smoker),
+            24 => Some(Self::Cartography),
+            25 => Some(Self::Stonecutter),
             _ => None,
         }
     }
@@ -221,7 +223,7 @@ impl ContainerMenuKind {
             Self::DoubleChest => 90,
             Self::Generic3x3 | Self::Crafter => 45,
             Self::Hopper => 41,
-            Self::Beacon | Self::Lectern => 37,
+            Self::Beacon | Self::Jukebox | Self::Lectern => 37,
             Self::Enchantment | Self::Stonecutter => 38,
             Self::BrewingStand => 41,
             Self::Smithing | Self::Loom => 40,
@@ -450,8 +452,8 @@ pub struct ContainerWindowModel {
     pub recipe_book: RecipeBookModel,
 }
 
-/// Maps every MC `26.3` container menu kind to its runtime `container_bgs` PNG key.
-/// Returns `None` for `Lectern` (which uses the clean `#C6C6C6` beveled fallback).
+/// Maps every MC `26.4.1` container menu kind to its runtime `container_bgs` PNG key.
+/// Returns `None` for `Jukebox`/`Lectern` (which use the clean `#C6C6C6` beveled fallback).
 pub const fn container_bg_key(menu: ContainerMenuKind) -> Option<&'static str> {
     match menu {
         ContainerMenuKind::Player => Some("inventory"),
@@ -477,7 +479,7 @@ pub const fn container_bg_key(menu: ContainerMenuKind) -> Option<&'static str> {
         ContainerMenuKind::Cartography => Some("cartography_table"),
         ContainerMenuKind::Stonecutter => Some("stonecutter"),
         ContainerMenuKind::Mount { .. } => Some("horse"),
-        ContainerMenuKind::Lectern => None,
+        ContainerMenuKind::Jukebox | ContainerMenuKind::Lectern => None,
     }
 }
 
@@ -662,7 +664,7 @@ pub fn container_slot_rects_with_recipe_book(
             out.push((0, slot_rect(136.0, 110.0)));
             (36.0, 137.0)
         }
-        ContainerMenuKind::Lectern => {
+        ContainerMenuKind::Jukebox | ContainerMenuKind::Lectern => {
             out.push((0, slot_rect(80.0, 36.0)));
             (8.0, 84.0)
         }
@@ -762,7 +764,7 @@ pub fn container_slot_rects_with_recipe_book(
         ContainerMenuKind::DoubleChest => 54,
         ContainerMenuKind::Generic3x3 | ContainerMenuKind::Crafter => 9,
         ContainerMenuKind::Hopper => 5,
-        ContainerMenuKind::Beacon | ContainerMenuKind::Lectern => 1,
+        ContainerMenuKind::Beacon | ContainerMenuKind::Jukebox | ContainerMenuKind::Lectern => 1,
         ContainerMenuKind::Enchantment | ContainerMenuKind::Stonecutter => 2,
         ContainerMenuKind::Smithing | ContainerMenuKind::Loom => 4,
         ContainerMenuKind::BrewingStand => 5,
@@ -1559,7 +1561,7 @@ pub fn build_full_ui_vertices_layered(m: &HudModel) -> HudUiLayers {
         let day_num = m.day_time_ticks.div_euclid(24_000);
         let day_ticks = m.day_time_ticks.rem_euclid(24_000);
         let left_lines = [
-            format!("SOLARA-RUST 26.3 (PROTOCOL 777 / {})", m.f3.server_label),
+            format!("SOLARA-RUST 26.4.1 (PROTOCOL 779 / {})", m.f3.server_label),
             format!(
                 "{} FPS ({:.2} MS) | VSYNC: {} | CAP: {}",
                 m.fps,
@@ -1694,7 +1696,7 @@ pub fn build_full_ui_vertices_layered(m: &HudModel) -> HudUiLayers {
             (18.0, 16.0),
             2.0,
             &format!(
-                "SOLARA 26.3 | {} FPS ({:.1} MS) | {}",
+                "SOLARA 26.4.1 | {} FPS ({:.1} MS) | {}",
                 m.fps,
                 m.frame_ms,
                 day_phase_label(m.day_time_ticks)
@@ -2885,6 +2887,7 @@ pub fn build_full_ui_vertices_layered(m: &HudModel) -> HudUiLayers {
                 ContainerMenuKind::Crafter => "Crafter",
                 ContainerMenuKind::Generic3x3 => "Dispenser",
                 ContainerMenuKind::DoubleChest => "Large Chest",
+                ContainerMenuKind::Jukebox => "Jukebox",
                 _ => "Chest",
             }
         } else {

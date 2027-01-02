@@ -226,7 +226,7 @@ impl Default for ServerProperties {
         Self {
             server_ip: "0.0.0.0".into(),
             server_port: 25565,
-            motd: "A Solara-Server Rust Server (MC 26.3)".into(),
+            motd: "A Solara-Server Rust Server (MC 26.4.1)".into(),
             max_players: 100,
             online_mode: true,
             white_list: false,
@@ -313,7 +313,7 @@ impl ServerProperties {
 
     pub fn to_properties_string(&self) -> String {
         format!(
-            "# Solara-Server server properties (Minecraft 26.3)\n\
+            "# Solara-Server server properties (Minecraft 26.4.1)\n\
              server-ip={}\n\
              server-port={}\n\
              motd={}\n\

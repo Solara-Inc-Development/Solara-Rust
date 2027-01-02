@@ -1,4 +1,4 @@
-//! Configuration and Play state packets for Minecraft: Java Edition 26.3 (protocol 777).
+//! Configuration and Play state packets for Minecraft: Java Edition 26.4.1 (protocol 779).
 
 use crate::MINECRAFT_VERSION;
 use crate::buf::{PacketReader, PacketWriter};
@@ -211,7 +211,7 @@ impl PlayerSpawnInfo<'_> {
     }
 }
 
-/// `ClientboundLoginPacket` (`minecraft:login`, Play state) verified against MC `26.3` bytecode.
+/// `ClientboundLoginPacket` (`minecraft:login`, Play state) verified against MC `26.4.1` bytecode.
 #[derive(Debug, Clone)]
 pub struct PlayLoginS2c<'a> {
     pub entity_id: i32,
@@ -246,7 +246,7 @@ impl PlayLoginS2c<'_> {
 
         self.spawn.encode_into(&mut w);
 
-        // Trailing booleans in MC 26.3 ClientboundLoginPacket
+        // Trailing booleans in MC 26.4.1 ClientboundLoginPacket
         w.write_bool(self.online_mode);
         w.write_bool(self.enforces_secure_chat);
         w.into_inner()
@@ -270,7 +270,7 @@ pub fn encode_set_chunk_cache_center(chunk_x: i32, chunk_z: i32) -> Vec<u8> {
     w.into_inner()
 }
 
-/// `ClientboundPlayerPositionPacket` (`minecraft:player_position`) in MC `26.3`.
+/// `ClientboundPlayerPositionPacket` (`minecraft:player_position`) in MC `26.4.1`.
 pub fn encode_player_position(
     teleport_id: i32,
     pos: [f64; 3],
@@ -293,7 +293,7 @@ pub fn encode_player_position(
     w.into_inner()
 }
 
-/// Decodes `ServerboundAcceptTeleportationPacket` in MC `26.3`.
+/// Decodes `ServerboundAcceptTeleportationPacket` in MC `26.4.1`.
 #[derive(Debug, Clone, Copy)]
 pub struct AcceptTeleportC2s {
     pub teleport_id: i32,

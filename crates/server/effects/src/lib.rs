@@ -865,7 +865,11 @@ mod tests {
     fn effect_bounds_max_amplifier_and_color_mixing_are_safe() {
         let mut fx = PlayerEffects::new();
         // Out-of-range, non-positive duration, and instantaneous effects must not persist.
-        fx.apply(40, 0, 100);
+        fx.apply(
+            solara_data::generated_effects::TOTAL_MOB_EFFECTS as u32,
+            0,
+            100,
+        );
         fx.apply(u32::MAX, 0, 100);
         fx.apply(effect_id::SPEED, 0, 0);
         fx.apply(effect_id::SPEED, 0, -1);

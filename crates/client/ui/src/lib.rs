@@ -102,7 +102,7 @@ mod tests {
             tab_list_open: true,
             tab_list: TabListView {
                 header: "Solara-Rust".into(),
-                footer: "MC 26.3".into(),
+                footer: "MC 26.4.1".into(),
                 players: vec![("Alice".into(), 18, Some([240, 90, 90, 255]))],
             },
             border_warning_alpha: 0.35,
@@ -313,7 +313,7 @@ mod tests {
 
         // Phase 25: Shulker Box menu, Hardcore hearts, Spectator badge, Advancement toast & modal
         assert_eq!(
-            ContainerMenuKind::from_protocol_id(20),
+            ContainerMenuKind::from_protocol_id(21),
             Some(ContainerMenuKind::ShulkerBox)
         );
         assert_eq!(
@@ -347,7 +347,7 @@ mod tests {
         model.container.open = true;
         model.container.menu = ContainerMenuKind::Merchant;
         assert_eq!(
-            ContainerMenuKind::from_protocol_id(19),
+            ContainerMenuKind::from_protocol_id(20),
             Some(ContainerMenuKind::Merchant)
         );
         assert_eq!(
@@ -432,9 +432,9 @@ mod tests {
     }
 
     #[test]
-    fn all_25_mc_26_3_menus_utf8_merchant_and_tooltip_guards() {
-        // Every MC 26.3 menu protocol ID (0..=24) resolves and produces exact slot rect counts.
-        for id in 0..=24i32 {
+    fn all_26_mc_26_4_1_menus_utf8_merchant_and_tooltip_guards() {
+        // Every MC 26.4.1 menu protocol ID (0..=25) resolves and produces exact slot rect counts.
+        for id in 0..=25i32 {
             let menu = ContainerMenuKind::from_protocol_id(id)
                 .unwrap_or_else(|| panic!("missing menu protocol id {id}"));
             let rects = container_slot_rects(1280.0, 720.0, menu);
@@ -444,7 +444,7 @@ mod tests {
                 "slot rect count mismatch for menu id {id} ({menu:?})"
             );
         }
-        assert_eq!(ContainerMenuKind::from_protocol_id(25), None);
+        assert_eq!(ContainerMenuKind::from_protocol_id(26), None);
 
         // Tooltip is suppressed while carrying a stack, and appears cleanly when cursor is empty.
         let slot = UiSlotDisplay {

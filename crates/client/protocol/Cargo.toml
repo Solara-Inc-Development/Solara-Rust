@@ -10,9 +10,7 @@ default = []
 dev-offline = []
 
 [dependencies]
-rand.workspace = true
 reqwest.workspace = true
-rsa.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 solara-protocol.workspace = true

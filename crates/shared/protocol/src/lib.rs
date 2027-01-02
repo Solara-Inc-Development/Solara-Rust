@@ -1,5 +1,5 @@
-//! Shared Minecraft: Java Edition 26.3 (protocol 777) wire primitives, framing,
-//! NBT codecs, AES-128-CFB8 transport crypto, and core handshake/status/login packets.
+//! Shared Minecraft: Java Edition 26.4.1 (protocol 779) wire primitives, framing,
+//! NBT codecs, X25519/HKDF/AES-128-CFB8 transport crypto, and core handshake/status/login packets.
 //!
 //! All decoders enforce strict length and depth bounds and never panic on untrusted input.
 
@@ -20,7 +20,7 @@ pub use resource_pack::{
 };
 
 /// Targeted Minecraft: Java Edition version name.
-pub const MINECRAFT_VERSION: &str = "26.3";
+pub const MINECRAFT_VERSION: &str = "26.4.1";
 
-/// Targeted Minecraft: Java Edition protocol number (26.3 "Wilderness Bound").
-pub const PROTOCOL_VERSION: i32 = 777;
+/// Targeted Minecraft: Java Edition protocol number (26.4.1).
+pub const PROTOCOL_VERSION: i32 = 779;

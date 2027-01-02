@@ -1,10 +1,10 @@
-//! Clean-room Vanilla MC `26.3` container window layouts, `2x2` / `3x3` shaped & shapeless
+//! Clean-room Vanilla MC `26.4.1` container window layouts, `2x2` / `3x3` shaped & shapeless
 //! crafting grid matcher, and server-authoritative `CONTAINER_CLICK` slot transaction engine.
 
 use crate::{ItemStack, PlayerInventory};
 use solara_data::generated_items::id as item_id;
 
-/// MC `26.3` `Registries.MENU` protocol IDs (`registries.json`).
+/// MC `26.4.1` `Registries.MENU` protocol IDs (`registries.json`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuKind {
     Player,       // container_id = 0
@@ -12,24 +12,24 @@ pub enum MenuKind {
     DoubleChest,  // 5 = minecraft:generic_9x6
     Generic3x3,   // 6 = minecraft:generic_3x3 (dispenser / dropper)
     Crafter,      // 7 = minecraft:crafter_3x3
-    Anvil,        // 8 = minecraft:anvil
-    Beacon,       // 9 = minecraft:beacon
-    BlastFurnace, // 10 = minecraft:blast_furnace
-    BrewingStand, // 11 = minecraft:brewing_stand
-    Crafting,     // 12 = minecraft:crafting
-    Enchantment,  // 13 = minecraft:enchantment
-    Furnace,      // 14 = minecraft:furnace
-    Grindstone,   // 15 = minecraft:grindstone
-    Hopper,       // 16 = minecraft:hopper
-    Lectern,      // 17 = minecraft:lectern
-    Loom,         // 18 = minecraft:loom
-    Merchant,     // 19 = minecraft:merchant
-    ShulkerBox,   // 20 = minecraft:shulker_box
+    Anvil,        // 9 = minecraft:anvil
+    Beacon,       // 10 = minecraft:beacon
+    BlastFurnace, // 11 = minecraft:blast_furnace
+    BrewingStand, // 12 = minecraft:brewing_stand
+    Crafting,     // 13 = minecraft:crafting
+    Enchantment,  // 14 = minecraft:enchantment
+    Furnace,      // 15 = minecraft:furnace
+    Grindstone,   // 16 = minecraft:grindstone
+    Hopper,       // 17 = minecraft:hopper
+    Lectern,      // 18 = minecraft:lectern
+    Loom,         // 19 = minecraft:loom
+    Merchant,     // 20 = minecraft:merchant
+    ShulkerBox,   // 21 = minecraft:shulker_box
     EnderChest,   // 2 = minecraft:generic_9x3 (per-player persistent)
-    Smithing,     // 21 = minecraft:smithing
-    Smoker,       // 22 = minecraft:smoker
-    Cartography,  // 23 = minecraft:cartography_table
-    Stonecutter,  // 24 = minecraft:stonecutter
+    Smithing,     // 22 = minecraft:smithing
+    Smoker,       // 23 = minecraft:smoker
+    Cartography,  // 24 = minecraft:cartography_table
+    Stonecutter,  // 25 = minecraft:stonecutter
 }
 
 impl MenuKind {
@@ -40,23 +40,23 @@ impl MenuKind {
             Self::DoubleChest => Some(5),
             Self::Generic3x3 => Some(6),
             Self::Crafter => Some(7),
-            Self::Anvil => Some(8),
-            Self::Beacon => Some(9),
-            Self::BlastFurnace => Some(10),
-            Self::BrewingStand => Some(11),
-            Self::Crafting => Some(12),
-            Self::Enchantment => Some(13),
-            Self::Furnace => Some(14),
-            Self::Grindstone => Some(15),
-            Self::Hopper => Some(16),
-            Self::Lectern => Some(17),
-            Self::Loom => Some(18),
-            Self::Merchant => Some(19),
-            Self::ShulkerBox => Some(20),
-            Self::Smithing => Some(21),
-            Self::Smoker => Some(22),
-            Self::Cartography => Some(23),
-            Self::Stonecutter => Some(24),
+            Self::Anvil => Some(9),
+            Self::Beacon => Some(10),
+            Self::BlastFurnace => Some(11),
+            Self::BrewingStand => Some(12),
+            Self::Crafting => Some(13),
+            Self::Enchantment => Some(14),
+            Self::Furnace => Some(15),
+            Self::Grindstone => Some(16),
+            Self::Hopper => Some(17),
+            Self::Lectern => Some(18),
+            Self::Loom => Some(19),
+            Self::Merchant => Some(20),
+            Self::ShulkerBox => Some(21),
+            Self::Smithing => Some(22),
+            Self::Smoker => Some(23),
+            Self::Cartography => Some(24),
+            Self::Stonecutter => Some(25),
         }
     }
 

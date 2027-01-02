@@ -1,8 +1,8 @@
-//! Differential parity & fuzzing tests for `client-protocol` (MC 26.3 Play packet decoder).
+//! Differential parity & fuzzing tests for `client-protocol` (MC 26.4.1 Play packet decoder).
 //!
 //! Feeds deterministic pseudo-random payloads across all S2C Play packet IDs `0..=160`
 //! into the live `handle_play_packet` dispatcher over an in-memory duplex stream and verifies
-//! zero panics and exact Vanilla/MC 26.3 wire parity on key packets.
+//! zero panics and exact Vanilla/MC 26.4.1 wire parity on key packets.
 
 use client_protocol::client::ClientConnection;
 use client_protocol::config_play::{PlayServerEvent, handle_play_packet};
@@ -38,7 +38,17 @@ async fn client_play_decoder_parity_known_packets() {
     let (client_io, _server_io) = tokio::io::duplex(64 * 1024);
     let mut conn = ClientConnection::from_stream(client_io);
 
-    // MC 26.3 SET_EXPERIENCE (f32 progress, VarInt level, VarInt total_xp)
+    // MC 26.4.1 constants sanity check
+    assert_eq!(client_protocol::MINECRAFT_VERSION, "26.4.1");
+    assert_eq!(client_protocol::PROTOCOL_VERSION, 779);
+    assert_eq!(
+        client_protocol::generated_packets::configuration::clientbound::COMMANDS,
+        0x15
+    );
+    assert_eq!(s2c::ADD_ENTITY_MOTION, 0x02);
+    assert_eq!(client_protocol::config_play::ENTITY_TYPE_PLAYER, 161);
+
+    // MC 26.4.1 SET_EXPERIENCE (f32 progress, VarInt level, VarInt total_xp)
     let mut xp_w = PacketWriter::new();
     xp_w.write_f32(0.75);
     xp_w.write_varint(12);
@@ -59,7 +69,7 @@ async fn client_play_decoder_parity_known_packets() {
         other => panic!("unexpected event: {other:?}"),
     }
 
-    // MC 26.3 BOSS_EVENT (Add op)
+    // MC 26.4.1 BOSS_EVENT (Add op)
     let boss_id = Uuid::new_v4();
     let mut boss_w = PacketWriter::new();
     boss_w.write_uuid(boss_id);
@@ -82,7 +92,7 @@ async fn client_play_decoder_parity_known_packets() {
         other => panic!("unexpected event: {other:?}"),
     }
 
-    // MC 26.3 SET_HEALTH
+    // MC 26.4.1 SET_HEALTH
     let mut hp_w = PacketWriter::new();
     hp_w.write_f32(18.5);
     hp_w.write_varint(19);

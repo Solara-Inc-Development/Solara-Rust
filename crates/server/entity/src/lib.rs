@@ -384,9 +384,9 @@ mod tests {
     }
 
     #[test]
-    fn phase34_entity_catalog_covers_all_161_mc_26_3_types() {
-        assert_eq!(total_supported_entity_types(), 161);
-        for id in 0..161u32 {
+    fn phase34_entity_catalog_covers_all_163_mc_26_4_1_types() {
+        assert_eq!(total_supported_entity_types(), 163);
+        for id in 0..163u32 {
             assert!(
                 spec_for_protocol_id(id).is_some(),
                 "missing server entity spec for protocol id {id}"

@@ -1,6 +1,6 @@
-//! Shared clean-room generated Minecraft: Java Edition 26.3 (protocol 777) tables:
-//! blocks (`117` property schemas), items (`1,658`), entity types (`161`) + hitboxes,
-//! sound events (`1,991`), particles (`128`), and mob effects (`40`).
+//! Shared clean-room generated Minecraft: Java Edition 26.4.1 (protocol 779) tables:
+//! blocks (`118` property schemas), items (`1,686`), entity types (`163`) + hitboxes,
+//! sound events (`2,049`), particles (`128`), and mob effects (`41`).
 
 pub mod biomes;
 pub mod entity_catalog;
@@ -18,7 +18,7 @@ pub use entity_catalog::{
 pub use particle_catalog::{ParticleSpec, covered_particle_type_count, particle_spec};
 
 const _: () = {
-    assert!(biomes::TOTAL_BIOMES >= 67);
+    assert!(biomes::TOTAL_BIOMES >= 68);
     assert!(generated_blocks::TOTAL_BLOCKS >= 1000);
     assert!(generated_items::TOTAL_ITEMS >= 1600);
     assert!(generated_sounds::TOTAL_SOUND_EVENTS >= 1900);
@@ -26,7 +26,7 @@ const _: () = {
     assert!(generated_effects::TOTAL_MOB_EFFECTS >= 35);
 };
 
-/// Returns `(width, height)` bounding-box dimensions in blocks for all `161` MC `26.3` `entity_type` IDs.
+/// Returns `(width, height)` bounding-box dimensions in blocks for all `163` MC `26.4.1` `entity_type` IDs.
 pub const fn entity_hitbox(entity_type: u32) -> (f32, f32) {
     match entity_catalog::entity_type_spec(entity_type) {
         Some(spec) => (spec.width, spec.height),
@@ -122,7 +122,7 @@ pub const fn is_horse_armor_item(item_id: u32) -> bool {
     )
 }
 
-/// Canonical `(short_hud_tag, rgba_color)` for all `40` MC `26.3` `minecraft:mob_effect` IDs (`0..=39`).
+/// Canonical `(short_hud_tag, rgba_color)` for all `41` MC `26.4.1` `minecraft:mob_effect` IDs (`0..=40`).
 pub const fn mob_effect_badge(effect_id: u32) -> (&'static str, [u8; 4]) {
     match effect_id {
         0 => ("SPEED", [51, 235, 255, 245]),
@@ -165,11 +165,12 @@ pub const fn mob_effect_badge(effect_id: u32) -> (&'static str, [u8; 4]) {
         37 => ("OOZING", [153, 255, 163, 245]),
         38 => ("INFESTED", [140, 155, 140, 245]),
         39 => ("NAUTILUS", [62, 178, 192, 245]),
+        40 => ("FREEZING", [122, 208, 255, 245]),
         _ => ("EFFECT", [190, 168, 248, 245]),
     }
 }
 
-/// Returns `(rgba_tint, upper_display_name)` for all `46` MC `26.3` `minecraft:potion` IDs (`0..=45`).
+/// Returns `(rgba_tint, upper_display_name)` for all `48` MC `26.4.1` `minecraft:potion` IDs (`0..=47`).
 pub const fn potion_color_and_name(potion_id: u8) -> ([u8; 4], &'static str) {
     match potion_id {
         0 => ([56, 93, 198, 255], "WATER"),
@@ -196,6 +197,7 @@ pub const fn potion_color_and_name(potion_id: u8) -> ([u8; 4], &'static str) {
         43 => ([140, 122, 108, 255], "WEAVING"),
         44 => ([153, 255, 163, 255], "OOZING"),
         45 => ([140, 155, 140, 255], "INFESTED"),
+        46 | 47 => ([122, 208, 255, 255], "FREEZING"),
         _ => ([56, 93, 198, 255], "POTION"),
     }
 }
@@ -460,8 +462,10 @@ pub const fn is_valid_beacon_primary(effect_id: u32, pyramid_level: u8) -> bool 
     }
 }
 
-/// Official MC `26.3` `Registries.MENU` protocol ID for `minecraft:merchant`.
-pub const MENU_MERCHANT_ID: i32 = 19;
+/// Official MC `26.4.1` `Registries.MENU` protocol ID for `minecraft:jukebox`.
+pub const MENU_JUKEBOX_ID: i32 = 8;
+/// Official MC `26.4.1` `Registries.MENU` protocol ID for `minecraft:merchant`.
+pub const MENU_MERCHANT_ID: i32 = 20;
 
 /// Official MC `26.3` `Registries.VILLAGER_PROFESSION` (`0..=14`, 15 entries).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -687,11 +691,11 @@ pub const fn conduit_effect_radius(frame_blocks: usize) -> f64 {
     }
 }
 
-/// Official MC `26.3` `Registries.MENU` protocol IDs for Phase 34 utility blocks.
-pub const MENU_LECTERN_ID: i32 = 17;
-pub const MENU_LOOM_ID: i32 = 18;
-pub const MENU_CARTOGRAPHY_ID: i32 = 23;
-pub const MENU_STONECUTTER_ID: i32 = 24;
+/// Official MC `26.4.1` `Registries.MENU` protocol IDs for Phase 34 utility blocks.
+pub const MENU_LECTERN_ID: i32 = 18;
+pub const MENU_LOOM_ID: i32 = 19;
+pub const MENU_CARTOGRAPHY_ID: i32 = 24;
+pub const MENU_STONECUTTER_ID: i32 = 25;
 
 /// Returns `true` if `key` is a standing, wall, or hanging sign block.
 pub fn is_sign_block_key(key: &str) -> bool {
@@ -838,7 +842,7 @@ mod tests {
             item_tool_spec(generated_items::id::IRON_PICKAXE),
             (ToolCategory::Pickaxe, ToolTier::Iron, 6.0)
         );
-        assert_eq!(biomes::BIOMES.len(), 67);
+        assert_eq!(biomes::BIOMES.len(), 68);
         assert_eq!(
             biomes::biome_name_by_id(biomes::id::DAPPLED_FOREST),
             "minecraft:dappled_forest"
@@ -856,8 +860,8 @@ mod tests {
             covered_entity_type_count(),
             generated_entities::TOTAL_ENTITY_TYPES
         );
-        assert_eq!(generated_entities::TOTAL_ENTITY_TYPES, 161);
-        assert_eq!(entity_type_spec(161), None);
+        assert_eq!(generated_entities::TOTAL_ENTITY_TYPES, 163);
+        assert_eq!(entity_type_spec(163), None);
 
         assert_eq!(
             covered_particle_type_count(),

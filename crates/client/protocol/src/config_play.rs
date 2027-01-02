@@ -1,4 +1,4 @@
-//! Client-side Configuration and Play state handlers for Minecraft 26.3 (protocol 777).
+//! Client-side Configuration and Play state handlers for Minecraft 26.4.1 (protocol 779).
 
 use crate::MINECRAFT_VERSION;
 use crate::buf::{PacketReader, PacketWriter};
@@ -210,6 +210,9 @@ pub async fn complete_configuration(
                 let mut r = PacketReader::new(&payload);
                 summary.tag_groups_received = r.read_usize_bounded(1024)?;
             }
+            s2c::COMMANDS => {
+                // MC 26.4.1 sends commands during Configuration; intentionally ignored for now.
+            }
             s2c::FINISH_CONFIGURATION => {
                 conn.send_packet(c2s::FINISH_CONFIGURATION, &[]).await?;
                 return Ok(summary);
@@ -359,7 +362,7 @@ pub struct RemotePlayerInfo {
 
 pub use solara_protocol::packets::SoundSource;
 
-/// Decoded `Holder<SoundEvent>` wire value in MC `26.3` (`777`).
+/// Decoded `Holder<SoundEvent>` wire value in MC `26.4.1` (`779`).
 #[derive(Debug, Clone, PartialEq)]
 pub enum SoundHolder {
     RegistryId(u32),
@@ -627,7 +630,7 @@ pub use solara_protocol::packets::{
     encode_set_beacon,
 };
 
-/// Wire representation of a single offer inside `ClientboundMerchantOffersPacket` (`0x35`).
+/// Wire representation of a single offer inside `ClientboundMerchantOffersPacket` (`0x36`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct MerchantOfferWireClient {
     pub cost_a_item: u32,
@@ -645,7 +648,7 @@ pub struct MerchantOfferWireClient {
     pub demand: i32,
 }
 
-/// Rich decoded MC `26.3` `ItemStack` carrying damage, enchantments, repair cost, potion contents, trim, glint & custom name.
+/// Rich decoded MC `26.4.1` `ItemStack` carrying damage, enchantments, repair cost, potion contents, trim, glint & custom name.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DecodedItemStack {
     pub item_id: u32,
@@ -670,7 +673,7 @@ impl DecodedItemStack {
     }
 }
 
-/// Decoded partial `SET_ENTITY_DATA` (`0x65`) update covering player pose/air/fire/effects,
+/// Decoded partial `SET_ENTITY_DATA` (`0x66`) update covering player pose/air/fire/effects,
 /// AgeableMob baby flag, Sheep sheared bit, ExperienceOrb XP value, AreaEffectCloud, and Arrow colors.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct EntityMetadataUpdate {
@@ -698,7 +701,7 @@ pub struct EntityMetadataUpdate {
     pub horse_has_chest: Option<bool>,
 }
 
-/// Bitfield flags for MC `26.3` `ServerboundPlayerInputPacket` (`c2s::PLAYER_INPUT = 0x2B`).
+/// Bitfield flags for MC `26.4.1` `ServerboundPlayerInputPacket` (`c2s::PLAYER_INPUT = 0x2B`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PlayerInputFlags {
     pub raw: u8,
@@ -759,7 +762,7 @@ impl PlayerInputFlags {
     }
 }
 
-/// Encodes MC `26.3` `ServerboundContainerButtonClickPacket` (`c2s::CONTAINER_BUTTON_CLICK = 0x11`).
+/// Encodes MC `26.4.1` `ServerboundContainerButtonClickPacket` (`c2s::CONTAINER_BUTTON_CLICK = 0x11`).
 pub fn encode_container_button_click(container_id: i32, button_id: i32) -> Vec<u8> {
     let mut w = PacketWriter::with_capacity(10);
     w.write_varint(container_id);
@@ -767,7 +770,7 @@ pub fn encode_container_button_click(container_id: i32, button_id: i32) -> Vec<u
     w.into_inner()
 }
 
-/// MC `26.3` `ServerboundPlayerCommandPacket.Action` ordinal constants (`c2s::PLAYER_COMMAND = 0x2A`).
+/// MC `26.4.1` `ServerboundPlayerCommandPacket.Action` ordinal constants (`c2s::PLAYER_COMMAND = 0x2A`).
 pub mod player_command_action {
     pub const STOP_SLEEPING: i32 = 2;
     pub const START_RIDING_JUMP: i32 = 3;
@@ -775,7 +778,7 @@ pub mod player_command_action {
     pub const OPEN_INVENTORY: i32 = 5;
 }
 
-/// Encodes MC `26.3` `ServerboundMoveVehiclePacket` (`c2s::MOVE_VEHICLE = 0x22`).
+/// Encodes MC `26.4.1` `ServerboundMoveVehiclePacket` (`c2s::MOVE_VEHICLE = 0x22`).
 pub fn encode_move_vehicle(pos: [f64; 3], y_rot: f32, x_rot: f32, on_ground: bool) -> Vec<u8> {
     let mut w = PacketWriter::with_capacity(36);
     w.write_f64(pos[0]);
@@ -787,7 +790,7 @@ pub fn encode_move_vehicle(pos: [f64; 3], y_rot: f32, x_rot: f32, on_ground: boo
     w.into_inner()
 }
 
-/// Encodes MC `26.3` `ServerboundPaddleBoatPacket` (`c2s::PADDLE_BOAT = 0x23`).
+/// Encodes MC `26.4.1` `ServerboundPaddleBoatPacket` (`c2s::PADDLE_BOAT = 0x23`).
 pub fn encode_paddle_boat(left: bool, right: bool) -> Vec<u8> {
     let mut w = PacketWriter::with_capacity(2);
     w.write_bool(left);
@@ -795,7 +798,7 @@ pub fn encode_paddle_boat(left: bool, right: bool) -> Vec<u8> {
     w.into_inner()
 }
 
-/// Encodes MC `26.3` `ServerboundPlayerCommandPacket` (`c2s::PLAYER_COMMAND = 0x2A`).
+/// Encodes MC `26.4.1` `ServerboundPlayerCommandPacket` (`c2s::PLAYER_COMMAND = 0x2A`).
 pub fn encode_player_command(entity_id: i32, action: i32, data: i32) -> Vec<u8> {
     let mut w = PacketWriter::with_capacity(15);
     w.write_varint(entity_id);
@@ -804,7 +807,7 @@ pub fn encode_player_command(entity_id: i32, action: i32, data: i32) -> Vec<u8> 
     w.into_inner()
 }
 
-/// Encodes MC `26.3` `ServerboundRenameItemPacket` (`c2s::RENAME_ITEM = 0x31`).
+/// Encodes MC `26.4.1` `ServerboundRenameItemPacket` (`c2s::RENAME_ITEM = 0x31`).
 pub fn encode_rename_item(name: &str) -> Vec<u8> {
     let clipped: String = name.chars().take(50).collect();
     let mut w = PacketWriter::with_capacity(4 + clipped.len());
@@ -812,7 +815,7 @@ pub fn encode_rename_item(name: &str) -> Vec<u8> {
     w.into_inner()
 }
 
-/// Encodes MC `26.3` `ServerboundInteractPacket` (`c2s::INTERACT = 0x1A`):
+/// Encodes MC `26.4.1` `ServerboundInteractPacket` (`c2s::INTERACT = 0x1A`):
 /// `(entityId: VarInt, hand: VarInt, location: LpVec3::ZERO(0x00), usingSecondaryAction: bool)`.
 pub fn encode_interact_entity(entity_id: i32, hand: i32, using_secondary_action: bool) -> Vec<u8> {
     let mut w = PacketWriter::with_capacity(10);
@@ -842,7 +845,7 @@ fn write_hashed_stack(w: &mut PacketWriter, item_id: u32, count: u8) {
     }
 }
 
-/// Encodes MC `26.3` `ServerboundContainerClickPacket` (`c2s::CONTAINER_CLICK = 0x12`).
+/// Encodes MC `26.4.1` `ServerboundContainerClickPacket` (`c2s::CONTAINER_CLICK = 0x12`).
 pub fn encode_container_click(
     container_id: i32,
     state_id: i32,
@@ -1165,7 +1168,7 @@ pub fn encode_chat_command(command: &str) -> Vec<u8> {
     w.into_inner()
 }
 
-/// Encodes MC `26.3` `ServerboundChatPacket` (`c2s::CHAT = 0x09`, unsigned chat message).
+/// Encodes MC `26.4.1` `ServerboundChatPacket` (`c2s::CHAT = 0x09`, unsigned chat message).
 pub fn encode_chat_message(message: &str) -> Vec<u8> {
     let clipped: String = message.chars().take(256).collect();
     let epoch_ms = std::time::SystemTime::now()
@@ -1993,8 +1996,8 @@ pub async fn handle_play_packet(
     Ok(PlayServerEvent::Other(pkt_id))
 }
 
-/// Decodes MC `26.3` `ItemStack.OPTIONAL_STREAM_CODEC` including `damage`, `custom_name`,
-/// `enchantments` (`13`), `stored_enchantments` (`45`), `repair_cost` (`19`), and `enchantment_glint_override` (`21`).
+/// Decodes MC `26.4.1` `ItemStack.OPTIONAL_STREAM_CODEC` including `damage`, `custom_name`,
+/// `enchantments` (`13`), `stored_enchantments` (`46`), `repair_cost` (`19`), and `enchantment_glint_override` (`21`).
 pub fn read_optional_item_stack_full(r: &mut PacketReader<'_>) -> ProtocolResult<DecodedItemStack> {
     let raw_cnt = r.read_varint()?;
     if raw_cnt <= 0 {
@@ -2118,13 +2121,13 @@ fn nbt_text_to_plain(tag: &crate::nbt::NbtTag) -> String {
     }
 }
 
-/// Decodes MC `26.3` `ItemStack.OPTIONAL_STREAM_CODEC` into `(item_id, count, damage)`.
+/// Decodes MC `26.4.1` `ItemStack.OPTIONAL_STREAM_CODEC` into `(item_id, count, damage)`.
 pub fn read_optional_item_stack(r: &mut PacketReader<'_>) -> ProtocolResult<(u32, u8, u16)> {
     let full = read_optional_item_stack_full(r)?;
     Ok((full.item_id, full.count, full.damage))
 }
 
-/// Decodes `(slot, DecodedItemStack)` from MC `26.3` `ClientboundSetPlayerInventoryPacket` (`0x6E`).
+/// Decodes `(slot, DecodedItemStack)` from MC `26.4.1` `ClientboundSetPlayerInventoryPacket` (`0x6F`).
 pub fn decode_set_player_inventory_slot_full(
     r: &mut PacketReader<'_>,
 ) -> ProtocolResult<(usize, DecodedItemStack)> {
@@ -2133,7 +2136,7 @@ pub fn decode_set_player_inventory_slot_full(
     Ok((slot, item))
 }
 
-/// Decodes `(slot, item_id, count, damage)` from MC `26.3` `ClientboundSetPlayerInventoryPacket` (`0x6E`).
+/// Decodes `(slot, item_id, count, damage)` from MC `26.4.1` `ClientboundSetPlayerInventoryPacket` (`0x6F`).
 pub fn decode_set_player_inventory_slot(
     r: &mut PacketReader<'_>,
 ) -> ProtocolResult<(usize, u32, u8, u16)> {
@@ -2142,7 +2145,7 @@ pub fn decode_set_player_inventory_slot(
 }
 
 /// Safely extracts player flags/air, AgeableMob `DATA_BABY_ID` (`16`), Sheep `DATA_WOOL_ID` (`18`),
-/// and ExperienceOrb `DATA_VALUE` (`8`) from MC `26.3` `ClientboundSetEntityDataPacket` (`0x65`).
+/// and ExperienceOrb `DATA_VALUE` (`8`) from MC `26.4.1` `ClientboundSetEntityDataPacket` (`0x66`).
 pub fn decode_entity_metadata_ext(r: &mut PacketReader<'_>) -> Option<EntityMetadataUpdate> {
     let mut saw_any = false;
     let mut out = EntityMetadataUpdate::default();
@@ -2255,7 +2258,7 @@ pub fn decode_entity_metadata_ext(r: &mut PacketReader<'_>) -> Option<EntityMeta
     saw_any.then_some(out)
 }
 
-/// Safely extracts `(on_fire, sneaking, sprinting, air_supply)` from MC `26.3` `ClientboundSetEntityDataPacket` (`0x65`).
+/// Safely extracts `(on_fire, sneaking, sprinting, air_supply)` from MC `26.4.1` `ClientboundSetEntityDataPacket` (`0x66`).
 pub fn decode_entity_metadata_partial(
     r: &mut PacketReader<'_>,
 ) -> Option<(bool, bool, bool, Option<i32>)> {
@@ -2853,5 +2856,32 @@ mod tests {
         let hmeta = decode_entity_metadata_ext(&mut hr).unwrap();
         assert_eq!(hmeta.horse_tamed, Some(true));
         assert_eq!(hmeta.horse_variant, Some(258));
+    }
+
+    #[tokio::test]
+    async fn complete_configuration_ignores_commands_packet() {
+        use generated_packets::configuration::{clientbound as s2c, serverbound as c2s};
+        let (client_io, server_io) = tokio::io::duplex(4096);
+        let srv_task = tokio::spawn(async move {
+            let mut srv = ClientConnection::from_stream(server_io);
+            let (id, _) = srv.read_packet().await.unwrap();
+            assert_eq!(id, c2s::CUSTOM_PAYLOAD);
+            let (id, _) = srv.read_packet().await.unwrap();
+            assert_eq!(id, c2s::CLIENT_INFORMATION);
+
+            srv.send_packet(s2c::COMMANDS, &[0x00]).await.unwrap();
+            srv.send_packet(s2c::FINISH_CONFIGURATION, &[])
+                .await
+                .unwrap();
+
+            let (id, payload) = srv.read_packet().await.unwrap();
+            assert_eq!(id, c2s::FINISH_CONFIGURATION);
+            assert!(payload.is_empty());
+        });
+
+        let mut conn = ClientConnection::from_stream(client_io);
+        let summary = complete_configuration(&mut conn, 8).await.unwrap();
+        assert_eq!(summary.registries_received, 0);
+        srv_task.await.unwrap();
     }
 }

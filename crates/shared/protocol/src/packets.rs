@@ -5,21 +5,25 @@ use md5::{Digest, Md5};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-/// Official `minecraft:player` protocol ID in `minecraft:entity_type` for MC 26.3 (`777`).
-pub const ENTITY_TYPE_PLAYER: i32 = 159;
+/// Official `minecraft:player` protocol ID in `minecraft:entity_type` for MC 26.4.1 (`779`).
+pub const ENTITY_TYPE_PLAYER: i32 = 161;
 
-/// Official MC `26.3` `Registries.DATA_COMPONENT_TYPE` protocol IDs (`registries.json`).
+/// Official MC `26.4.1` `Registries.DATA_COMPONENT_TYPE` protocol IDs (`registries.json`).
 pub const DATA_COMPONENT_MAX_DAMAGE_ID: i32 = 2;
 pub const DATA_COMPONENT_DAMAGE_ID: i32 = 3;
 pub const DATA_COMPONENT_CUSTOM_NAME_ID: i32 = 6;
 pub const DATA_COMPONENT_ENCHANTMENTS_ID: i32 = 13;
 pub const DATA_COMPONENT_REPAIR_COST_ID: i32 = 19;
 pub const DATA_COMPONENT_GLINT_OVERRIDE_ID: i32 = 21;
-pub const DATA_COMPONENT_STORED_ENCHANTMENTS_ID: i32 = 45;
-pub const DATA_COMPONENT_POTION_CONTENTS_ID: i32 = 53;
-pub const DATA_COMPONENT_TRIM_ID: i32 = 58;
+pub const DATA_COMPONENT_STORED_ENCHANTMENTS_ID: i32 = 46;
+pub const DATA_COMPONENT_POTION_CONTENTS_ID: i32 = 54;
+pub const DATA_COMPONENT_TRIM_ID: i32 = 59;
 
-/// Vanilla `BossEvent.BossBarColor` ordinals in MC `26.3` (`777`).
+/// MC `26.4.1` `ConnectionOptionsPacket` bit flags.
+pub const CONNECTION_OPT_ENCRYPTION: u8 = 0x01;
+pub const CONNECTION_OPT_COMPRESSION: u8 = 0x02;
+
+/// Vanilla `BossEvent.BossBarColor` ordinals in MC `26.4.1` (`779`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[repr(i32)]
 pub enum BossBarColor {
@@ -60,7 +64,7 @@ impl BossBarColor {
     }
 }
 
-/// Vanilla `BossEvent.BossBarOverlay` ordinals in MC `26.3` (`777`).
+/// Vanilla `BossEvent.BossBarOverlay` ordinals in MC `26.4.1` (`779`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[repr(i32)]
 pub enum BossBarOverlay {
@@ -94,7 +98,7 @@ impl BossBarOverlay {
     }
 }
 
-/// Decoded operation for MC `26.3` `ClientboundBossEventPacket` (`s2c::BOSS_EVENT = 0x09`).
+/// Decoded operation for MC `26.4.1` `ClientboundBossEventPacket` (`s2c::BOSS_EVENT = 0x0A`).
 #[derive(Debug, Clone, PartialEq)]
 pub enum BossEventOp {
     Add {
@@ -161,7 +165,7 @@ pub fn decode_set_beacon(r: &mut PacketReader<'_>) -> ProtocolResult<(Option<u32
     Ok((primary, secondary))
 }
 
-/// Vanilla `SoundSource` category ordinals in MC `26.3` (`777`).
+/// Vanilla `SoundSource` category ordinals in MC `26.4.1` (`779`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(i32)]
 pub enum SoundSource {
@@ -433,88 +437,144 @@ impl LoginHelloC2s {
     }
 }
 
-/// Clientbound Encryption Request (`minecraft:hello`, ID = 0x01 in 26.3).
+/// Clientbound Key Exchange (`minecraft:key`, ID = 0x01 in 26.4.1).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LoginHelloS2c {
+pub struct LoginKeyS2c {
+    pub salt: i64,
     pub server_id: String,
-    pub public_key_der: Vec<u8>,
-    pub verify_token: Vec<u8>,
+    pub server_key_der: Vec<u8>,
     pub should_authenticate: bool,
 }
 
-impl LoginHelloS2c {
-    pub const PACKET_ID: i32 = generated_packets::login::clientbound::HELLO;
+impl LoginKeyS2c {
+    pub const PACKET_ID: i32 = generated_packets::login::clientbound::KEY;
+    pub const MAX_KEY_BYTES: usize = 384;
 
     pub fn encode(&self) -> Vec<u8> {
         let mut w = PacketWriter::new();
+        w.write_i64(self.salt);
         w.write_string(&self.server_id);
-        w.write_byte_array(&self.public_key_der);
-        w.write_byte_array(&self.verify_token);
+        w.write_byte_array(&self.server_key_der);
         w.write_bool(self.should_authenticate);
         w.into_inner()
     }
 
     pub fn decode(r: &mut PacketReader<'_>) -> ProtocolResult<Self> {
         Ok(Self {
+            salt: r.read_i64()?,
             server_id: r.read_string(20)?,
-            public_key_der: r.read_byte_array(2048)?,
-            verify_token: r.read_byte_array(512)?,
+            server_key_der: r.read_byte_array(Self::MAX_KEY_BYTES)?,
             should_authenticate: r.read_bool()?,
         })
     }
 }
 
-/// Serverbound Encryption Response (`minecraft:key`, ID = 0x01 in 26.3).
+/// Serverbound Key Exchange Response (`minecraft:key`, ID = 0x01 in 26.4.1).
+///
+/// `signature` is a fixed 32-byte raw HMAC-SHA256 integrity digest (no VarInt length prefix).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoginKeyC2s {
-    pub shared_secret_encrypted: Vec<u8>,
-    pub verify_token_encrypted: Vec<u8>,
+    pub client_key_der: Vec<u8>,
+    pub signature: [u8; 32],
 }
 
 impl LoginKeyC2s {
     pub const PACKET_ID: i32 = generated_packets::login::serverbound::KEY;
+    pub const MAX_KEY_BYTES: usize = 384;
 
     pub fn encode(&self) -> Vec<u8> {
         let mut w = PacketWriter::new();
-        w.write_byte_array(&self.shared_secret_encrypted);
-        w.write_byte_array(&self.verify_token_encrypted);
+        w.write_byte_array(&self.client_key_der);
+        w.write_slice(&self.signature);
         w.into_inner()
     }
 
     pub fn decode(r: &mut PacketReader<'_>) -> ProtocolResult<Self> {
+        let client_key_der = r.read_byte_array(Self::MAX_KEY_BYTES)?;
+        let sig_slice = r.read_exact(32)?;
+        let mut signature = [0u8; 32];
+        signature.copy_from_slice(sig_slice);
         Ok(Self {
-            shared_secret_encrypted: r.read_byte_array(1024)?,
-            verify_token_encrypted: r.read_byte_array(1024)?,
+            client_key_der,
+            signature,
         })
     }
 }
 
-/// Clientbound Set Compression (`minecraft:login_compression`, ID = 0x03 in 26.3).
+/// Clientbound Setup Compression (`minecraft:setup_compression`, ID = 0x03 in 26.4.1).
+///
+/// Announces the threshold; compression activates after `login_acknowledged` when
+/// `LoginFinishedS2c::options` includes [`CONNECTION_OPT_COMPRESSION`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LoginCompressionS2c {
+pub struct LoginSetupCompressionS2c {
     pub threshold: i32,
 }
 
-impl LoginCompressionS2c {
-    pub const PACKET_ID: i32 = generated_packets::login::clientbound::LOGIN_COMPRESSION;
+impl LoginSetupCompressionS2c {
+    pub const PACKET_ID: i32 = generated_packets::login::clientbound::SETUP_COMPRESSION;
 
     pub fn encode(&self) -> Vec<u8> {
         let mut w = PacketWriter::new();
         w.write_varint(self.threshold);
         w.into_inner()
     }
+
+    pub fn decode(r: &mut PacketReader<'_>) -> ProtocolResult<Self> {
+        Ok(Self {
+            threshold: r.read_varint()?,
+        })
+    }
 }
 
-/// Clientbound Login Finished (`minecraft:login_finished`, ID = 0x02 in 26.3).
+/// Clientbound Apply Options (`minecraft:apply_options`, ID = 0x06 in 26.4.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LoginApplyOptionsS2c {
+    pub options: u8,
+}
+
+impl LoginApplyOptionsS2c {
+    pub const PACKET_ID: i32 = generated_packets::login::clientbound::APPLY_OPTIONS;
+
+    pub fn encode(&self) -> Vec<u8> {
+        let mut w = PacketWriter::with_capacity(1);
+        w.write_u8(self.options);
+        w.into_inner()
+    }
+
+    pub fn decode(r: &mut PacketReader<'_>) -> ProtocolResult<Self> {
+        Ok(Self {
+            options: r.read_u8()?,
+        })
+    }
+}
+
+/// Serverbound Options Applied (`minecraft:options_applied`, ID = 0x05 in 26.4.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct LoginOptionsAppliedC2s;
+
+impl LoginOptionsAppliedC2s {
+    pub const PACKET_ID: i32 = generated_packets::login::serverbound::OPTIONS_APPLIED;
+
+    pub fn encode(&self) -> Vec<u8> {
+        Vec::new()
+    }
+
+    pub fn decode(_r: &mut PacketReader<'_>) -> ProtocolResult<Self> {
+        Ok(Self)
+    }
+}
+
+/// Clientbound Login Finished (`minecraft:login_finished`, ID = 0x02 in 26.4.1).
 ///
-/// Verified against `ClientboundLoginFinishedPacket.class` in MC `26.3`:
-/// `GameProfile(uuid, name, properties)` followed by `sessionId: UUID`.
+/// Verified against `ClientboundLoginFinishedPacket.class` in MC `26.4.1`:
+/// `GameProfile(uuid, name, properties)`, `sessionId: UUID`, `options: u8`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoginFinishedS2c {
     pub uuid: Uuid,
     pub username: String,
     pub properties: Vec<ProfileProperty>,
     pub session_id: Uuid,
+    pub options: u8,
 }
 
 impl LoginFinishedS2c {
@@ -537,6 +597,7 @@ impl LoginFinishedS2c {
             }
         }
         w.write_uuid(self.session_id);
+        w.write_u8(self.options);
         w.into_inner()
     }
 
@@ -560,16 +621,18 @@ impl LoginFinishedS2c {
             });
         }
         let session_id = r.read_uuid()?;
+        let options = r.read_u8()?;
         Ok(Self {
             uuid,
             username,
             properties,
             session_id,
+            options,
         })
     }
 }
 
-/// Clientbound Login Disconnect (`minecraft:login_disconnect`, ID = 0x00 in 26.3).
+/// Clientbound Login Disconnect (`minecraft:login_disconnect`, ID = 0x00 in 26.4.1).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoginDisconnectS2c {
     pub reason_text: String,
@@ -588,7 +651,7 @@ impl LoginDisconnectS2c {
     }
 }
 
-/// Clientbound Login Custom Query (`minecraft:custom_query`, ID = 0x04 in 26.3).
+/// Clientbound Login Custom Query (`minecraft:custom_query`, ID = 0x04 in 26.4.1).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoginCustomQueryS2c {
     pub transaction_id: i32,
@@ -608,7 +671,7 @@ impl LoginCustomQueryS2c {
     }
 }
 
-/// Serverbound Login Custom Query Answer (`minecraft:custom_query_answer`, ID = 0x02 in 26.3).
+/// Serverbound Login Custom Query Answer (`minecraft:custom_query_answer`, ID = 0x02 in 26.4.1).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoginCustomQueryAnswerC2s {
     pub transaction_id: i32,
@@ -674,7 +737,66 @@ mod tests {
     }
 
     #[test]
-    fn login_finished_26_3_roundtrip_includes_session_id() {
+    fn login_26_4_1_packets_roundtrip() {
+        let key_s2c = LoginKeyS2c {
+            salt: -987_654_321_012_345,
+            server_id: "server".into(),
+            server_key_der: vec![0x30; 44],
+            should_authenticate: true,
+        };
+        let key_s2c_bytes = key_s2c.encode();
+        let mut r = PacketReader::new(&key_s2c_bytes);
+        assert_eq!(
+            LoginKeyS2c::decode(&mut r).expect("decode LoginKeyS2c"),
+            key_s2c
+        );
+        r.ensure_empty().expect("empty");
+
+        let key_c2s = LoginKeyC2s {
+            client_key_der: vec![0x30; 44],
+            signature: [0x5Au8; 32],
+        };
+        let key_c2s_bytes = key_c2s.encode();
+        // 1 byte VarInt len + 44 bytes key + fixed 32 bytes signature (no VarInt prefix)
+        assert_eq!(key_c2s_bytes.len(), 1 + 44 + 32);
+        let mut r = PacketReader::new(&key_c2s_bytes);
+        assert_eq!(
+            LoginKeyC2s::decode(&mut r).expect("decode LoginKeyC2s"),
+            key_c2s
+        );
+        r.ensure_empty().expect("empty");
+
+        let comp = LoginSetupCompressionS2c { threshold: 256 };
+        let comp_bytes = comp.encode();
+        let mut r = PacketReader::new(&comp_bytes);
+        assert_eq!(
+            LoginSetupCompressionS2c::decode(&mut r).expect("decode LoginSetupCompressionS2c"),
+            comp
+        );
+        r.ensure_empty().expect("empty");
+
+        let apply = LoginApplyOptionsS2c {
+            options: CONNECTION_OPT_ENCRYPTION,
+        };
+        let apply_bytes = apply.encode();
+        assert_eq!(apply_bytes, vec![CONNECTION_OPT_ENCRYPTION]);
+        let mut r = PacketReader::new(&apply_bytes);
+        assert_eq!(
+            LoginApplyOptionsS2c::decode(&mut r).expect("decode LoginApplyOptionsS2c"),
+            apply
+        );
+        r.ensure_empty().expect("empty");
+
+        let applied = LoginOptionsAppliedC2s;
+        let applied_bytes = applied.encode();
+        assert!(applied_bytes.is_empty());
+        let mut r = PacketReader::new(&applied_bytes);
+        assert_eq!(
+            LoginOptionsAppliedC2s::decode(&mut r).expect("decode LoginOptionsAppliedC2s"),
+            applied
+        );
+        r.ensure_empty().expect("empty");
+
         let pkt = LoginFinishedS2c {
             uuid: Uuid::new_v4(),
             username: "SolaraDev".into(),
@@ -684,6 +806,7 @@ mod tests {
                 signature: Some("sig".into()),
             }],
             session_id: Uuid::new_v4(),
+            options: CONNECTION_OPT_COMPRESSION,
         };
         let bytes = pkt.encode();
         let mut r = PacketReader::new(&bytes);

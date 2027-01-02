@@ -1,9 +1,9 @@
-//! Clean-room metadata catalog covering all `161` official Minecraft: Java Edition `26.3`
-//! entity types (`0..=160`): hitboxes, categories, default max health, and model color swatches.
+//! Clean-room metadata catalog covering all `163` official Minecraft: Java Edition `26.4.1`
+//! entity types (`0..=162`): hitboxes, categories, default max health, and model color swatches.
 
 use crate::generated_entities::{TOTAL_ENTITY_TYPES, id};
 
-/// Broad behavioral & rendering archetype for every MC `26.3` entity type.
+/// Broad behavioral & rendering archetype for every MC `26.4.1` entity type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum EntityCategory {
     Passive,
@@ -16,7 +16,7 @@ pub enum EntityCategory {
     Display,
 }
 
-/// Complete static specification for a synchronized MC `26.3` entity type.
+/// Complete static specification for a synchronized MC `26.4.1` entity type.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct EntityTypeSpec {
     pub width: f32,
@@ -76,7 +76,7 @@ const fn s(
     }
 }
 
-/// Returns the explicit `EntityTypeSpec` for every MC `26.3` entity ID (`0..=160`).
+/// Returns the explicit `EntityTypeSpec` for every MC `26.4.1` entity ID (`0..=162`).
 /// Returns `None` only for out-of-range IDs (`>= TOTAL_ENTITY_TYPES`).
 pub const fn entity_type_spec(entity_type: u32) -> Option<EntityTypeSpec> {
     use EntityCategory::*;
@@ -535,6 +535,14 @@ pub const fn entity_type_spec(entity_type: u32) -> Option<EntityTypeSpec> {
             [188, 126, 62, 255],
             [232, 206, 152, 255],
         ),
+        id::FROSTBITE => s(
+            0.6,
+            1.99,
+            20.0,
+            Hostile,
+            [148, 198, 226, 255],
+            [76, 128, 174, 255],
+        ),
         id::FURNACE_MINECART => s(
             0.98,
             0.7,
@@ -631,6 +639,14 @@ pub const fn entity_type_spec(entity_type: u32) -> Option<EntityTypeSpec> {
             Hostile,
             [156, 138, 102, 255],
             [98, 86, 62, 255],
+        ),
+        id::ICE_BALL => s(
+            0.25,
+            0.25,
+            0.0,
+            Projectile,
+            [168, 218, 252, 245],
+            [228, 246, 255, 255],
         ),
         id::ILLUSIONER => s(
             0.6,
@@ -1377,7 +1393,7 @@ pub const fn entity_type_spec(entity_type: u32) -> Option<EntityTypeSpec> {
     })
 }
 
-/// Ensures every single one of `0..TOTAL_ENTITY_TYPES` (`161`) has an explicit specification.
+/// Ensures every single one of `0..TOTAL_ENTITY_TYPES` (`163`) has an explicit specification.
 pub fn covered_entity_type_count() -> usize {
     (0..TOTAL_ENTITY_TYPES as u32)
         .filter(|&eid| entity_type_spec(eid).is_some())

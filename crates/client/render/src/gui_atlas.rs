@@ -1491,7 +1491,7 @@ impl GuiTexRenderer {
 
 fn pick_splash(splashes: &[String], anim_time: f32) -> &str {
     if splashes.is_empty() {
-        return "Java 26.3!";
+        return "Java 26.4.1!";
     }
     let idx = (anim_time.max(0.0) * 0.08) as usize;
     splashes[idx % splashes.len()].as_str()

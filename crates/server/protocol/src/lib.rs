@@ -1,4 +1,4 @@
-//! Minecraft: Java Edition 26.3 (protocol 777) server-specific wire codecs and proxy forwarding.
+//! Minecraft: Java Edition 26.4.1 (protocol 779) server-specific wire codecs and proxy forwarding.
 //!
 //! Core framing, VarInt, NBT, crypto, and shared packet primitives live in `solara-protocol`.
 

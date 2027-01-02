@@ -6,9 +6,7 @@ use crate::world_state::{
     OpenContainerState, to_wire_item,
 };
 use anyhow::{Context, Result, bail};
-use rand::RngCore;
-use rsa::pkcs8::EncodePublicKey;
-use rsa::{Pkcs1v15Encrypt, RsaPrivateKey};
+use rand::Rng;
 use serde::Deserialize;
 use server_api::{
     BlockChangeEvent, BlockChangeKind, ChatEvent, CommandEvent, PlayerPreLoginEvent, PluginManager,
@@ -37,7 +35,7 @@ use server_protocol::config_play::{
     encode_select_known_packs, encode_set_chunk_cache_center, encode_system_chat,
     encode_update_tags,
 };
-use server_protocol::crypto::{MinecraftCipher, mojang_server_hash};
+use server_protocol::crypto::{MinecraftCipher, SessionKeyPair, ct_eq_32};
 use server_protocol::entities::{
     PlayerInfoEntry, encode_add_entity, encode_add_player_entity,
     encode_area_effect_cloud_metadata, encode_boat_metadata, encode_end_crystal_metadata,
@@ -51,9 +49,11 @@ use server_protocol::entities::{
 use server_protocol::error::ProtocolError;
 use server_protocol::frame::{MAX_WIRE_FRAME_BYTES, decode_frame_body, encode_frame};
 use server_protocol::packets::{
-    ClientIntent, HandshakeC2s, LoginCompressionS2c, LoginCustomQueryAnswerC2s,
-    LoginCustomQueryS2c, LoginDisconnectS2c, LoginFinishedS2c, LoginHelloC2s, LoginHelloS2c,
-    LoginKeyC2s, ProfileProperty, ServerStatusJson, offline_player_uuid, parse_bungeecord_address,
+    CONNECTION_OPT_COMPRESSION, CONNECTION_OPT_ENCRYPTION, ClientIntent, HandshakeC2s,
+    LoginApplyOptionsS2c, LoginCustomQueryAnswerC2s, LoginCustomQueryS2c, LoginDisconnectS2c,
+    LoginFinishedS2c, LoginHelloC2s, LoginKeyC2s, LoginKeyS2c, LoginOptionsAppliedC2s,
+    LoginSetupCompressionS2c, ProfileProperty, ServerStatusJson, offline_player_uuid,
+    parse_bungeecord_address,
 };
 use server_protocol::survival::{
     BOSS_FLAG_CREATE_FOG, BOSS_FLAG_DARKEN_SCREEN, BOSS_FLAG_PLAY_MUSIC, BossBarColor,
@@ -109,7 +109,6 @@ const HOTBAR_BLOCKS: [u32; 9] = [
 pub struct SharedServerState {
     pub props: ServerProperties,
     pub server_cfg: ServerConfig,
-    pub rsa_key: Option<(RsaPrivateKey, Vec<u8>)>,
     pub http: reqwest::Client,
     pub plugins: PluginManager,
     pub acl: AccessControl,
@@ -135,20 +134,6 @@ impl SharedServerState {
         singleplayer_local: bool,
         enable_annex: bool,
     ) -> Result<Self> {
-        let rsa_key = if props.online_mode && server_cfg.proxy.mode == ProxyMode::None {
-            let mut rng = rand::thread_rng();
-            let priv_key =
-                RsaPrivateKey::new(&mut rng, 1024).context("generate 1024-bit RSA keypair")?;
-            let pub_der = priv_key
-                .to_public_key()
-                .to_public_key_der()
-                .context("encode SPKI DER public key")?
-                .into_vec();
-            Some((priv_key, pub_der))
-        } else {
-            None
-        };
-
         let http = reqwest::Client::builder()
             .user_agent("Solara-Server/0.1")
             .timeout(Duration::from_secs(10))
@@ -200,7 +185,6 @@ impl SharedServerState {
             annex,
             props,
             server_cfg,
-            rsa_key,
             http,
             plugins,
             acl,
@@ -326,8 +310,8 @@ impl<S: PacketStream> FramedConnection<S> {
         }
     }
 
-    fn enable_encryption(&mut self, secret: &[u8; 16]) {
-        self.cipher = Some(MinecraftCipher::new(secret));
+    fn set_cipher(&mut self, cipher: MinecraftCipher) {
+        self.cipher = Some(cipher);
     }
 
     fn set_compression(&mut self, threshold: i32) {
@@ -521,6 +505,12 @@ async fn send_login_disconnect(
     Ok(())
 }
 
+fn is_valid_username(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 16
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
 async fn handle_login(
     conn: &mut FramedConnection<impl PacketStream>,
     peer: SocketAddr,
@@ -553,6 +543,10 @@ async fn handle_login(
     }
     let mut r = PacketReader::new(&payload);
     let hello = LoginHelloC2s::decode(&mut r)?;
+    if !is_valid_username(&hello.username) {
+        send_login_disconnect(conn, "Invalid username.").await?;
+        return Ok(());
+    }
 
     let (uuid, username, properties, effective_ip) = match state.server_cfg.proxy.mode {
         ProxyMode::Velocity => {
@@ -615,19 +609,17 @@ async fn handle_login(
         },
         ProxyMode::None => {
             if state.props.online_mode {
-                let Some((priv_key, pub_der)) = &state.rsa_key else {
-                    bail!("online-mode active without RSA keypair");
-                };
-                let mut challenge = [0u8; 4];
-                rand::thread_rng().fill_bytes(&mut challenge);
+                let keypair = SessionKeyPair::generate();
+                let salt: i64 = rand::thread_rng().r#gen();
+                const SERVER_PEER_NAME: &str = "server";
 
-                let enc_req = LoginHelloS2c {
-                    server_id: String::new(),
-                    public_key_der: pub_der.clone(),
-                    verify_token: challenge.to_vec(),
+                let key_req = LoginKeyS2c {
+                    salt,
+                    server_id: SERVER_PEER_NAME.into(),
+                    server_key_der: keypair.public_key_der().to_vec(),
                     should_authenticate: true,
                 };
-                conn.send_packet(LoginHelloS2c::PACKET_ID, &enc_req.encode())
+                conn.send_packet(LoginKeyS2c::PACKET_ID, &key_req.encode())
                     .await?;
 
                 let Some((key_id, key_payload)) = conn.read_packet().await? else {
@@ -639,25 +631,40 @@ async fn handle_login(
                 let mut kr = PacketReader::new(&key_payload);
                 let key_resp = LoginKeyC2s::decode(&mut kr)?;
 
-                let dec_token = priv_key
-                    .decrypt(Pkcs1v15Encrypt, &key_resp.verify_token_encrypted)
-                    .context("RSA decrypt verify token")?;
-                if dec_token.as_slice() != challenge {
-                    send_login_disconnect(conn, "Encryption verify token mismatch.").await?;
+                let keys = match keypair.derive_server_session_keys(
+                    server_protocol::PROTOCOL_VERSION,
+                    salt,
+                    SERVER_PEER_NAME,
+                    &hello.username,
+                    &key_resp.client_key_der,
+                ) {
+                    Ok(keys) => keys,
+                    Err(err) => {
+                        warn!(%peer, error = %err, "invalid client X25519 public key");
+                        send_login_disconnect(conn, "Invalid encryption key.").await?;
+                        return Ok(());
+                    }
+                };
+
+                let expected_digest = keys.compute_integrity_digest(
+                    server_protocol::PROTOCOL_VERSION,
+                    salt,
+                    true,
+                    SERVER_PEER_NAME,
+                    keypair.public_key_der(),
+                    &hello.username,
+                    &key_resp.client_key_der,
+                );
+                if !ct_eq_32(&expected_digest, &key_resp.signature) {
+                    send_login_disconnect(conn, "Encryption key exchange integrity check failed.")
+                        .await?;
                     return Ok(());
                 }
 
-                let dec_secret = priv_key
-                    .decrypt(Pkcs1v15Encrypt, &key_resp.shared_secret_encrypted)
-                    .context("RSA decrypt shared secret")?;
-                let Ok(secret_arr): Result<[u8; 16], _> = dec_secret.try_into() else {
-                    send_login_disconnect(conn, "Invalid shared secret length.").await?;
-                    return Ok(());
-                };
-
-                conn.enable_encryption(&secret_arr);
-
-                let server_hash = mojang_server_hash("", &secret_arr, pub_der);
+                let server_hash = keys.compute_auth_digest_base32hex(
+                    keypair.public_key_der(),
+                    &key_resp.client_key_der,
+                );
                 let resp = state
                     .http
                     .get("https://sessionserver.mojang.com/session/minecraft/hasJoined")
@@ -682,6 +689,26 @@ async fn handle_login(
                     resp.json().await.context("parse Mojang hasJoined JSON")?;
                 let verified_uuid =
                     Uuid::parse_str(&joined.id).context("parse Mojang player UUID")?;
+
+                // MC 26.4.1 deferred encryption: negotiate unencrypted, then enable cipher.
+                let apply_enc = LoginApplyOptionsS2c {
+                    options: CONNECTION_OPT_ENCRYPTION,
+                };
+                conn.send_packet(LoginApplyOptionsS2c::PACKET_ID, &apply_enc.encode())
+                    .await?;
+
+                let Some((applied_id, applied_payload)) = conn.read_packet().await? else {
+                    return Ok(());
+                };
+                if applied_id != LoginOptionsAppliedC2s::PACKET_ID {
+                    bail!("expected LoginOptionsAppliedC2s (0x05), got 0x{applied_id:02X}");
+                }
+                let mut ar = PacketReader::new(&applied_payload);
+                let _ = LoginOptionsAppliedC2s::decode(&mut ar)?;
+                ar.ensure_empty()?;
+
+                conn.set_cipher(keys.cipher_for_server(&expected_digest));
+
                 (
                     verified_uuid,
                     joined.name,
@@ -694,15 +721,6 @@ async fn handle_login(
             }
         }
     };
-
-    if state.props.network_compression_threshold >= 0 {
-        let comp = LoginCompressionS2c {
-            threshold: state.props.network_compression_threshold,
-        };
-        conn.send_packet(LoginCompressionS2c::PACKET_ID, &comp.encode())
-            .await?;
-        conn.set_compression(state.props.network_compression_threshold);
-    }
 
     if let Some(ban_msg) = state.acl.ban_reason(&username, uuid) {
         send_login_disconnect(conn, format!("You are banned from this server: {ban_msg}")).await?;
@@ -724,12 +742,28 @@ async fn handle_login(
         return Ok(());
     }
 
+    // MC 26.4.1 deferred compression: announce uncompressed, enable after LOGIN_ACKNOWLEDGED.
+    let compression_threshold = state.props.network_compression_threshold;
+    let compression_enabled = compression_threshold >= 0;
+    if compression_enabled {
+        let comp = LoginSetupCompressionS2c {
+            threshold: compression_threshold,
+        };
+        conn.send_packet(LoginSetupCompressionS2c::PACKET_ID, &comp.encode())
+            .await?;
+    }
+
     let session_id = Uuid::new_v4();
     let finished = LoginFinishedS2c {
         uuid,
         username: username.clone(),
         properties: properties.clone(),
         session_id,
+        options: if compression_enabled {
+            CONNECTION_OPT_COMPRESSION
+        } else {
+            0
+        },
     };
     conn.send_packet(LoginFinishedS2c::PACKET_ID, &finished.encode())
         .await?;
@@ -739,6 +773,10 @@ async fn handle_login(
     };
     if ack_id != generated_packets::login::serverbound::LOGIN_ACKNOWLEDGED {
         bail!("expected LoginAcknowledged (0x03), got 0x{ack_id:02X}");
+    }
+
+    if compression_enabled {
+        conn.set_compression(compression_threshold);
     }
 
     info!(username = %username, %uuid, ip = %effective_ip, "player entered Configuration state");
@@ -779,9 +817,10 @@ async fn handle_configuration(
                 if !client_packs.contains(&core_pack) {
                     conn.send_packet(
                         s2c::DISCONNECT,
-                        &encode_nbt_disconnect(
-                            "Client did not advertise vanilla minecraft:core 26.3 data pack.",
-                        ),
+                        &encode_nbt_disconnect(&format!(
+                            "Client did not advertise vanilla minecraft:core {} data pack.",
+                            server_protocol::MINECRAFT_VERSION
+                        )),
                     )
                     .await?;
                     return Ok(false);
@@ -1426,7 +1465,7 @@ async fn execute_command(
             let Some(&ench_arg) = parts.get(1) else {
                 send_chat(
                     conn,
-                    "Usage: /enchant <enchantment_id> [level] (all 43 MC 26.3 enchantments, e.g. efficiency, fortune, sharpness, density, breach, lunge, wind_burst, mending)",
+                    "Usage: /enchant <enchantment_id> [level] (all 43 MC 26.4.1 enchantments, e.g. efficiency, fortune, sharpness, density, breach, lunge, wind_burst, mending)",
                 )
                 .await?;
                 return Ok(());
@@ -1613,7 +1652,7 @@ async fn execute_command(
             let Some(eid) = effect_id_from_name(eff_name) else {
                 send_chat(
                     conn,
-                    "Unknown effect (all 40 MC 26.3 effects supported, e.g. speed, haste, poison, wither, slow_falling, clear).",
+                    "Unknown effect (all 41 MC 26.4.1 effects supported, e.g. speed, haste, poison, wither, slow_falling, clear).",
                 )
                 .await?;
                 return Ok(());
@@ -2710,7 +2749,7 @@ async fn handle_play(
             );
             send_chat(
         conn,
-        "Welcome to Solara-Server (MC 26.3)! Procedural terrain, lighting & multiplayer entities active.",
+        "Welcome to Solara-Server (MC 26.4.1)! Procedural terrain, lighting & multiplayer entities active.",
     )
     .await?;
 

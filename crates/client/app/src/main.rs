@@ -3,7 +3,7 @@ pub mod session;
 
 use crate::local_server::{
     LocalServerProcess, create_singleplayer_world, delete_singleplayer_world,
-    find_local_server_binary, scan_singleplayer_worlds,
+    find_local_server_binary, resolve_world_dir, scan_singleplayer_worlds,
 };
 use crate::session::{RedactedToken, SessionConfig};
 use anyhow::{Context, Result, bail};
@@ -121,7 +121,10 @@ fn apply_entity_metadata_to_visual(
     }
     vis.invisible = meta.invisible;
     vis.glowing = meta.glowing;
-    if let Some(radius) = meta.cloud_radius {
+    if let Some(radius) = meta.cloud_radius
+        && radius.is_finite()
+        && radius >= 0.0
+    {
         vis.cloud_radius = radius;
     }
     if let Some(col) = meta.cloud_color {
@@ -181,14 +184,14 @@ fn refresh_entity_ropes(
 #[derive(Parser, Debug)]
 #[command(
     name = "solara-client",
-    about = "High-performance Rust Minecraft: Java Edition 26.3 client (Windows & Linux)"
+    about = "High-performance Rust Minecraft: Java Edition 26.4.1 client (Windows & Linux)"
 )]
 struct Cli {
-    /// Ping a Minecraft 26.3 server (e.g. `127.0.0.1:25565`) and exit
+    /// Ping a Minecraft 26.4.1 server (e.g. `127.0.0.1:25565`) and exit
     #[arg(long)]
     ping: Option<String>,
 
-    /// Connect to a Minecraft 26.3 server (e.g. `127.0.0.1:25565`) and stream/render the world
+    /// Connect to a Minecraft 26.4.1 server (e.g. `127.0.0.1:25565`) and stream/render the world
     #[arg(long)]
     connect: Option<String>,
 
@@ -376,6 +379,31 @@ fn flatten_chunk_meshes(
         flat.extend(list.iter().cloned());
     }
     flat
+}
+
+fn remesh_chunk_if_loaded(
+    world_map: &ClientWorldMap,
+    chunk_meshes: &mut HashMap<ChunkPos, Vec<WorldSectionMesh>>,
+    model_registry: &BlockModelRegistry,
+    cpos: ChunkPos,
+) -> bool {
+    let Some((_, sections)) = world_map.chunks_iter().find(|&(p, _)| *p == cpos) else {
+        return false;
+    };
+    let meshes = mesh_chunk_column_with_models(sections, model_registry);
+    let min_y = world_map.layout().min_y();
+    let mut ws = Vec::new();
+    for (sec_idx, mesh) in meshes.into_iter().enumerate() {
+        if !mesh.is_empty() {
+            let world_y = min_y + (sec_idx as i32) * 16;
+            ws.push(WorldSectionMesh {
+                origin: Vec3::new(cpos.x as f32 * 16.0, world_y as f32, cpos.z as f32 * 16.0),
+                mesh,
+            });
+        }
+    }
+    chunk_meshes.insert(cpos, ws);
+    true
 }
 
 /// Ray-AABB intersection against visible entities within `max_reach` blocks (for melee combat!).
@@ -723,6 +751,9 @@ fn spawn_live_network_bridge(
                 player_profiles.get(&local_uuid).cloned().unwrap_or_default(),
             );
             let mut next_seq = 1i32;
+            let mut last_acked_block_seq = 0i32;
+            let mut recent_local_breaks: HashMap<(i32, i32, i32), std::time::Instant> =
+                HashMap::new();
             let mut next_tab_tx = 100i32;
             let mut last_xp_level = 0i32;
             let mut last_input_flags = 0u8;
@@ -1015,6 +1046,12 @@ fn spawn_live_network_bridge(
                                                 ).await;
                                             }
                                             MiningNetworkEvent::InstantBreak { pos, face } => {
+                                                let now = std::time::Instant::now();
+                                                recent_local_breaks.retain(|_, t| {
+                                                    now.duration_since(*t)
+                                                        < std::time::Duration::from_secs(2)
+                                                });
+                                                recent_local_breaks.insert(pos, now);
                                                 sfx.trigger_spatial(
                                                     SfxEvent::BlockBreak,
                                                     [effective_eye[0] as f32, effective_eye[1] as f32, effective_eye[2] as f32],
@@ -1033,6 +1070,12 @@ fn spawn_live_network_bridge(
                                                 ).await;
                                             }
                                             MiningNetworkEvent::Finish { pos, face } => {
+                                                let now = std::time::Instant::now();
+                                                recent_local_breaks.retain(|_, t| {
+                                                    now.duration_since(*t)
+                                                        < std::time::Duration::from_secs(2)
+                                                });
+                                                recent_local_breaks.insert(pos, now);
                                                 sfx.trigger_spatial(
                                                     SfxEvent::BlockBreak,
                                                     [effective_eye[0] as f32, effective_eye[1] as f32, effective_eye[2] as f32],
@@ -1394,6 +1437,7 @@ fn spawn_live_network_bridge(
                                     leash_holders.clear();
                                     player_uuids_by_eid.clear();
                                 }
+                                recent_local_breaks.clear();
                                 riding_entity_id = None;
                                 mount_jump_charge = 0.0;
                                 was_holding_jump = false;
@@ -1449,30 +1493,75 @@ fn spawn_live_network_bridge(
                                 }
                             }
                             PlayServerEvent::BlockUpdate { pos, state_id } => {
-                                if let Some((cpos, _)) = world_map.set_block(pos.0, pos.1, pos.2, state_id)
-                                    && let Some((_, sections)) = world_map.chunks_iter().find(|&(p, _)| *p == cpos)
+                                if let Some((cpos, _)) =
+                                    world_map.set_block(pos.0, pos.1, pos.2, state_id)
                                 {
-                                    let meshes =
-                                        mesh_chunk_column_with_models(sections, &model_registry);
-                                    let mut ws = Vec::new();
-                                    for (sec_idx, mesh) in meshes.into_iter().enumerate() {
-                                        if !mesh.is_empty() {
-                                            let world_y = world_map.layout().min_y() + (sec_idx as i32) * 16;
-                                            ws.push(WorldSectionMesh {
-                                                origin: Vec3::new(
-                                                    cpos.x as f32 * 16.0,
-                                                    world_y as f32,
-                                                    cpos.z as f32 * 16.0,
-                                                ),
-                                                mesh,
-                                            });
-                                        }
+                                    let mut dirty = remesh_chunk_if_loaded(
+                                        &world_map,
+                                        &mut chunk_meshes,
+                                        &model_registry,
+                                        cpos,
+                                    );
+                                    let lx = pos.0.rem_euclid(16);
+                                    let lz = pos.2.rem_euclid(16);
+                                    if lx == 0 {
+                                        dirty |= remesh_chunk_if_loaded(
+                                            &world_map,
+                                            &mut chunk_meshes,
+                                            &model_registry,
+                                            ChunkPos {
+                                                x: cpos.x - 1,
+                                                z: cpos.z,
+                                            },
+                                        );
+                                    } else if lx == 15 {
+                                        dirty |= remesh_chunk_if_loaded(
+                                            &world_map,
+                                            &mut chunk_meshes,
+                                            &model_registry,
+                                            ChunkPos {
+                                                x: cpos.x + 1,
+                                                z: cpos.z,
+                                            },
+                                        );
                                     }
-                                    chunk_meshes.insert(cpos, ws);
-                                    let _ = scene_tx.send(RenderSceneUpdate::ReplaceSections {
-                                        sections: flatten_chunk_meshes(&chunk_meshes),
-                                        chunk_count: world_map.chunk_count(),
-                                    });
+                                    if lz == 0 {
+                                        dirty |= remesh_chunk_if_loaded(
+                                            &world_map,
+                                            &mut chunk_meshes,
+                                            &model_registry,
+                                            ChunkPos {
+                                                x: cpos.x,
+                                                z: cpos.z - 1,
+                                            },
+                                        );
+                                    } else if lz == 15 {
+                                        dirty |= remesh_chunk_if_loaded(
+                                            &world_map,
+                                            &mut chunk_meshes,
+                                            &model_registry,
+                                            ChunkPos {
+                                                x: cpos.x,
+                                                z: cpos.z + 1,
+                                            },
+                                        );
+                                    }
+                                    if dirty {
+                                        let _ = scene_tx.send(RenderSceneUpdate::ReplaceSections {
+                                            sections: flatten_chunk_meshes(&chunk_meshes),
+                                            chunk_count: world_map.chunk_count(),
+                                        });
+                                    }
+                                }
+                            }
+                            PlayServerEvent::BlockChangedAck(seq) => {
+                                if seq >= 0 {
+                                    last_acked_block_seq = last_acked_block_seq.max(seq);
+                                }
+                            }
+                            PlayServerEvent::PlayerInfoRemove(uuids) => {
+                                for uuid in uuids {
+                                    player_profiles.remove(&uuid);
                                 }
                             }
                             PlayServerEvent::PlayerInfoUpdate(entries) => {
@@ -1503,6 +1592,11 @@ fn spawn_live_network_bridge(
                                 }
                             }
                             PlayServerEvent::AddEntity(ent) => {
+                                if !ent.position.iter().all(|v| v.is_finite())
+                                    || !ent.yaw_deg.is_finite()
+                                {
+                                    continue;
+                                }
                                 entities.insert(
                                     ent.entity_id,
                                     RemoteEntityVisual {
@@ -1601,7 +1695,10 @@ fn spawn_live_network_bridge(
                                     if let Some(xv) = xp_value {
                                         e.xp_value = xv;
                                     }
-                                    if let Some(r) = cloud_radius {
+                                    if let Some(r) = cloud_radius
+                                        && r.is_finite()
+                                        && r >= 0.0
+                                    {
                                         e.cloud_radius = r;
                                     }
                                     if let Some(c) = cloud_color {
@@ -1631,6 +1728,11 @@ fn spawn_live_network_bridge(
                                 });
                             }
                             PlayServerEvent::TeleportEntity(tp) => {
+                                if !tp.position.iter().all(|v| v.is_finite())
+                                    || !tp.yaw_deg.is_finite()
+                                {
+                                    continue;
+                                }
                                 if let Some(e) = entities.get_mut(&tp.entity_id) {
                                     e.feet_pos = Vec3::new(tp.position[0] as f32, tp.position[1] as f32, tp.position[2] as f32);
                                     e.yaw_deg = tp.yaw_deg;
@@ -1660,6 +1762,7 @@ fn spawn_live_network_bridge(
                                 for id in ids {
                                     changed |= entities.remove(&id).is_some();
                                     leash_holders.remove(&id);
+                                    player_uuids_by_eid.remove(&id);
                                     if riding_entity_id == Some(id) {
                                         riding_entity_id = None;
                                         let _ = scene_tx.send(RenderSceneUpdate::MountHud {
@@ -1678,8 +1781,26 @@ fn spawn_live_network_bridge(
                                     let _ = scene_tx.send(RenderSceneUpdate::Entities(entities.values().copied().collect()));
                                 }
                             }
-                            PlayServerEvent::SetHealth { health, food, .. } => {
-                                let _ = scene_tx.send(RenderSceneUpdate::Vitals { health, food });
+                            PlayServerEvent::SetHealth {
+                                health,
+                                food,
+                                saturation,
+                            } => {
+                                if !health.is_finite() || !saturation.is_finite() {
+                                    continue;
+                                }
+                                let _ = scene_tx.send(RenderSceneUpdate::Vitals {
+                                    health: health.max(0.0),
+                                    food: food.clamp(0, 20),
+                                });
+                            }
+                            PlayServerEvent::HurtAnimation {
+                                entity_id: _,
+                                yaw_deg,
+                            } => {
+                                if !yaw_deg.is_finite() {
+                                    continue;
+                                }
                             }
                             PlayServerEvent::SetTime { day_time, .. } => {
                                 let _ = scene_tx.send(RenderSceneUpdate::DayTime(day_time));
@@ -1707,7 +1828,17 @@ fn spawn_live_network_bridge(
                                     entity_id,
                                 });
                             }
-                            PlayServerEvent::MoveVehicle { pos, yaw_deg, .. } => {
+                            PlayServerEvent::MoveVehicle {
+                                pos,
+                                yaw_deg,
+                                pitch_deg,
+                            } => {
+                                if !pos.iter().all(|v| v.is_finite())
+                                    || !yaw_deg.is_finite()
+                                    || !pitch_deg.is_finite()
+                                {
+                                    continue;
+                                }
                                 if let Some(vid) = riding_entity_id
                                     && let Some(r_ent) = entities.get_mut(&vid)
                                 {
@@ -1899,11 +2030,21 @@ fn spawn_live_network_bridge(
                                 sfx.trigger_spatial(SfxEvent::ItemPickup, [0.0; 3], [0.0; 3]);
                             }
                             PlayServerEvent::LevelEvent { event_type: 2001, pos, data } => {
-                                sfx.trigger_spatial(
-                                    SfxEvent::BlockBreak,
-                                    [body.feet_pos[0] as f32, body.feet_pos[1] as f32, body.feet_pos[2] as f32],
-                                    [pos.0 as f32, pos.1 as f32, pos.2 as f32],
-                                );
+                                recent_local_breaks.retain(|_, t| {
+                                    t.elapsed() < std::time::Duration::from_secs(2)
+                                });
+                                let already_played_locally = recent_local_breaks
+                                    .remove(&pos)
+                                    .is_some_and(|t| {
+                                        t.elapsed() < std::time::Duration::from_millis(1500)
+                                    });
+                                if !already_played_locally {
+                                    sfx.trigger_spatial(
+                                        SfxEvent::BlockBreak,
+                                        [body.feet_pos[0] as f32, body.feet_pos[1] as f32, body.feet_pos[2] as f32],
+                                        [pos.0 as f32, pos.1 as f32, pos.2 as f32],
+                                    );
+                                }
                                 let _ = scene_tx.send(RenderSceneUpdate::BlockBreakParticles {
                                     pos: [pos.0, pos.1, pos.2],
                                     state_id: data.max(0) as u32,
@@ -1926,8 +2067,13 @@ fn spawn_live_network_bridge(
                                     sfx.trigger_spatial(SfxEvent::LevelUp, [0.0; 3], [0.0; 3]);
                                 }
                                 last_xp_level = level;
+                                let safe_progress = if progress.is_finite() {
+                                    progress.clamp(0.0, 1.0)
+                                } else {
+                                    0.0
+                                };
                                 let _ = scene_tx.send(RenderSceneUpdate::Experience {
-                                    progress,
+                                    progress: safe_progress,
                                     level,
                                     total_xp,
                                 });
@@ -1964,6 +2110,12 @@ fn spawn_live_network_bridge(
                                 pitch,
                                 seed,
                             } => {
+                                if !pos.iter().all(|v| v.is_finite())
+                                    || !volume.is_finite()
+                                    || !pitch.is_finite()
+                                {
+                                    continue;
+                                }
                                 let listener = [
                                     body.feet_pos[0] as f32,
                                     body.feet_pos[1] as f32,
@@ -1993,6 +2145,9 @@ fn spawn_live_network_bridge(
                                 pitch,
                                 seed,
                             } => {
+                                if !volume.is_finite() || !pitch.is_finite() {
+                                    continue;
+                                }
                                 let listener = [
                                     body.feet_pos[0] as f32,
                                     body.feet_pos[1] as f32,
@@ -2434,7 +2589,7 @@ async fn run_multiplayer_smoke(host: &str, port: u16) -> Result<()> {
         bail!("did not receive SET_PLAYER_INVENTORY for crafted crafting_table");
     }
 
-    // 3. Overworld Day/Night MC 26.3 WorldClock sync (/time sunset -> 12500 ticks)
+    // 3. Overworld Day/Night MC 26.4.1 WorldClock sync (/time sunset -> 12500 ticks)
     conn_a
         .send_packet(c2s::CHAT_COMMAND, &encode_chat_command("time sunset"))
         .await?;
@@ -2448,7 +2603,7 @@ async fn run_multiplayer_smoke(host: &str, port: u16) -> Result<()> {
         }
     }
     if !saw_sunset_clock {
-        bail!("did not receive MC 26.3 SET_TIME WorldClock update for /time sunset");
+        bail!("did not receive MC 26.4.1 SET_TIME WorldClock update for /time sunset");
     }
 
     // 4. Phase 7 + Phase 11 Survival Mining:
@@ -2810,7 +2965,7 @@ async fn run_multiplayer_smoke(host: &str, port: u16) -> Result<()> {
         match read_next_play_event(&mut conn_a).await? {
             PlayServerEvent::OpenScreen {
                 container_id,
-                menu_type: 12,
+                menu_type: 13,
                 ..
             } => {
                 opened_cid = Some(container_id);
@@ -3129,7 +3284,7 @@ async fn run_multiplayer_smoke(host: &str, port: u16) -> Result<()> {
         }
     }
     if !saw_step_sound {
-        bail!("expected live MC 26.3 S2C SOUND packet after 2.4-block stride on spawn plaza");
+        bail!("expected live MC 26.4.1 S2C SOUND packet after 2.4-block stride on spawn plaza");
     }
     let skin_mesh_classic = client_render::player_skin::build_textured_player_mesh(
         Vec3::new(8.0, -58.0, 8.0),
@@ -3192,7 +3347,7 @@ async fn run_multiplayer_smoke(host: &str, port: u16) -> Result<()> {
         match read_next_play_event(&mut conn_a).await? {
             PlayServerEvent::OpenScreen {
                 container_id,
-                menu_type: 13,
+                menu_type: 14,
                 ..
             } => ench_cid = Some(container_id),
             PlayServerEvent::ContainerSetContent {
@@ -3293,7 +3448,7 @@ async fn run_multiplayer_smoke(host: &str, port: u16) -> Result<()> {
         match read_next_play_event(&mut conn_a).await? {
             PlayServerEvent::OpenScreen {
                 container_id,
-                menu_type: 8,
+                menu_type: 9,
                 ..
             } => anvil_cid = Some(container_id),
             PlayServerEvent::ContainerSetContent {
@@ -3361,7 +3516,7 @@ async fn run_multiplayer_smoke(host: &str, port: u16) -> Result<()> {
         match read_next_play_event(&mut conn_a).await? {
             PlayServerEvent::OpenScreen {
                 container_id,
-                menu_type: 15,
+                menu_type: 16,
                 ..
             } => grind_cid = Some(container_id),
             PlayServerEvent::ContainerSetContent {
@@ -3593,7 +3748,7 @@ async fn run_multiplayer_smoke(host: &str, port: u16) -> Result<()> {
         match read_next_play_event(&mut conn_a).await? {
             PlayServerEvent::OpenScreen {
                 container_id,
-                menu_type: 11,
+                menu_type: 12,
                 ..
             } => brew_cid = Some(container_id),
             PlayServerEvent::ContainerSetContent {
@@ -4804,7 +4959,10 @@ fn spawn_menu_supervisor(cfg: MenuSupervisorConfig) -> LiveRenderBridge {
                             spawn_async_server_pings(scene_tx.clone(), targets);
                         }
                         Ok(ClientWindowAction::DeleteSingleplayerWorld { folder_name }) => {
-                            let _ = delete_singleplayer_world(&worlds_dir, &folder_name);
+                            if let Err(error) = delete_singleplayer_world(&worlds_dir, &folder_name)
+                            {
+                                warn!(%error, %folder_name, "failed to delete singleplayer world");
+                            }
                             let worlds = scan_singleplayer_worlds(&worlds_dir);
                             let _ = scene_tx.send(RenderSceneUpdate::MenuWorldsUpdated(worlds));
                         }
@@ -4928,7 +5086,15 @@ async fn launch_singleplayer_session(
     let _ = scene_tx.send(RenderSceneUpdate::MenuConnectionStatus(
         "Loading world...".into(),
     ));
-    let world_path = worlds_dir.join(&world.folder_name);
+    let world_path = match resolve_world_dir(worlds_dir, &world.folder_name) {
+        Ok(p) => p,
+        Err(e) => {
+            let _ = scene_tx.send(RenderSceneUpdate::MenuConnectionError(format!(
+                "Could not open world: {e}"
+            )));
+            return;
+        }
+    };
     let world_for_spawn = world.clone();
     let spawn_res = tokio::task::spawn_blocking(move || {
         LocalServerProcess::spawn(&server_bin, &world_path, &world_for_spawn)
@@ -5083,9 +5249,20 @@ async fn connect_and_enter_world(
         world_map.insert_chunk(col.pos, col.sections);
     }
 
+    if !bootstrap.spawn.position.iter().all(|v| v.is_finite())
+        || !bootstrap.spawn.yaw_deg.is_finite()
+        || !bootstrap.spawn.pitch_deg.is_finite()
+    {
+        let _ = scene_tx.send(RenderSceneUpdate::MenuConnectionError(
+            "WORLD BOOTSTRAP FAILED: invalid spawn transform".into(),
+        ));
+        return;
+    }
+
     let initial_entities: Vec<RemoteEntityVisual> = bootstrap
         .initial_entities
         .iter()
+        .filter(|e| e.position.iter().all(|v| v.is_finite()) && e.yaw_deg.is_finite())
         .map(|e| {
             let mut vis = RemoteEntityVisual {
                 entity_id: e.entity_id,
@@ -5144,15 +5321,32 @@ async fn connect_and_enter_world(
         },
     );
     *active_bridge = Some(live);
+    let safe_initial_health = (
+        if bootstrap.initial_health.0.is_finite() {
+            bootstrap.initial_health.0.max(0.0)
+        } else {
+            20.0
+        },
+        bootstrap.initial_health.1.clamp(0, 20),
+    );
+    let safe_initial_xp = (
+        if bootstrap.initial_xp.0.is_finite() {
+            bootstrap.initial_xp.0.clamp(0.0, 1.0)
+        } else {
+            0.0
+        },
+        bootstrap.initial_xp.1,
+        bootstrap.initial_xp.2,
+    );
     let _ = scene_tx.send(RenderSceneUpdate::EnterWorld(Box::new(EnterWorldPayload {
         camera: cam,
         sections: world_sections,
         entities: initial_entities,
-        initial_health: bootstrap.initial_health,
+        initial_health: safe_initial_health,
         initial_day_time: bootstrap.initial_day_time,
         initial_inventory: bootstrap.initial_inventory,
         initial_inventory_damage: bootstrap.initial_inventory_damage,
-        initial_xp: bootstrap.initial_xp,
+        initial_xp: safe_initial_xp,
         initial_survival: bootstrap.join_info.game_mode == 0,
         initial_chunks: chunk_count,
         server_label: server_label.to_string(),

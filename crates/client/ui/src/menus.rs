@@ -1206,7 +1206,7 @@ pub fn build_menu_ui_vertices(sw: f32, sh: f32, m: &MenuState) -> Vec<UiVertex> 
                         ((cx + 95.0 * u).min(sw - 78.0 * u), title_y + 39.0 * u),
                         u * pulse,
                         -0.349,
-                        "Java 26.3!",
+                        "Java 26.4.1!",
                         [255, 255, 0, 255],
                     );
                 }
@@ -1230,7 +1230,7 @@ pub fn build_menu_ui_vertices(sw: f32, sh: f32, m: &MenuState) -> Vec<UiVertex> 
                 (sw, sh),
                 (2.0 * u, footer_y),
                 u,
-                concat!("Solara ", env!("CARGO_PKG_VERSION"), " (MC 26.3)"),
+                concat!("Solara ", env!("CARGO_PKG_VERSION"), " (MC 26.4.1)"),
                 [255, 255, 255, 255],
             );
             push_text_right_px(

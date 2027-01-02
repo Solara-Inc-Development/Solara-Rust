@@ -178,7 +178,7 @@ fn configuration_brand_known_packs_and_tags_parity() {
     let mut tr = PacketReader::new(&tags);
     assert!(tr.read_varint().expect("registry count") > 0);
 
-    // MC 26.3 survival wire sanity (SET_TIME WorldClock, SET_EXPERIENCE, BOSS_EVENT)
+    // MC 26.4.1 survival wire sanity (SET_TIME WorldClock, SET_EXPERIENCE, BOSS_EVENT)
     let time_pkt = survival::encode_set_time_26_3(1200, 6000, 1.0);
     assert!(time_pkt.len() >= 16);
     let xp_pkt = survival::encode_set_experience(0.5, 10, 160);

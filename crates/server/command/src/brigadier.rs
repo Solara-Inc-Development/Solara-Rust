@@ -1,15 +1,15 @@
-//! Clean-room Brigadier command tree matching MC `26.3` `COMMANDS` (`0x10`) wire layout.
+//! Clean-room Brigadier command tree matching MC `26.4.1` `COMMANDS` (`0x11`) wire layout.
 
 use solara_protocol::buf::PacketWriter;
 
-/// MC `26.3` Brigadier node flags.
+/// MC `26.4.1` Brigadier node flags.
 pub const NODE_ROOT: u8 = 0x00;
 pub const NODE_LITERAL: u8 = 0x01;
 pub const NODE_ARGUMENT: u8 = 0x02;
 pub const NODE_EXECUTABLE: u8 = 0x04;
 pub const NODE_REDIRECT: u8 = 0x08;
 
-/// Subset of official MC `26.3` `Registries.COMMAND_ARGUMENT_TYPE` parser IDs.
+/// Subset of official MC `26.4.1` `Registries.COMMAND_ARGUMENT_TYPE` parser IDs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArgParser {
     Bool,
@@ -23,32 +23,26 @@ pub enum ArgParser {
 }
 
 impl ArgParser {
-    /// Writes `(parser_id, properties)` for MC `26.3` `COMMANDS` (`0x10`).
+    /// Writes `(parser_id, properties)` for MC `26.4.1` `COMMANDS` (`0x11` play / `0x15` config).
     pub fn write_to(self, w: &mut PacketWriter) {
         match self {
-            Self::Bool => w.write_varint(0),
+            Self::Bool => w.write_varint(4),
             Self::Float => {
-                w.write_varint(1);
+                w.write_varint(15);
                 w.write_u8(0); // unbounded
             }
             Self::Integer => {
-                w.write_varint(3);
+                w.write_varint(24);
                 w.write_u8(0); // unbounded
             }
-            Self::StringWord => {
-                w.write_varint(5);
-                w.write_varint(0); // SINGLE_WORD
-            }
-            Self::GreedyString => {
-                w.write_varint(5);
-                w.write_varint(2); // GREEDY_PHRASE
-            }
+            Self::StringWord => w.write_varint(62), // minecraft:word singleton
+            Self::GreedyString => w.write_varint(20), // minecraft:greedy_string singleton
             Self::EntitySelector => {
-                w.write_varint(6);
+                w.write_varint(12);
                 w.write_u8(0); // multi-entity selector allowed
             }
-            Self::BlockPos => w.write_varint(8),
-            Self::ResourceLocation => w.write_varint(37),
+            Self::BlockPos => w.write_varint(1),
+            Self::ResourceLocation => w.write_varint(44),
         }
     }
 }
@@ -68,7 +62,7 @@ pub struct BrigadierNode {
     pub redirect: Option<usize>,
 }
 
-/// Directed acyclic command graph serializable directly to MC `26.3` `COMMANDS` (`0x10`).
+/// Directed acyclic command graph serializable directly to MC `26.4.1` `COMMANDS` (`0x11`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BrigadierTree {
     nodes: Vec<BrigadierNode>,
@@ -197,7 +191,7 @@ impl BrigadierTree {
         Ok(())
     }
 
-    /// Serializes the entire graph as MC `26.3` `ClientboundCommandsPacket` (`0x10`) payload.
+    /// Serializes the entire graph as MC `26.4.1` `ClientboundCommandsPacket` (`0x11`) payload.
     pub fn encode_payload(&self) -> Vec<u8> {
         let mut w = PacketWriter::new();
         let node_count = self.nodes.len();
@@ -270,7 +264,7 @@ impl BrigadierTree {
     }
 }
 
-/// Builds the full default MC `26.3` Solara-Server Brigadier command tree.
+/// Builds the full default MC `26.4.1` Solara-Server Brigadier command tree.
 pub fn build_default_brigadier_tree() -> BrigadierTree {
     let mut tree = BrigadierTree::new();
     let r = tree.root_index();

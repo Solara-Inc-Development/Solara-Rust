@@ -274,14 +274,14 @@ mod tests {
         let id = Uuid::new_v4();
         w.write_bool(true);
         w.write_u16(25565);
-        w.write_string("Solara-Server 26.3");
+        w.write_string("Solara-Server 26.4.1");
         w.write_uuid(id);
         w.write_block_pos(-12345, -64, 98765);
 
         let mut r = PacketReader::new(w.as_slice());
         assert!(r.read_bool().expect("bool"));
         assert_eq!(r.read_u16().expect("u16"), 25565);
-        assert_eq!(r.read_string(32).expect("str"), "Solara-Server 26.3");
+        assert_eq!(r.read_string(32).expect("str"), "Solara-Server 26.4.1");
         assert_eq!(r.read_uuid().expect("uuid"), id);
         assert_eq!(r.read_block_pos().expect("pos"), (-12345, -64, 98765));
         r.ensure_empty().expect("empty");

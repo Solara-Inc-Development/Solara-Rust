@@ -235,7 +235,7 @@ impl BlockTextureAtlas {
     }
 }
 
-/// `256x256` Vanilla grass/foliage colormap sampler + MC `26.3` biome climate table (`0..66`).
+/// `256x256` Vanilla grass/foliage colormap sampler + MC `26.4.1` biome climate table (`0..67`).
 #[derive(Debug, Clone, Default)]
 pub struct BiomeColormaps {
     grass_map: Option<Vec<[u8; 3]>>,
@@ -297,7 +297,7 @@ impl BiomeColormaps {
         ]
     }
 
-    /// Returns `(temperature, downfall, special_kind)` for all 67 MC `26.3` synchronized biome IDs (`0..66`).
+    /// Returns `(temperature, downfall, special_kind)` for all 68 MC `26.4.1` synchronized biome IDs (`0..67`).
     fn biome_climate(biome_id: u32) -> (f32, f32, u8) {
         // special_kind: 0=normal, 1=badlands, 2=dark_forest, 3=swamp
         if biome_id == solara_data::biomes::id::DARK_FOREST {
@@ -384,7 +384,7 @@ impl BiomeColormaps {
         }
     }
 
-    /// Returns normalized linear-ish sky RGB tint for MC `26.3` `biome_id`.
+    /// Returns normalized linear-ish sky RGB tint for MC `26.4.1` `biome_id`.
     pub fn sky_rgb(&self, biome_id: u32) -> [f32; 3] {
         let rgb = solara_data::biomes::biome_by_id(biome_id)
             .map(|d| d.sky_rgb)
@@ -1581,7 +1581,7 @@ fn collect_jars_bounded(dir: &Path, depth: u8, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Automatically locates a player-owned Minecraft: Java Edition client `.jar` (preferring `26.3`).
+/// Automatically locates a player-owned Minecraft: Java Edition client `.jar` (preferring `26.4.1`).
 pub fn auto_discover_client_jar(explicit_jar: Option<&Path>, assets_dir: &Path) -> Option<PathBuf> {
     if let Some(p) = explicit_jar
         && p.is_file()
@@ -1639,8 +1639,8 @@ pub fn auto_discover_client_jar(explicit_jar: Option<&Path>, assets_dir: &Path) 
         collect_jars_bounded(&root, 4, &mut found);
     }
     found.sort_by(|a, b| {
-        let a_26 = a.to_string_lossy().contains("26.3");
-        let b_26 = b.to_string_lossy().contains("26.3");
+        let a_26 = a.to_string_lossy().contains("26.4.1");
+        let b_26 = b.to_string_lossy().contains("26.4.1");
         b_26.cmp(&a_26).then_with(|| b.cmp(a))
     });
     found.dedup();
@@ -2341,7 +2341,7 @@ mod tests {
         assert_eq!(&frames[1][0..4], &[90, 80, 70, 255]);
 
         let cmaps = BiomeColormaps::default();
-        let plains_grass = cmaps.grass_rgba(41);
+        let plains_grass = cmaps.grass_rgba(solara_data::biomes::id::PLAINS);
         let badlands_grass = cmaps.grass_rgba(0);
         assert_ne!(plains_grass, badlands_grass);
         // Phase 29: MC 26.3 extended biome colormaps, sky & fog tints

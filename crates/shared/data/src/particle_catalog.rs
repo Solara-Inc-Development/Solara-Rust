@@ -1,9 +1,9 @@
 //! Clean-room visual specification catalog covering all `128` official Minecraft: Java Edition
-//! `26.3` particle types (`0..=127`).
+//! `26.4.1` particle types (`0..=127`).
 
 use crate::generated_particles::{TOTAL_PARTICLE_TYPES, id};
 
-/// Visual physics & tint specification for a single MC `26.3` particle type.
+/// Visual physics & tint specification for a single MC `26.4.1` particle type.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ParticleSpec {
     pub rgba: [u8; 4],
@@ -32,7 +32,7 @@ const fn p(
     }
 }
 
-/// Returns the explicit `ParticleSpec` for every MC `26.3` particle ID (`0..=127`).
+/// Returns the explicit `ParticleSpec` for every MC `26.4.1` particle ID (`0..=127`).
 /// Returns `None` only for out-of-range IDs (`>= TOTAL_PARTICLE_TYPES`).
 pub const fn particle_spec(particle_id: u32) -> Option<ParticleSpec> {
     Some(match particle_id {
@@ -247,13 +247,13 @@ pub const fn particle_spec(particle_id: u32) -> Option<ParticleSpec> {
         id::RESET_MOB_GROWTH => p([112, 232, 166, 230], 0.055, 0.0, 0.75, [0.0, 0.5, 0.0], 0.4),
         id::ITEM_SLIME => p([118, 204, 102, 240], 0.055, 0.95, 0.5, [0.0, 2.0, 0.0], 2.2),
         id::ITEM_COBWEB => p([234, 234, 238, 235], 0.055, 0.75, 0.5, [0.0, 1.6, 0.0], 1.8),
-        id::ITEM_SNOWBALL => p(
-            [242, 248, 255, 245],
-            0.055,
-            0.95,
-            0.45,
-            [0.0, 1.9, 0.0],
-            2.1,
+        id::FREEZING => p(
+            [168, 224, 255, 235],
+            0.048,
+            0.04,
+            1.1,
+            [0.0, -0.25, 0.0],
+            0.35,
         ),
         id::LARGE_SMOKE => p([62, 62, 66, 205], 0.11, -0.05, 1.0, [0.0, 0.75, 0.0], 0.4),
         id::LAVA => p([252, 132, 24, 255], 0.06, 0.95, 0.65, [0.0, 3.0, 0.0], 1.8),

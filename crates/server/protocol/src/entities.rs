@@ -1,4 +1,4 @@
-//! Multiplayer player list (`PlayerInfo`) and entity spawn/move/remove packets for MC 26.3 (777).
+//! Multiplayer player list (`PlayerInfo`) and entity spawn/move/remove packets for MC 26.4.1 (779).
 
 use crate::buf::{PacketReader, PacketWriter};
 use crate::config_play::GameMode;
@@ -82,7 +82,7 @@ pub fn encode_add_entity(
     w.write_f64(pos[0]);
     w.write_f64(pos[1]);
     w.write_f64(pos[2]);
-    // Vec3.LP_STREAM_CODEC: zero velocity is encoded as single 0x00 byte in MC 26.3
+    // Vec3.LP_STREAM_CODEC: zero velocity is encoded as single 0x00 byte in MC 26.4.1
     w.write_u8(0);
     w.write_i8(deg_to_angle_byte(pitch_deg));
     let yaw_b = deg_to_angle_byte(yaw_deg);
@@ -92,7 +92,7 @@ pub fn encode_add_entity(
     w.into_inner()
 }
 
-/// Encodes `ClientboundAddEntityPacket` (`minecraft:add_entity`) for a visible remote player (`type = 159`).
+/// Encodes `ClientboundAddEntityPacket` (`minecraft:add_entity`) for a visible remote player (`type = 161`).
 pub fn encode_add_player_entity(
     entity_id: i32,
     uuid: Uuid,

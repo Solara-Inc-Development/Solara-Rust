@@ -1,4 +1,4 @@
-//! Bytecode-verified Minecraft 26.3 (protocol 777) Survival, Combat, Inventory, WorldClock Time,
+//! Bytecode-verified Minecraft 26.4.1 (protocol 779) Survival, Combat, Inventory, WorldClock Time,
 //! Item Pickup, Respawn, Sound, and Command Auto-Completion packet codecs.
 
 use crate::buf::{PacketReader, PacketWriter};
@@ -212,9 +212,9 @@ impl<'a> WireItemStack<'a> {
     };
 }
 
-/// Writes MC `26.3` `ItemStack.OPTIONAL_STREAM_CODEC` including `damage` (`3`), `custom_name` (`6`),
-/// `enchantments` (`13`) / `stored_enchantments` (`45`), `repair_cost` (`19`), `potion_contents` (`53`),
-/// and `trim` (`58`).
+/// Writes MC `26.4.1` `ItemStack.OPTIONAL_STREAM_CODEC` including `damage` (`3`), `custom_name` (`6`),
+/// `enchantments` (`13`) / `stored_enchantments` (`46`), `repair_cost` (`19`), `potion_contents` (`54`),
+/// and `trim` (`59`).
 pub fn write_optional_item_stack_full(w: &mut PacketWriter, stack: WireItemStack<'_>) {
     if stack.item_id == 0 || stack.count == 0 {
         w.write_varint(0);
@@ -1076,10 +1076,10 @@ mod tests {
         assert!(inp.sprinting());
 
         // Phase 12: OpenScreen, ContainerSetContent, ContainerSetData & ContainerClick
-        let open = encode_open_screen(3, 12, "Crafting");
+        let open = encode_open_screen(3, 13, "Crafting");
         let mut or = PacketReader::new(&open);
         assert_eq!(or.read_varint().unwrap(), 3);
-        assert_eq!(or.read_varint().unwrap(), 12);
+        assert_eq!(or.read_varint().unwrap(), 13);
         assert_eq!(or.read_u8().unwrap(), 0x08);
 
         let content = encode_container_set_content(3, 7, &[(0, 0, 0), (105, 4, 0)], (0, 0, 0));

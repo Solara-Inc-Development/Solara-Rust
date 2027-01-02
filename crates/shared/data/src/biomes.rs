@@ -1,6 +1,6 @@
-//! Generated MC `26.3` synchronized `minecraft:worldgen/biome` metadata table (`67` biomes).
+//! Generated MC `26.4.1` synchronized `minecraft:worldgen/biome` metadata table (`68` biomes).
 
-pub const TOTAL_BIOMES: usize = 67;
+pub const TOTAL_BIOMES: usize = 68;
 
 /// Ambient visual particle theme associated with a biome.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,7 +23,7 @@ pub enum BiomeAmbientKind {
     EndMotes,
 }
 
-/// Clean-room metadata for a single synchronized MC `26.3` biome registry entry.
+/// Clean-room metadata for a single synchronized MC `26.4.1` biome registry entry.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BiomeDef {
     pub id: u32,
@@ -67,46 +67,47 @@ pub mod id {
     pub const FROZEN_PEAKS: u32 = 24;
     pub const FROZEN_RIVER: u32 = 25;
     pub const GROVE: u32 = 26;
-    pub const ICE_SPIKES: u32 = 27;
-    pub const JAGGED_PEAKS: u32 = 28;
-    pub const JUNGLE: u32 = 29;
-    pub const LUKEWARM_OCEAN: u32 = 30;
-    pub const LUSH_CAVES: u32 = 31;
-    pub const MANGROVE_SWAMP: u32 = 32;
-    pub const MEADOW: u32 = 33;
-    pub const MUSHROOM_FIELDS: u32 = 34;
-    pub const NETHER_WASTES: u32 = 35;
-    pub const OCEAN: u32 = 36;
-    pub const OLD_GROWTH_BIRCH_FOREST: u32 = 37;
-    pub const OLD_GROWTH_PINE_TAIGA: u32 = 38;
-    pub const OLD_GROWTH_SPRUCE_TAIGA: u32 = 39;
-    pub const PALE_GARDEN: u32 = 40;
-    pub const PLAINS: u32 = 41;
-    pub const RIVER: u32 = 42;
-    pub const SAVANNA: u32 = 43;
-    pub const SAVANNA_PLATEAU: u32 = 44;
-    pub const SMALL_END_ISLANDS: u32 = 45;
-    pub const SNOWY_BEACH: u32 = 46;
-    pub const SNOWY_PLAINS: u32 = 47;
-    pub const SNOWY_SLOPES: u32 = 48;
-    pub const SNOWY_TAIGA: u32 = 49;
-    pub const SOUL_SAND_VALLEY: u32 = 50;
-    pub const SPARSE_JUNGLE: u32 = 51;
-    pub const STONY_PEAKS: u32 = 52;
-    pub const STONY_SHORE: u32 = 53;
-    pub const SULFUR_CAVES: u32 = 54;
-    pub const SUNFLOWER_PLAINS: u32 = 55;
-    pub const SWAMP: u32 = 56;
-    pub const TAIGA: u32 = 57;
-    pub const THE_END: u32 = 58;
-    pub const THE_VOID: u32 = 59;
-    pub const WARM_OCEAN: u32 = 60;
-    pub const WARPED_FOREST: u32 = 61;
-    pub const WINDSWEPT_FOREST: u32 = 62;
-    pub const WINDSWEPT_GRAVELLY_HILLS: u32 = 63;
-    pub const WINDSWEPT_HILLS: u32 = 64;
-    pub const WINDSWEPT_SAVANNA: u32 = 65;
-    pub const WOODED_BADLANDS: u32 = 66;
+    pub const ICE_CAVES: u32 = 27;
+    pub const ICE_SPIKES: u32 = 28;
+    pub const JAGGED_PEAKS: u32 = 29;
+    pub const JUNGLE: u32 = 30;
+    pub const LUKEWARM_OCEAN: u32 = 31;
+    pub const LUSH_CAVES: u32 = 32;
+    pub const MANGROVE_SWAMP: u32 = 33;
+    pub const MEADOW: u32 = 34;
+    pub const MUSHROOM_FIELDS: u32 = 35;
+    pub const NETHER_WASTES: u32 = 36;
+    pub const OCEAN: u32 = 37;
+    pub const OLD_GROWTH_BIRCH_FOREST: u32 = 38;
+    pub const OLD_GROWTH_PINE_TAIGA: u32 = 39;
+    pub const OLD_GROWTH_SPRUCE_TAIGA: u32 = 40;
+    pub const PALE_GARDEN: u32 = 41;
+    pub const PLAINS: u32 = 42;
+    pub const RIVER: u32 = 43;
+    pub const SAVANNA: u32 = 44;
+    pub const SAVANNA_PLATEAU: u32 = 45;
+    pub const SMALL_END_ISLANDS: u32 = 46;
+    pub const SNOWY_BEACH: u32 = 47;
+    pub const SNOWY_PLAINS: u32 = 48;
+    pub const SNOWY_SLOPES: u32 = 49;
+    pub const SNOWY_TAIGA: u32 = 50;
+    pub const SOUL_SAND_VALLEY: u32 = 51;
+    pub const SPARSE_JUNGLE: u32 = 52;
+    pub const STONY_PEAKS: u32 = 53;
+    pub const STONY_SHORE: u32 = 54;
+    pub const SULFUR_CAVES: u32 = 55;
+    pub const SUNFLOWER_PLAINS: u32 = 56;
+    pub const SWAMP: u32 = 57;
+    pub const TAIGA: u32 = 58;
+    pub const THE_END: u32 = 59;
+    pub const THE_VOID: u32 = 60;
+    pub const WARM_OCEAN: u32 = 61;
+    pub const WARPED_FOREST: u32 = 62;
+    pub const WINDSWEPT_FOREST: u32 = 63;
+    pub const WINDSWEPT_GRAVELLY_HILLS: u32 = 64;
+    pub const WINDSWEPT_HILLS: u32 = 65;
+    pub const WINDSWEPT_SAVANNA: u32 = 66;
+    pub const WOODED_BADLANDS: u32 = 67;
 }
 
 pub const BIOMES: &[BiomeDef] = &[
@@ -463,6 +464,19 @@ pub const BIOMES: &[BiomeDef] = &[
     },
     BiomeDef {
         id: 27,
+        key: "minecraft:ice_caves",
+        temperature: 0.00,
+        downfall: 0.00,
+        has_precipitation: true,
+        water_rgb: [20, 85, 155],
+        sky_rgb: [127, 161, 255],
+        fog_rgb: Some([20, 85, 155]),
+        grass_override: None,
+        foliage_override: None,
+        ambient: BiomeAmbientKind::SnowFlakes,
+    },
+    BiomeDef {
+        id: 28,
         key: "minecraft:ice_spikes",
         temperature: 0.00,
         downfall: 0.50,
@@ -475,7 +489,7 @@ pub const BIOMES: &[BiomeDef] = &[
         ambient: BiomeAmbientKind::SnowFlakes,
     },
     BiomeDef {
-        id: 28,
+        id: 29,
         key: "minecraft:jagged_peaks",
         temperature: -0.70,
         downfall: 0.90,
@@ -488,7 +502,7 @@ pub const BIOMES: &[BiomeDef] = &[
         ambient: BiomeAmbientKind::None,
     },
     BiomeDef {
-        id: 29,
+        id: 30,
         key: "minecraft:jungle",
         temperature: 0.95,
         downfall: 0.90,
@@ -501,7 +515,7 @@ pub const BIOMES: &[BiomeDef] = &[
         ambient: BiomeAmbientKind::None,
     },
     BiomeDef {
-        id: 30,
+        id: 31,
         key: "minecraft:lukewarm_ocean",
         temperature: 0.50,
         downfall: 0.50,
@@ -514,7 +528,7 @@ pub const BIOMES: &[BiomeDef] = &[
         ambient: BiomeAmbientKind::None,
     },
     BiomeDef {
-        id: 31,
+        id: 32,
         key: "minecraft:lush_caves",
         temperature: 0.50,
         downfall: 0.50,
@@ -527,7 +541,7 @@ pub const BIOMES: &[BiomeDef] = &[
         ambient: BiomeAmbientKind::SporeBlossom,
     },
     BiomeDef {
-        id: 32,
+        id: 33,
         key: "minecraft:mangrove_swamp",
         temperature: 0.80,
         downfall: 0.90,
@@ -540,7 +554,7 @@ pub const BIOMES: &[BiomeDef] = &[
         ambient: BiomeAmbientKind::SwampFireflies,
     },
     BiomeDef {
-        id: 33,
+        id: 34,
         key: "minecraft:meadow",
         temperature: 0.50,
         downfall: 0.80,
@@ -553,7 +567,7 @@ pub const BIOMES: &[BiomeDef] = &[
         ambient: BiomeAmbientKind::None,
     },
     BiomeDef {
-        id: 34,
+        id: 35,
         key: "minecraft:mushroom_fields",
         temperature: 0.90,
         downfall: 1.00,
@@ -566,7 +580,7 @@ pub const BIOMES: &[BiomeDef] = &[
         ambient: BiomeAmbientKind::None,
     },
     BiomeDef {
-        id: 35,
+        id: 36,
         key: "minecraft:nether_wastes",
         temperature: 2.00,
         downfall: 0.00,
@@ -579,7 +593,7 @@ pub const BIOMES: &[BiomeDef] = &[
         ambient: BiomeAmbientKind::NetherWastes,
     },
     BiomeDef {
-        id: 36,
+        id: 37,
         key: "minecraft:ocean",
         temperature: 0.50,
         downfall: 0.50,
@@ -592,7 +606,7 @@ pub const BIOMES: &[BiomeDef] = &[
         ambient: BiomeAmbientKind::None,
     },
     BiomeDef {
-        id: 37,
+        id: 38,
         key: "minecraft:old_growth_birch_forest",
         temperature: 0.60,
         downfall: 0.60,
@@ -605,7 +619,7 @@ pub const BIOMES: &[BiomeDef] = &[
         ambient: BiomeAmbientKind::None,
     },
     BiomeDef {
-        id: 38,
+        id: 39,
         key: "minecraft:old_growth_pine_taiga",
         temperature: 0.30,
         downfall: 0.80,
@@ -618,7 +632,7 @@ pub const BIOMES: &[BiomeDef] = &[
         ambient: BiomeAmbientKind::None,
     },
     BiomeDef {
-        id: 39,
+        id: 40,
         key: "minecraft:old_growth_spruce_taiga",
         temperature: 0.25,
         downfall: 0.80,
@@ -631,7 +645,7 @@ pub const BIOMES: &[BiomeDef] = &[
         ambient: BiomeAmbientKind::None,
     },
     BiomeDef {
-        id: 40,
+        id: 41,
         key: "minecraft:pale_garden",
         temperature: 0.70,
         downfall: 0.80,
@@ -644,7 +658,7 @@ pub const BIOMES: &[BiomeDef] = &[
         ambient: BiomeAmbientKind::PaleLeaves,
     },
     BiomeDef {
-        id: 41,
+        id: 42,
         key: "minecraft:plains",
         temperature: 0.80,
         downfall: 0.40,
@@ -657,7 +671,7 @@ pub const BIOMES: &[BiomeDef] = &[
         ambient: BiomeAmbientKind::None,
     },
     BiomeDef {
-        id: 42,
+        id: 43,
         key: "minecraft:river",
         temperature: 0.50,
         downfall: 0.50,
@@ -670,7 +684,7 @@ pub const BIOMES: &[BiomeDef] = &[
         ambient: BiomeAmbientKind::None,
     },
     BiomeDef {
-        id: 43,
+        id: 44,
         key: "minecraft:savanna",
         temperature: 2.00,
         downfall: 0.00,
@@ -683,7 +697,7 @@ pub const BIOMES: &[BiomeDef] = &[
         ambient: BiomeAmbientKind::None,
     },
     BiomeDef {
-        id: 44,
+        id: 45,
         key: "minecraft:savanna_plateau",
         temperature: 2.00,
         downfall: 0.00,
@@ -696,7 +710,7 @@ pub const BIOMES: &[BiomeDef] = &[
         ambient: BiomeAmbientKind::None,
     },
     BiomeDef {
-        id: 45,
+        id: 46,
         key: "minecraft:small_end_islands",
         temperature: 0.50,
         downfall: 0.50,
@@ -709,7 +723,7 @@ pub const BIOMES: &[BiomeDef] = &[
         ambient: BiomeAmbientKind::EndMotes,
     },
     BiomeDef {
-        id: 46,
+        id: 47,
         key: "minecraft:snowy_beach",
         temperature: 0.05,
         downfall: 0.30,
@@ -722,7 +736,7 @@ pub const BIOMES: &[BiomeDef] = &[
         ambient: BiomeAmbientKind::SnowFlakes,
     },
     BiomeDef {
-        id: 47,
+        id: 48,
         key: "minecraft:snowy_plains",
         temperature: 0.00,
         downfall: 0.50,
@@ -735,7 +749,7 @@ pub const BIOMES: &[BiomeDef] = &[
         ambient: BiomeAmbientKind::SnowFlakes,
     },
     BiomeDef {
-        id: 48,
+        id: 49,
         key: "minecraft:snowy_slopes",
         temperature: -0.30,
         downfall: 0.90,
@@ -748,7 +762,7 @@ pub const BIOMES: &[BiomeDef] = &[
         ambient: BiomeAmbientKind::SnowFlakes,
     },
     BiomeDef {
-        id: 49,
+        id: 50,
         key: "minecraft:snowy_taiga",
         temperature: -0.50,
         downfall: 0.40,
@@ -761,7 +775,7 @@ pub const BIOMES: &[BiomeDef] = &[
         ambient: BiomeAmbientKind::SnowFlakes,
     },
     BiomeDef {
-        id: 50,
+        id: 51,
         key: "minecraft:soul_sand_valley",
         temperature: 2.00,
         downfall: 0.00,
@@ -774,7 +788,7 @@ pub const BIOMES: &[BiomeDef] = &[
         ambient: BiomeAmbientKind::SoulSandValley,
     },
     BiomeDef {
-        id: 51,
+        id: 52,
         key: "minecraft:sparse_jungle",
         temperature: 0.95,
         downfall: 0.80,
@@ -787,7 +801,7 @@ pub const BIOMES: &[BiomeDef] = &[
         ambient: BiomeAmbientKind::None,
     },
     BiomeDef {
-        id: 52,
+        id: 53,
         key: "minecraft:stony_peaks",
         temperature: 1.00,
         downfall: 0.30,
@@ -800,7 +814,7 @@ pub const BIOMES: &[BiomeDef] = &[
         ambient: BiomeAmbientKind::None,
     },
     BiomeDef {
-        id: 53,
+        id: 54,
         key: "minecraft:stony_shore",
         temperature: 0.20,
         downfall: 0.30,
@@ -813,7 +827,7 @@ pub const BIOMES: &[BiomeDef] = &[
         ambient: BiomeAmbientKind::None,
     },
     BiomeDef {
-        id: 54,
+        id: 55,
         key: "minecraft:sulfur_caves",
         temperature: 0.80,
         downfall: 0.40,
@@ -826,7 +840,7 @@ pub const BIOMES: &[BiomeDef] = &[
         ambient: BiomeAmbientKind::SulfurMist,
     },
     BiomeDef {
-        id: 55,
+        id: 56,
         key: "minecraft:sunflower_plains",
         temperature: 0.80,
         downfall: 0.40,
@@ -839,7 +853,7 @@ pub const BIOMES: &[BiomeDef] = &[
         ambient: BiomeAmbientKind::None,
     },
     BiomeDef {
-        id: 56,
+        id: 57,
         key: "minecraft:swamp",
         temperature: 0.80,
         downfall: 0.90,
@@ -852,7 +866,7 @@ pub const BIOMES: &[BiomeDef] = &[
         ambient: BiomeAmbientKind::SwampFireflies,
     },
     BiomeDef {
-        id: 57,
+        id: 58,
         key: "minecraft:taiga",
         temperature: 0.25,
         downfall: 0.80,
@@ -865,7 +879,7 @@ pub const BIOMES: &[BiomeDef] = &[
         ambient: BiomeAmbientKind::None,
     },
     BiomeDef {
-        id: 58,
+        id: 59,
         key: "minecraft:the_end",
         temperature: 0.50,
         downfall: 0.50,
@@ -878,7 +892,7 @@ pub const BIOMES: &[BiomeDef] = &[
         ambient: BiomeAmbientKind::EndMotes,
     },
     BiomeDef {
-        id: 59,
+        id: 60,
         key: "minecraft:the_void",
         temperature: 0.50,
         downfall: 0.50,
@@ -891,7 +905,7 @@ pub const BIOMES: &[BiomeDef] = &[
         ambient: BiomeAmbientKind::None,
     },
     BiomeDef {
-        id: 60,
+        id: 61,
         key: "minecraft:warm_ocean",
         temperature: 0.50,
         downfall: 0.50,
@@ -904,7 +918,7 @@ pub const BIOMES: &[BiomeDef] = &[
         ambient: BiomeAmbientKind::None,
     },
     BiomeDef {
-        id: 61,
+        id: 62,
         key: "minecraft:warped_forest",
         temperature: 2.00,
         downfall: 0.00,
@@ -917,7 +931,7 @@ pub const BIOMES: &[BiomeDef] = &[
         ambient: BiomeAmbientKind::WarpedForest,
     },
     BiomeDef {
-        id: 62,
+        id: 63,
         key: "minecraft:windswept_forest",
         temperature: 0.20,
         downfall: 0.30,
@@ -930,7 +944,7 @@ pub const BIOMES: &[BiomeDef] = &[
         ambient: BiomeAmbientKind::None,
     },
     BiomeDef {
-        id: 63,
+        id: 64,
         key: "minecraft:windswept_gravelly_hills",
         temperature: 0.20,
         downfall: 0.30,
@@ -943,7 +957,7 @@ pub const BIOMES: &[BiomeDef] = &[
         ambient: BiomeAmbientKind::None,
     },
     BiomeDef {
-        id: 64,
+        id: 65,
         key: "minecraft:windswept_hills",
         temperature: 0.20,
         downfall: 0.30,
@@ -956,7 +970,7 @@ pub const BIOMES: &[BiomeDef] = &[
         ambient: BiomeAmbientKind::None,
     },
     BiomeDef {
-        id: 65,
+        id: 66,
         key: "minecraft:windswept_savanna",
         temperature: 2.00,
         downfall: 0.00,
@@ -969,7 +983,7 @@ pub const BIOMES: &[BiomeDef] = &[
         ambient: BiomeAmbientKind::None,
     },
     BiomeDef {
-        id: 66,
+        id: 67,
         key: "minecraft:wooded_badlands",
         temperature: 2.00,
         downfall: 0.00,

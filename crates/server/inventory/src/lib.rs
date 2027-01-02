@@ -283,10 +283,10 @@ mod tests {
             Some(ItemStack::new(item_id::ENDER_PEARL, 8))
         );
 
-        assert_eq!(MenuKind::Lectern.menu_protocol_id(), Some(17));
-        assert_eq!(MenuKind::Loom.menu_protocol_id(), Some(18));
-        assert_eq!(MenuKind::Cartography.menu_protocol_id(), Some(23));
-        assert_eq!(MenuKind::Stonecutter.menu_protocol_id(), Some(24));
+        assert_eq!(MenuKind::Lectern.menu_protocol_id(), Some(18));
+        assert_eq!(MenuKind::Loom.menu_protocol_id(), Some(19));
+        assert_eq!(MenuKind::Cartography.menu_protocol_id(), Some(24));
+        assert_eq!(MenuKind::Stonecutter.menu_protocol_id(), Some(25));
     }
 
     #[test]

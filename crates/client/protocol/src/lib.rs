@@ -1,4 +1,4 @@
-//! Minecraft: Java Edition 26.3 (protocol 777) client protocol primitives, online auth,
+//! Minecraft: Java Edition 26.4.1 (protocol 779) client protocol primitives, online auth,
 //! Configuration/Play state handlers, and Server List Ping.
 
 pub mod client;

@@ -48,6 +48,7 @@ cipher = "0.4"
 clap = { version = "4", features = ["derive"] }
 flate2 = "1"
 glam = "0.29"
+hkdf = "0.12"
 hmac = "0.12"
 lewton = "0.10"
 md-5 = "0.10"
@@ -57,7 +58,6 @@ pollster = "0.4"
 rand = "0.8"
 rayon = "1.10"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
-rsa = { version = "0.9", features = ["sha1"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha1 = "0.10"
@@ -70,6 +70,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["v3", "v4", "serde"] }
 wgpu = "24"
 winit = "0.30"
+x25519-dalek = { version = "2", features = ["static_secrets"] }
 
 # Shared workspace crates
 solara-data = { path = "crates/shared/data" }
