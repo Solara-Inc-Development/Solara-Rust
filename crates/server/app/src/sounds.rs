@@ -170,7 +170,23 @@ pub fn broadcast_pos_sound(
     volume: f32,
     pitch: f32,
 ) {
-    world.broadcast_all(
+    let radius_chunks = if matches!(
+        sound_registry_id,
+        sound_id::ENTITY_LIGHTNING_BOLT_THUNDER
+            | sound_id::ENTITY_WITHER_SPAWN
+            | sound_id::ENTITY_WITHER_DEATH
+            | sound_id::ENTITY_ENDER_DRAGON_DEATH
+            | sound_id::ENTITY_ENDER_DRAGON_GROWL
+    ) {
+        16
+    } else {
+        4
+    };
+    world.broadcast_near(
+        pos[0],
+        pos[2],
+        radius_chunks,
+        None,
         s2c::SOUND,
         encode_sound_effect(
             sound_registry_id,
@@ -191,7 +207,10 @@ pub fn broadcast_entity_sound(
     volume: f32,
     pitch: f32,
 ) {
-    world.broadcast_all(
+    world.broadcast_near_entity(
+        entity_id,
+        4,
+        None,
         s2c::SOUND_ENTITY,
         encode_sound_entity(
             sound_registry_id,

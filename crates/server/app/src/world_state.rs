@@ -64,25 +64,37 @@ use std::path::PathBuf;
 use std::sync::RwLock;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, Ordering};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, mpsc};
 use tracing::info;
 use uuid::Uuid;
 
+pub const DIRECT_CHANNEL_CAPACITY: usize = 512;
+pub const DEFAULT_VIEW_RADIUS_CHUNKS: i32 = 10;
+
+/// Per-player bounded channel event (keeps targeted packets, kicks, and portal transfers off the
+/// global broadcast ring buffer so slow sockets or bursts never cause `Lagged` drops).
+#[derive(Debug, Clone)]
+pub enum DirectEvent {
+    Packet {
+        packet_id: i32,
+        payload: Bytes,
+    },
+    Kick {
+        reason: String,
+    },
+    PortalTransfer {
+        dest_key: &'static str,
+        dest_pos: [f64; 3],
+    },
+}
+
+/// Dimension-wide global broadcast event (chat, time, weather, difficulty, player roster).
 #[derive(Debug, Clone)]
 pub enum BroadcastEvent {
     Packet {
         exclude_entity_id: Option<i32>,
         packet_id: i32,
         payload: Bytes,
-    },
-    DirectPlayer {
-        target_entity_id: i32,
-        packet_id: i32,
-        payload: Bytes,
-    },
-    Kick {
-        target_username_lower: String,
-        reason: String,
     },
 }
 
@@ -564,6 +576,8 @@ pub struct LiveWorld {
     game_time: AtomicI64,
     day_time: AtomicI64,
     broadcast_tx: broadcast::Sender<BroadcastEvent>,
+    direct_senders: RwLock<HashMap<i32, mpsc::Sender<DirectEvent>>>,
+    player_view_radii: RwLock<HashMap<i32, i32>>,
 }
 
 impl LiveWorld {
@@ -789,6 +803,8 @@ impl LiveWorld {
             game_time: AtomicI64::new(0),
             day_time: AtomicI64::new(1000),
             broadcast_tx,
+            direct_senders: RwLock::new(HashMap::new()),
+            player_view_radii: RwLock::new(HashMap::new()),
         })
     }
 
@@ -1005,6 +1021,369 @@ impl LiveWorld {
         self.broadcast_tx.subscribe()
     }
 
+    pub fn register_direct_channel(
+        &self,
+        entity_id: i32,
+        view_radius_chunks: i32,
+    ) -> mpsc::Receiver<DirectEvent> {
+        let (tx, rx) = mpsc::channel(DIRECT_CHANNEL_CAPACITY);
+        self.direct_senders
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(entity_id, tx);
+        self.player_view_radii
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(entity_id, view_radius_chunks.max(2));
+        rx
+    }
+
+    pub fn unregister_direct_channel(&self, entity_id: i32) {
+        self.direct_senders
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&entity_id);
+        self.player_view_radii
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&entity_id);
+    }
+
+    fn send_direct_event(&self, target_entity_id: i32, event: DirectEvent) {
+        let tx = self
+            .direct_senders
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&target_entity_id)
+            .cloned();
+        if let Some(tx) = tx {
+            match tx.try_send(event) {
+                Ok(()) => {}
+                Err(mpsc::error::TrySendError::Full(_)) => {
+                    tracing::debug!(
+                        entity_id = target_entity_id,
+                        "direct player channel full; dropping packet to avoid blocking tick"
+                    );
+                }
+                Err(mpsc::error::TrySendError::Closed(_)) => {
+                    self.unregister_direct_channel(target_entity_id);
+                }
+            }
+        }
+    }
+
+    fn dispatch_to_recipients(&self, recipients: Vec<i32>, packet_id: i32, payload: Bytes) {
+        if recipients.is_empty() {
+            return;
+        }
+        let mut closed = Vec::new();
+        {
+            let sguard = self
+                .direct_senders
+                .read()
+                .unwrap_or_else(|e| e.into_inner());
+            for eid in recipients {
+                if let Some(tx) = sguard.get(&eid) {
+                    match tx.try_send(DirectEvent::Packet {
+                        packet_id,
+                        payload: payload.clone(),
+                    }) {
+                        Ok(()) | Err(mpsc::error::TrySendError::Full(_)) => {}
+                        Err(mpsc::error::TrySendError::Closed(_)) => closed.push(eid),
+                    }
+                }
+            }
+        }
+        for eid in closed {
+            self.unregister_direct_channel(eid);
+        }
+    }
+
+    /// Sends a packet via per-player direct channels to players within their view radius of `cpos`.
+    pub fn broadcast_chunk(&self, cpos: ChunkPos, packet_id: i32, payload: impl Into<Bytes>) {
+        let payload = payload.into();
+        let recipients: Vec<i32> = {
+            let pguard = self.players.read().unwrap_or_else(|e| e.into_inner());
+            let vguard = self
+                .player_view_radii
+                .read()
+                .unwrap_or_else(|e| e.into_inner());
+            pguard
+                .values()
+                .filter_map(|p| {
+                    let pcx = (p.position[0].floor() as i32).div_euclid(16);
+                    let pcz = (p.position[2].floor() as i32).div_euclid(16);
+                    let vr = vguard
+                        .get(&p.entity_id)
+                        .copied()
+                        .unwrap_or(DEFAULT_VIEW_RADIUS_CHUNKS);
+                    ((pcx - cpos.x).abs().max((pcz - cpos.z).abs()) <= vr).then_some(p.entity_id)
+                })
+                .collect()
+        };
+        self.dispatch_to_recipients(recipients, packet_id, payload);
+    }
+
+    /// Sends a block-anchored packet to players within view radius of chunk containing `(bx, bz)`.
+    #[inline]
+    pub fn broadcast_block_chunk(
+        &self,
+        bx: i32,
+        bz: i32,
+        packet_id: i32,
+        payload: impl Into<Bytes>,
+    ) {
+        self.broadcast_chunk(
+            ChunkPos {
+                x: bx.div_euclid(16),
+                z: bz.div_euclid(16),
+            },
+            packet_id,
+            payload,
+        );
+    }
+
+    /// Sends a packet via per-player direct channels to players within their view radius of `cpos`,
+    /// excluding `exclude_entity_id`.
+    pub fn broadcast_chunk_others(
+        &self,
+        cpos: ChunkPos,
+        exclude_entity_id: i32,
+        packet_id: i32,
+        payload: impl Into<Bytes>,
+    ) {
+        let payload = payload.into();
+        let recipients: Vec<i32> = {
+            let pguard = self.players.read().unwrap_or_else(|e| e.into_inner());
+            let vguard = self
+                .player_view_radii
+                .read()
+                .unwrap_or_else(|e| e.into_inner());
+            pguard
+                .values()
+                .filter_map(|p| {
+                    if p.entity_id == exclude_entity_id {
+                        return None;
+                    }
+                    let pcx = (p.position[0].floor() as i32).div_euclid(16);
+                    let pcz = (p.position[2].floor() as i32).div_euclid(16);
+                    let vr = vguard
+                        .get(&p.entity_id)
+                        .copied()
+                        .unwrap_or(DEFAULT_VIEW_RADIUS_CHUNKS);
+                    ((pcx - cpos.x).abs().max((pcz - cpos.z).abs()) <= vr).then_some(p.entity_id)
+                })
+                .collect()
+        };
+        self.dispatch_to_recipients(recipients, packet_id, payload);
+    }
+
+    /// Sends a packet via per-player direct channels to players within `radius_chunks` of `(x, z)`
+    /// (Chebyshev chunk distance), optionally excluding `exclude_entity_id`.
+    pub fn broadcast_near(
+        &self,
+        x: f64,
+        z: f64,
+        radius_chunks: i32,
+        exclude_entity_id: Option<i32>,
+        packet_id: i32,
+        payload: impl Into<Bytes>,
+    ) {
+        let payload = payload.into();
+        let cx = (x.floor() as i32).div_euclid(16);
+        let cz = (z.floor() as i32).div_euclid(16);
+        let rad = radius_chunks.max(0);
+        let recipients: Vec<i32> = {
+            let pguard = self.players.read().unwrap_or_else(|e| e.into_inner());
+            pguard
+                .values()
+                .filter_map(|p| {
+                    if exclude_entity_id == Some(p.entity_id) {
+                        return None;
+                    }
+                    let pcx = (p.position[0].floor() as i32).div_euclid(16);
+                    let pcz = (p.position[2].floor() as i32).div_euclid(16);
+                    ((pcx - cx).abs().max((pcz - cz).abs()) <= rad).then_some(p.entity_id)
+                })
+                .collect()
+        };
+        self.dispatch_to_recipients(recipients, packet_id, payload);
+    }
+
+    /// Looks up the current position of any tracked entity in this world.
+    pub fn entity_pos(&self, entity_id: i32) -> Option<[f64; 3]> {
+        if let Some(p) = self
+            .players
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&entity_id)
+        {
+            return Some(p.position);
+        }
+        if let Some(m) = self
+            .mobs
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&entity_id)
+        {
+            return Some(m.position);
+        }
+        if let Some(v) = self
+            .vehicles
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&entity_id)
+        {
+            return Some(v.position);
+        }
+        if let Some(a) = self
+            .armor_stands
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&entity_id)
+        {
+            return Some(a.position);
+        }
+        if let Some(d) = self
+            .item_drops
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&entity_id)
+        {
+            return Some(d.position);
+        }
+        if let Some(o) = self
+            .xp_orbs
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&entity_id)
+        {
+            return Some(o.position);
+        }
+        if let Some(arr) = self
+            .arrows
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&entity_id)
+        {
+            return Some(arr.position);
+        }
+        if let Some(h) = self
+            .fishing_hooks
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&entity_id)
+        {
+            return Some(h.position);
+        }
+        if let Some(c) = self
+            .area_clouds
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&entity_id)
+        {
+            return Some(c.position);
+        }
+        if let Some(t) = self
+            .primed_tnts
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&entity_id)
+        {
+            return Some(t.position);
+        }
+        if let Some(fb) = self
+            .falling_blocks
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&entity_id)
+        {
+            return Some(fb.position);
+        }
+        if let Some(fight) = self
+            .dragon_fight
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
+            if fight.dragon_entity_id == entity_id {
+                return Some(fight.position);
+            }
+            if let Some(c) = fight.crystals.iter().find(|c| c.entity_id == entity_id) {
+                return Some(c.position);
+            }
+        }
+        None
+    }
+
+    /// Returns `(position, max_reach)` for melee attack reach validation (dragon gets `16.0`).
+    pub fn attack_target_pos_and_reach(&self, target_id: i32) -> Option<([f64; 3], f64)> {
+        if let Some(fight) = self
+            .dragon_fight
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            && fight.dragon_entity_id == target_id
+        {
+            return Some((fight.position, 16.0));
+        }
+        self.entity_pos(target_id).map(|pos| (pos, 6.5))
+    }
+
+    /// Sends a packet near an entity using its current position (within `radius_chunks`).
+    pub fn broadcast_near_entity(
+        &self,
+        entity_id: i32,
+        radius_chunks: i32,
+        exclude_entity_id: Option<i32>,
+        packet_id: i32,
+        payload: impl Into<Bytes>,
+    ) {
+        if let Some(pos) = self.entity_pos(entity_id) {
+            self.broadcast_near(
+                pos[0],
+                pos[2],
+                radius_chunks,
+                exclude_entity_id,
+                packet_id,
+                payload,
+            );
+        }
+    }
+
+    /// Sends a packet to players within view radius of `entity_id`'s chunk.
+    pub fn broadcast_entity_chunk(
+        &self,
+        entity_id: i32,
+        exclude_entity_id: Option<i32>,
+        packet_id: i32,
+        payload: impl Into<Bytes>,
+    ) {
+        if let Some(pos) = self.entity_pos(entity_id) {
+            let cpos = ChunkPos {
+                x: (pos[0].floor() as i32).div_euclid(16),
+                z: (pos[2].floor() as i32).div_euclid(16),
+            };
+            if let Some(excl) = exclude_entity_id {
+                self.broadcast_chunk_others(cpos, excl, packet_id, payload);
+            } else {
+                self.broadcast_chunk(cpos, packet_id, payload);
+            }
+        }
+    }
+
+    pub fn send_portal_transfer(
+        &self,
+        target_entity_id: i32,
+        dest_key: &'static str,
+        dest_pos: [f64; 3],
+    ) {
+        self.send_direct_event(
+            target_entity_id,
+            DirectEvent::PortalTransfer { dest_key, dest_pos },
+        );
+    }
+
     pub fn seed(&self) -> u64 {
         self.seed
     }
@@ -1019,7 +1398,7 @@ impl LiveWorld {
 
     pub fn find_player_by_name(&self, username: &str) -> Option<(i32, String, [f64; 3], GameMode)> {
         let lower = username.to_ascii_lowercase();
-        let guard = self.players.read().expect("players read lock");
+        let guard = self.players.read().unwrap_or_else(|e| e.into_inner());
         guard
             .values()
             .find(|p| p.username.to_ascii_lowercase() == lower)
@@ -1027,11 +1406,7 @@ impl LiveWorld {
     }
 
     pub fn send_to_player(&self, target_entity_id: i32, packet_id: i32, payload: impl Into<Bytes>) {
-        let _ = self.broadcast_tx.send(BroadcastEvent::DirectPlayer {
-            target_entity_id,
-            packet_id,
-            payload: payload.into(),
-        });
+        self.send_direct(target_entity_id, packet_id, payload);
     }
 
     pub fn broadcast_all(&self, packet_id: i32, payload: impl Into<Bytes>) {
@@ -1056,18 +1431,25 @@ impl LiveWorld {
     }
 
     pub fn send_direct(&self, target_entity_id: i32, packet_id: i32, payload: impl Into<Bytes>) {
-        let _ = self.broadcast_tx.send(BroadcastEvent::DirectPlayer {
+        self.send_direct_event(
             target_entity_id,
-            packet_id,
-            payload: payload.into(),
-        });
+            DirectEvent::Packet {
+                packet_id,
+                payload: payload.into(),
+            },
+        );
     }
 
     pub fn kick_player(&self, username: &str, reason: impl Into<String>) {
-        let _ = self.broadcast_tx.send(BroadcastEvent::Kick {
-            target_username_lower: username.to_ascii_lowercase(),
-            reason: reason.into(),
-        });
+        let Some((target_entity_id, _, _, _)) = self.find_player_by_name(username) else {
+            return;
+        };
+        self.send_direct_event(
+            target_entity_id,
+            DirectEvent::Kick {
+                reason: reason.into(),
+            },
+        );
     }
 
     pub fn clock_snapshot(&self) -> (i64, i64) {
@@ -2736,8 +3118,17 @@ impl LiveWorld {
             out.extend(c.into_iter().filter(|s| !s.is_empty()));
             removed_any = true;
         }
-        if let Some(disc_id) = self.jukeboxes.write().expect("jukeboxes lock").remove(&pos) {
-            out.push(ItemStack::new(disc_id, 1));
+        if let Some(jukebox_disc) = self.jukeboxes.write().expect("jukeboxes lock").remove(&pos) {
+            out.push(ItemStack::new(jukebox_disc, 1));
+            removed_any = true;
+        }
+        if let Some(sb) = self
+            .shulker_boxes
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&pos)
+        {
+            out.extend(sb.into_iter().filter(|s| !s.is_empty()));
             removed_any = true;
         }
         if removed_any {
@@ -3024,9 +3415,32 @@ impl LiveWorld {
     pub fn snapshot_players(&self) -> Vec<ConnectedPlayer> {
         self.players
             .read()
-            .expect("players lock")
+            .unwrap_or_else(|e| e.into_inner())
             .values()
             .cloned()
+            .collect()
+    }
+
+    /// Lightweight chunk coordinate snapshot for the 20 TPS tick loop (avoids cloning inventories).
+    pub fn snapshot_player_chunk_coords(&self) -> Vec<ChunkPos> {
+        self.players
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .map(|p| ChunkPos {
+                x: (p.position[0].floor() as i32).div_euclid(16),
+                z: (p.position[2].floor() as i32).div_euclid(16),
+            })
+            .collect()
+    }
+
+    /// Lightweight `(entity_id, position, game_mode)` snapshot for once-per-tick portal checks.
+    pub fn snapshot_player_tick_info(&self) -> Vec<(i32, [f64; 3], GameMode)> {
+        self.players
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .map(|p| (p.entity_id, p.position, p.game_mode))
             .collect()
     }
 
@@ -7892,10 +8306,13 @@ impl LiveWorld {
                 mob.leash_holder_eid = None;
             }
         }
-        self.players
+        let removed = self
+            .players
             .write()
-            .expect("players lock")
-            .remove(&entity_id)
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&entity_id);
+        self.unregister_direct_channel(entity_id);
+        removed
     }
 
     pub fn online_usernames(&self) -> Vec<String> {
@@ -8625,6 +9042,150 @@ mod tests {
                 .chests
                 .read()
                 .expect("chests")
+                .contains_key(&pos)
+        );
+    }
+
+    #[tokio::test]
+    async fn direct_channels_isolate_recipients_and_broadcast_near_filters_by_distance() {
+        let dir = TempDirGuard::new("direct_spatial");
+        let world = LiveWorld::load_or_generate_dimension(
+            dir.0.join("region"),
+            0,
+            11,
+            Difficulty::Normal,
+            DimensionKind::Overworld,
+        )
+        .expect("create world");
+
+        let mut p1 = test_player(MenuKind::Player, 0);
+        p1.entity_id = 101;
+        p1.username = "NearPlayer".to_owned();
+        p1.position = [8.0, 64.0, 8.0];
+        let mut p2 = test_player(MenuKind::Player, 0);
+        p2.entity_id = 202;
+        p2.username = "FarPlayer".to_owned();
+        p2.position = [800.0, 64.0, 800.0];
+
+        let mut rx1 = world.register_direct_channel(101, 4);
+        let mut rx2 = world.register_direct_channel(202, 4);
+        world.add_player(p1);
+        world.add_player(p2);
+
+        // Direct packet only hits target player.
+        world.send_direct(101, 77, Bytes::from_static(b"direct"));
+        match rx1.try_recv() {
+            Ok(DirectEvent::Packet {
+                packet_id: 77,
+                payload,
+            }) => {
+                assert_eq!(&payload[..], b"direct");
+            }
+            other => panic!("expected direct packet for p1, got {other:?}"),
+        }
+        assert!(
+            rx2.try_recv().is_err(),
+            "p2 must not receive p1's direct packet"
+        );
+
+        // Spatial broadcast hits near player only.
+        world.broadcast_near(8.0, 8.0, 4, None, 88, Bytes::from_static(b"near"));
+        match rx1.try_recv() {
+            Ok(DirectEvent::Packet {
+                packet_id: 88,
+                payload,
+            }) => {
+                assert_eq!(&payload[..], b"near");
+            }
+            other => panic!("expected near packet for p1, got {other:?}"),
+        }
+        assert!(
+            rx2.try_recv().is_err(),
+            "distant player must not receive near packet"
+        );
+
+        // Chunk broadcast honors player view radius.
+        world.broadcast_chunk(ChunkPos { x: 0, z: 0 }, 89, Bytes::from_static(b"chunk"));
+        match rx1.try_recv() {
+            Ok(DirectEvent::Packet { packet_id: 89, .. }) => {}
+            other => panic!("expected chunk packet for p1, got {other:?}"),
+        }
+        assert!(
+            rx2.try_recv().is_err(),
+            "distant player must not receive chunk packet"
+        );
+
+        // Kick targets only named player's direct channel.
+        world.kick_player("FarPlayer", "bye");
+        assert!(rx1.try_recv().is_err(), "p1 must not receive p2's kick");
+        match rx2.try_recv() {
+            Ok(DirectEvent::Kick { reason }) => assert_eq!(reason, "bye"),
+            other => panic!("expected kick for p2, got {other:?}"),
+        }
+
+        // Removing player cleans up direct sender entry.
+        assert!(world.remove_player(101).is_some());
+        assert!(!world.direct_senders.read().unwrap().contains_key(&101));
+    }
+
+    #[tokio::test]
+    async fn breaking_shulker_box_drains_contents_and_clears_persistence() {
+        let dir = TempDirGuard::new("shulker_break");
+        let region_dir = dir.0.join("region");
+        let pos = (3, 64, 3);
+        let world = LiveWorld::load_or_generate_dimension(
+            region_dir.clone(),
+            0,
+            17,
+            Difficulty::Normal,
+            DimensionKind::Overworld,
+        )
+        .expect("create world");
+
+        let mut box_slots = [ItemStack::EMPTY; 27];
+        box_slots[0] = ItemStack::new(item_id::DIAMOND, 4);
+        box_slots[12] = ItemStack::new(item_id::GOLD_INGOT, 9);
+        world
+            .shulker_boxes
+            .write()
+            .expect("shulker_boxes")
+            .insert(pos, box_slots);
+        world.mark_chunk_dirty_at(pos);
+        assert_eq!(world.save_dirty_chunks(false).await.expect("save"), 1);
+
+        let dropped = world.drain_broken_block_entity(pos);
+        assert_eq!(
+            dropped,
+            vec![
+                ItemStack::new(item_id::DIAMOND, 4),
+                ItemStack::new(item_id::GOLD_INGOT, 9),
+            ]
+        );
+        assert!(
+            !world
+                .shulker_boxes
+                .read()
+                .expect("shulker_boxes")
+                .contains_key(&pos)
+        );
+        assert_eq!(
+            world.save_dirty_chunks(false).await.expect("save removal"),
+            1
+        );
+
+        let reloaded = LiveWorld::load_or_generate_dimension(
+            region_dir,
+            0,
+            17,
+            Difficulty::Normal,
+            DimensionKind::Overworld,
+        )
+        .expect("reload");
+        assert!(
+            !reloaded
+                .shulker_boxes
+                .read()
+                .expect("shulker_boxes")
                 .contains_key(&pos)
         );
     }

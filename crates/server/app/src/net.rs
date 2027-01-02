@@ -2,7 +2,7 @@ use crate::admin::AccessControl;
 use crate::config::{ProxyMode, ServerConfig, ServerProperties, parse_world_seed};
 use crate::tick::TickProfiler;
 use crate::world_state::{
-    ActiveMining, BroadcastEvent, ConnectedPlayer, LiveWorld, MobInteractOutcome,
+    ActiveMining, BroadcastEvent, ConnectedPlayer, DirectEvent, LiveWorld, MobInteractOutcome,
     OpenContainerState, to_wire_item,
 };
 use anyhow::{Context, Result, bail};
@@ -273,7 +273,9 @@ struct OnlinePlayerGuard<'a> {
 impl OnlinePlayerGuard<'_> {
     fn leave_world(&self) -> Option<ConnectedPlayer> {
         use generated_packets::play::clientbound as s2c;
-        let player = self.world.remove_player(self.entity_id)?;
+        let player = self.world.remove_player(self.entity_id);
+        self.world.unregister_direct_channel(self.entity_id);
+        let player = player?;
         self.world.broadcast_others(
             self.entity_id,
             s2c::REMOVE_ENTITIES,
@@ -967,6 +969,108 @@ fn recipe_display_by_id(recipe_id: u32) -> Option<RecipeDisplay> {
     dp.recipe_by_id(recipe_id).and_then(to_recipe_display)
 }
 
+const MAX_ABS_COORD: f64 = 30_000_000.0;
+const MIN_COORD_Y: f64 = -2048.0;
+const MAX_COORD_Y: f64 = 4096.0;
+const MAX_INTERACT_REACH: f64 = 6.5;
+
+#[inline]
+fn is_valid_player_pos(pos: [f64; 3]) -> bool {
+    pos[0].is_finite()
+        && pos[1].is_finite()
+        && pos[2].is_finite()
+        && pos[0].abs() <= MAX_ABS_COORD
+        && pos[2].abs() <= MAX_ABS_COORD
+        && (MIN_COORD_Y..=MAX_COORD_Y).contains(&pos[1])
+}
+
+#[inline]
+fn is_valid_rot(yaw: f32, pitch: f32) -> bool {
+    yaw.is_finite() && pitch.is_finite()
+}
+
+#[inline]
+fn is_valid_cursor(cursor: [f32; 3]) -> bool {
+    cursor[0].is_finite() && cursor[1].is_finite() && cursor[2].is_finite()
+}
+
+#[inline]
+fn is_within_reach(player_pos: [f64; 3], target_pos: [f64; 3], max_reach: f64) -> bool {
+    let eye_y = player_pos[1] + 1.62;
+    let dx = target_pos[0] - player_pos[0];
+    let dy = target_pos[1] - eye_y;
+    let dz = target_pos[2] - player_pos[2];
+    let d2 = dx * dx + dy * dy + dz * dz;
+    d2.is_finite() && d2 <= max_reach * max_reach
+}
+
+#[inline]
+fn is_block_within_reach(player_pos: [f64; 3], pos: (i32, i32, i32), max_reach: f64) -> bool {
+    is_within_reach(
+        player_pos,
+        [pos.0 as f64 + 0.5, pos.1 as f64 + 0.5, pos.2 as f64 + 0.5],
+        max_reach,
+    )
+}
+
+#[inline]
+fn has_command_op(state: &WorldView<'_>, username: &str) -> bool {
+    state.acl.is_op(username) || (!state.props.online_mode && !state.acl.has_any_ops())
+}
+
+#[inline]
+fn is_privileged_command(lower_cmd: &str) -> bool {
+    matches!(
+        lower_cmd,
+        "gamemode"
+            | "gm"
+            | "give"
+            | "tp"
+            | "setblock"
+            | "time"
+            | "weather"
+            | "spawnmob"
+            | "summon"
+            | "raid"
+            | "heal"
+            | "feed"
+            | "kill"
+            | "clear"
+            | "craft"
+            | "xp"
+            | "experience"
+            | "effect"
+            | "save"
+    )
+}
+
+#[inline]
+fn can_run_command(lower_cmd: &str, arg_count: usize, is_op: bool) -> bool {
+    if is_op || !is_privileged_command(lower_cmd) {
+        return true;
+    }
+    matches!(lower_cmd, "time" | "weather") && arg_count <= 1
+}
+
+#[inline]
+fn can_perform_respawn(is_dead: bool) -> bool {
+    is_dead
+}
+
+#[inline]
+fn effective_melee_damage(is_empty_hand: bool, item_damage: f32, effect_bonus: f32) -> f32 {
+    let base = if is_empty_hand { 1.0 } else { item_damage };
+    (base + effect_bonus).max(1.0)
+}
+
+#[inline]
+fn chunk_of_pos(pos: [f64; 3]) -> ChunkPos {
+    ChunkPos {
+        x: (pos[0].floor() as i32).div_euclid(16),
+        z: (pos[2].floor() as i32).div_euclid(16),
+    }
+}
+
 fn spawn_and_broadcast_xp_orb(state: &WorldView<'_>, pos: [f64; 3], xp_value: i32) {
     use generated_packets::play::clientbound as s2c;
     if xp_value <= 0 {
@@ -974,7 +1078,9 @@ fn spawn_and_broadcast_xp_orb(state: &WorldView<'_>, pos: [f64; 3], xp_value: i3
     }
     let orb_eid = state.next_entity_id.fetch_add(1, Ordering::Relaxed);
     let orb = state.world.spawn_xp_orb(orb_eid, pos, xp_value);
-    state.world.broadcast_all(
+    let ochunk = chunk_of_pos(orb.position);
+    state.world.broadcast_chunk(
+        ochunk,
         s2c::ADD_ENTITY,
         encode_add_entity(
             orb.entity_id,
@@ -985,7 +1091,8 @@ fn spawn_and_broadcast_xp_orb(state: &WorldView<'_>, pos: [f64; 3], xp_value: i3
             0.0,
         ),
     );
-    state.world.broadcast_all(
+    state.world.broadcast_chunk(
+        ochunk,
         s2c::SET_ENTITY_DATA,
         encode_experience_orb_metadata(orb.entity_id, orb.xp_value),
     );
@@ -1036,8 +1143,7 @@ async fn execute_command(
         return Ok(());
     };
     let lower_cmd = cmd.to_ascii_lowercase();
-    let is_op =
-        state.acl.is_op(sender_username) || (!state.props.online_mode && !state.acl.has_any_ops());
+    let is_op = has_command_op(state, sender_username);
 
     // 1. Give registered ServerPlugins first chance to handle or extend commands!
     let mut plugin_cmd = CommandEvent {
@@ -1054,6 +1160,11 @@ async fn execute_command(
         send_chat(conn, line).await?;
     }
     if plugin_cmd.handled {
+        return Ok(());
+    }
+
+    if !can_run_command(&lower_cmd, parts.len(), is_op) {
+        send_chat(conn, "You do not have operator permission.").await?;
         return Ok(());
     }
 
@@ -1145,7 +1256,8 @@ async fn execute_command(
             let mob_id = state.next_entity_id.fetch_add(1, Ordering::Relaxed);
             let spawn_at = [player_pos[0] + 2.0, player_pos[1], player_pos[2] + 2.0];
             let mob = state.world.spawn_mob(mob_id, kind, spawn_at);
-            state.world.broadcast_all(
+            state.world.broadcast_chunk(
+                chunk_of_pos(mob.position),
                 s2c::ADD_ENTITY,
                 encode_add_entity(
                     mob.entity_id,
@@ -1157,9 +1269,9 @@ async fn execute_command(
                 ),
             );
             if mob.kind == MobKind::Wither {
-                state.world.broadcast_all(
+                conn.send_packet(
                     s2c::BOSS_EVENT,
-                    encode_boss_event_add(
+                    &encode_boss_event_add(
                         mob.uuid,
                         "Wither",
                         1.0,
@@ -1167,10 +1279,12 @@ async fn execute_command(
                         BossBarOverlay::Progress,
                         BOSS_FLAG_DARKEN_SCREEN | BOSS_FLAG_CREATE_FOG,
                     ),
-                );
+                )
+                .await?;
             }
             if mob.kind.is_equine() {
-                state.world.broadcast_all(
+                state.world.broadcast_chunk(
+                    chunk_of_pos(mob.position),
                     s2c::SET_ENTITY_DATA,
                     encode_horse_metadata(
                         mob.entity_id,
@@ -1484,7 +1598,9 @@ async fn execute_command(
                         )
                         .await?;
                     }
-                    state.world.broadcast_all(
+                    state.world.broadcast_entity_chunk(
+                        entity_id,
+                        None,
                         s2c::SET_ENTITY_DATA,
                         encode_entity_metadata_with_effects(
                             entity_id, meta.0, meta.1, meta.2, false, false, meta.3,
@@ -1561,7 +1677,9 @@ async fn execute_command(
                     })
                     && (eid == effect_id::INVISIBILITY || eid == effect_id::GLOWING)
                 {
-                    state.world.broadcast_all(
+                    state.world.broadcast_entity_chunk(
+                        entity_id,
+                        None,
                         s2c::SET_ENTITY_DATA,
                         encode_entity_metadata_with_effects(
                             entity_id, on_fire, sneak, sprint, inv, glow, air,
@@ -2026,9 +2144,12 @@ async fn execute_command(
                 let raw_name = parts[4];
                 if let Some(st) = generated_blocks::parse_block_state_spec(raw_name) {
                     if state.world.set_block(x, y, z, st) {
-                        state
-                            .world
-                            .broadcast_all(s2c::BLOCK_UPDATE, encode_block_update(x, y, z, st));
+                        state.world.broadcast_block_chunk(
+                            x,
+                            z,
+                            s2c::BLOCK_UPDATE,
+                            encode_block_update(x, y, z, st),
+                        );
                         send_chat(conn, &format!("Placed {raw_name} at ({x}, {y}, {z}).")).await?;
                     } else {
                         send_chat(conn, "Y coordinate must be within -64..319.").await?;
@@ -2073,7 +2194,7 @@ async fn handle_play(
 
     let entity_id = state.next_entity_id.fetch_add(1, Ordering::Relaxed);
     let mut game_mode = GameMode::from_name(&state.props.gamemode);
-    let spawn_pos = [8.0, -58.0, 8.0];
+    let spawn_pos = state.world.safe_spawn_pos();
 
     let starter_inv = PlayerInventory::new_starter_kit();
     let mut self_player = ConnectedPlayer {
@@ -2113,7 +2234,7 @@ async fn handle_play(
         let mut owner_guard = state
             .singleplayer_owner
             .lock()
-            .expect("singleplayer owner lock");
+            .unwrap_or_else(|e| e.into_inner());
         if owner_guard.is_none() {
             *owner_guard = Some(username.to_owned());
             if !state.acl.is_op(username) {
@@ -2141,11 +2262,16 @@ async fn handle_play(
             .worlds()
             .find(|view| view.name == destination)
             .context("destination world unavailable")?;
+        let view_radius = i32::from(state.props.view_distance.clamp(2, 16));
+        let sim_radius = i32::from(state.props.simulation_distance.clamp(2, 16));
+
+        // Subscribe and register direct channel BEFORE snapshotting entities to avoid join gaps.
+        let mut broadcast_rx = state.world.subscribe();
+        let mut direct_rx = state.world.register_direct_channel(entity_id, view_radius);
         let existing_players = state.world.snapshot_players();
         let existing_mobs = state.world.snapshot_mobs();
         let existing_arrows = state.world.snapshot_arrows();
         let existing_drops = state.world.snapshot_item_drops();
-        let mut broadcast_rx = state.world.subscribe();
 
         let vitals = self_player.vitals;
         let inventory = self_player.inventory.clone();
@@ -2159,9 +2285,6 @@ async fn handle_play(
             .find(|&&(reg, _)| reg == "minecraft:dimension_type")
             .and_then(|(_, entries)| entries.iter().position(|&e| e == dim_type_key))
             .unwrap_or(0) as i32;
-
-        let view_radius = i32::from(state.props.view_distance.clamp(2, 16));
-        let sim_radius = i32::from(state.props.simulation_distance.clamp(2, 16));
 
         let spawn_info = PlayerSpawnInfo {
             dimension_type_id: dim_type_id,
@@ -2279,9 +2402,9 @@ async fn handle_play(
             )
             .await?;
             if mob.kind == MobKind::Wither {
-                state.world.broadcast_all(
+                conn.send_packet(
                     s2c::BOSS_EVENT,
-                    encode_boss_event_add(
+                    &encode_boss_event_add(
                         mob.uuid,
                         "Wither",
                         1.0,
@@ -2289,7 +2412,8 @@ async fn handle_play(
                         BossBarOverlay::Progress,
                         BOSS_FLAG_DARKEN_SCREEN | BOSS_FLAG_CREATE_FOG,
                     ),
-                );
+                )
+                .await?;
             }
             if mob.kind.is_equine() {
                 conn.send_packet(
@@ -2607,3006 +2731,3213 @@ async fn handle_play(
 
         loop {
             tokio::select! {
-                _ = keep_alive_tick.tick() => {
-                    let id = SystemTime::now()
-                        .duration_since(UNIX_EPOCH)
-                        .unwrap_or_default()
-                        .as_millis() as i64;
-                    let mut w = PacketWriter::with_capacity(8);
-                    w.write_i64(id);
-                    conn.send_packet(s2c::KEEP_ALIVE, w.as_slice()).await?;
-                }
-                bcast = broadcast_rx.recv() => {
-                    match bcast {
-                        Ok(BroadcastEvent::Packet { exclude_entity_id, packet_id, payload })
-                            if exclude_entity_id != Some(entity_id) =>
-                        {
-                            conn.send_packet(packet_id, &payload).await?;
-                        }
-                        Ok(BroadcastEvent::DirectPlayer { target_entity_id, packet_id, payload })
-                            if target_entity_id == entity_id =>
-                        {
-                            conn.send_packet(packet_id, &payload).await?;
-                        }
-                        Ok(BroadcastEvent::Kick { target_username_lower, reason })
-                            if target_username_lower == username.to_ascii_lowercase() =>
-                        {
-                            conn.send_packet(s2c::DISCONNECT, &encode_nbt_disconnect(&reason)).await?;
-                            return Ok(());
-                        }
-                        Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
-                            warn!(%username, skipped, "server broadcast receiver lagged");
-                        }
-                        _ => {}
-                    }
-                }
-                pkt_res = conn.read_packet() => {
-                    let Some((pkt_id, payload)) = pkt_res? else {
-                        info!(%username, "player disconnected cleanly");
-                        state.world.broadcast_all(
-                            s2c::SYSTEM_CHAT,
-                            encode_system_chat(&format!("{username} left the game"), false),
-                        );
-                        return Ok(());
-                    };
-                    if waiting_for_transfer && pkt_id != c2s::ACCEPT_TELEPORTATION {
-                        continue;
-                    }
-                    match pkt_id {
-                        c2s::ACCEPT_TELEPORTATION => {
-                            let mut r = PacketReader::new(&payload);
-                            let ack = AcceptTeleportC2s::decode(&mut r)?;
-                            if waiting_for_transfer {
-                                if ack.teleport_id != next_tp_id { continue; }
-                                waiting_for_transfer = false;
-                                continue;
+                            _ = keep_alive_tick.tick() => {
+                                let id = SystemTime::now()
+                                    .duration_since(UNIX_EPOCH)
+                                    .unwrap_or_default()
+                                    .as_millis() as i64;
+                                let mut w = PacketWriter::with_capacity(8);
+                                w.write_i64(id);
+                                conn.send_packet(s2c::KEEP_ALIVE, w.as_slice()).await?;
                             }
-                            player_pos = [ack.x, ack.y, ack.z];
-                            player_yaw = ack.yaw;
-                            player_pitch = ack.pitch;
-                            state.world.update_player_transform(entity_id, player_pos, player_yaw, player_pitch);
-                        }
-                        c2s::MOVE_PLAYER_POS => {
-                            let mut r = PacketReader::new(&payload);
-                            player_pos = [r.read_f64()?, r.read_f64()?, r.read_f64()?];
-                            let flags = r.read_u8()?;
-                            let on_ground = (flags & 1) != 0;
-                            apply_player_move_updates(
-                                conn,
-                                state,
-                                entity_id,
-                                username,
-                                player_pos,
-                                player_yaw,
-                                player_pitch,
-                                on_ground,
-                                view_radius,
-                                &mut current_center,
-                                &mut loaded_chunks,
-                            )
-                            .await?;
-                            if !waiting_for_transfer
-                                && let Some((dest_key, dest_pos)) =
-                                    try_nether_portal_transition(state, entity_id, player_pos, game_mode)
-                            {
-                                self_player = guard.leave_world().context("missing portal traveler")?;
-                                let old_tab: Vec<_> = state.world.snapshot_players().iter().map(|p| p.uuid).collect();
-                                if !old_tab.is_empty() {
-                                    conn.send_packet(s2c::PLAYER_INFO_REMOVE, &encode_player_info_remove(&old_tab)).await?;
-                                }
-                                beds.insert(state.name, self_player.bed_spawn);
-                                self_player.bed_spawn = beds.remove(dest_key).flatten();
-                                self_player.position = dest_pos;
-                                self_player.vitals.last_y = dest_pos[1];
-                                self_player.vitals.fall_distance = 0.0;
-                                self_player.portal_ticks = 0;
-                                self_player.portal_cooldown = 80;
-                                self_player.active_mining = None;
-                                self_player.step_distance = 0.0;
-                                arrival_pos = dest_pos;
-                                destination = dest_key;
-                                continue 'visit;
-                            }
-                        }
-                        c2s::MOVE_PLAYER_POS_ROT => {
-                            let mut r = PacketReader::new(&payload);
-                            player_pos = [r.read_f64()?, r.read_f64()?, r.read_f64()?];
-                            player_yaw = r.read_f32()?;
-                            player_pitch = r.read_f32()?;
-                            let flags = r.read_u8()?;
-                            let on_ground = (flags & 1) != 0;
-                            apply_player_move_updates(
-                                conn,
-                                state,
-                                entity_id,
-                                username,
-                                player_pos,
-                                player_yaw,
-                                player_pitch,
-                                on_ground,
-                                view_radius,
-                                &mut current_center,
-                                &mut loaded_chunks,
-                            )
-                            .await?;
-                            if !waiting_for_transfer
-                                && let Some((dest_key, dest_pos)) =
-                                    try_nether_portal_transition(state, entity_id, player_pos, game_mode)
-                            {
-                                self_player = guard.leave_world().context("missing portal traveler")?;
-                                let old_tab: Vec<_> = state.world.snapshot_players().iter().map(|p| p.uuid).collect();
-                                if !old_tab.is_empty() {
-                                    conn.send_packet(s2c::PLAYER_INFO_REMOVE, &encode_player_info_remove(&old_tab)).await?;
-                                }
-                                beds.insert(state.name, self_player.bed_spawn);
-                                self_player.bed_spawn = beds.remove(dest_key).flatten();
-                                self_player.position = dest_pos;
-                                self_player.vitals.last_y = dest_pos[1];
-                                self_player.vitals.fall_distance = 0.0;
-                                self_player.portal_ticks = 0;
-                                self_player.portal_cooldown = 80;
-                                self_player.active_mining = None;
-                                self_player.step_distance = 0.0;
-                                arrival_pos = dest_pos;
-                                destination = dest_key;
-                                continue 'visit;
-                            }
-                        }
-                        c2s::PLAYER_INPUT => {
-                            let mut r = PacketReader::new(&payload);
-                            let inp = PlayerInputFlags::decode(&mut r)?;
-                            let sneak = inp.sneaking();
-                            let sprint = inp.sprinting() && !sneak;
-                            if sneak
-                                && let Some((vid, remaining, dismount_pos)) =
-                                    state.world.dismount_player(entity_id)
-                            {
-                                player_pos = dismount_pos;
-                                state.world.broadcast_all(
-                                    s2c::SET_PASSENGERS,
-                                    encode_set_passengers(vid, &remaining),
-                                );
-                            }
-                            let (changed, meta_args) = state
-                                .world
-                                .mutate_player(entity_id, |p| {
-                                    let diff = p.sneaking != sneak || p.sprinting != sprint;
-                                    p.sneaking = sneak;
-                                    p.sprinting = sprint;
-                                    (
-                                        diff,
-                                        (
-                                            p.vitals.fire_ticks > 0,
-                                            sneak,
-                                            sprint,
-                                            p.vitals.air_supply,
-                                        ),
-                                    )
-                                })
-                                .unwrap_or((false, (false, sneak, sprint, 300)));
-                            if changed {
-                                state.world.broadcast_others(
-                                    entity_id,
-                                    s2c::SET_ENTITY_DATA,
-                                    encode_entity_metadata_full(
-                                        entity_id,
-                                        meta_args.0,
-                                        meta_args.1,
-                                        meta_args.2,
-                                        meta_args.3,
-                                    ),
-                                );
-                            }
-                        }
-                        c2s::ATTACK => {
-                            let mut r = PacketReader::new(&payload);
-                            let target_id = decode_attack_entity(&mut r)?;
-                            if target_id != entity_id {
-                                let (mut weapon_dmg, melee_wear, is_mace, density_l, breach_l, wb_l) = state
-                                    .world
-                                    .mutate_player(entity_id, |p| {
-                                        let held = p.inventory.held_stack();
-                                        let dmg =
-                                            held.melee_attack_damage() + p.effects.melee_damage_bonus();
-                                        let wear = if held.tool_category_and_tier().0
-                                            == ToolCategory::Sword
-                                        {
-                                            1u16
-                                        } else {
-                                            2u16
-                                        };
-                                        (
-                                            dmg,
-                                            wear,
-                                            held.item_id == item_id::MACE,
-                                            held.enchantment_level(ench_id::DENSITY),
-                                            held.enchantment_level(ench_id::BREACH),
-                                            held.enchantment_level(ench_id::WIND_BURST),
-                                        )
-                                    })
-                                    .unwrap_or((4.0, 1, false, 0, 0, 0));
-                                if is_mace {
-                                    let smash = state.world.eval_mace_smash(
-                                        entity_id,
-                                        weapon_dmg,
-                                        density_l,
-                                        breach_l,
-                                        wb_l,
-                                    );
-                                    weapon_dmg = smash.total_damage;
-                                    if smash.is_smash {
-                                        let sid = if smash.is_heavy_smash {
-                                            solara_data::generated_sounds::id::ITEM_MACE_SMASH_GROUND_HEAVY
-                                        } else {
-                                            solara_data::generated_sounds::id::ITEM_MACE_SMASH_GROUND
-                                        };
-                                        crate::sounds::broadcast_pos_sound(
-                                            state.world,
-                                            sid,
-                                            server_protocol::survival::SoundSource::Players,
-                                            player_pos,
-                                            1.0,
-                                            1.0,
-                                        );
-                                        if smash.total_damage >= 100.0 {
-                                            let _ = state.world.mutate_player(entity_id, |p| {
-                                                p.advancements
-                                                    .grant("minecraft:adventure/overoverkill")
-                                            });
-                                        }
-                                        if smash.wind_burst_upward_vel > 0.0 {
-                                            let bounce = [
-                                                player_pos[0],
-                                                (player_pos[1] + smash.wind_burst_upward_vel * 4.5)
-                                                    .min(319.0),
-                                                player_pos[2],
-                                            ];
-                                            player_pos = bounce;
-                                            state.world.mutate_player(entity_id, |p| {
-                                                p.position = bounce;
-                                            });
-                                            next_tp_id += 1;
-                                            conn.send_packet(
-                                                s2c::PLAYER_POSITION,
-                                                &encode_player_position(
-                                                    next_tp_id,
-                                                    bounce,
-                                                    player_yaw,
-                                                    player_pitch,
-                                                ),
-                                            )
-                                            .await?;
-                                        }
+                            direct = direct_rx.recv() => {
+                                match direct {
+                                    Some(DirectEvent::Packet { packet_id, payload }) => {
+                                        conn.send_packet(packet_id, &payload).await?;
                                     }
-                                }
-                                let mut hit_landed = false;
-                                if let Some((apos, maybe_drops)) =
-                                    state.world.damage_armor_stand(target_id)
-                                {
-                                    hit_landed = true;
-                                    if let Some(drops) = maybe_drops {
-                                        crate::sounds::broadcast_armor_stand_sound(
-                                            state.world,
-                                            2,
-                                            apos,
-                                        );
-                                        state.world.broadcast_all(
-                                            s2c::REMOVE_ENTITIES,
-                                            encode_remove_entities(&[target_id]),
-                                        );
-                                        for item in drops {
-                                            let drop_eid = state
-                                                .next_entity_id
-                                                .fetch_add(1, Ordering::Relaxed);
-                                            let drop = state.world.spawn_item_drop(
-                                                drop_eid,
-                                                item.item_id,
-                                                item.count,
-                                                [apos[0], apos[1] + 0.5, apos[2]],
-                                            );
-                                            state.world.broadcast_all(
-                                                s2c::ADD_ENTITY,
-                                                encode_add_entity(
-                                                    drop.entity_id,
-                                                    drop.uuid,
-                                                    server_entity::WorldItemDrop::PROTOCOL_ENTITY_TYPE,
-                                                    drop.position,
-                                                    0.0,
-                                                    0.0,
-                                                ),
-                                            );
-                                        }
-                                    } else {
-                                        crate::sounds::broadcast_armor_stand_sound(
-                                            state.world,
-                                            1,
-                                            apos,
-                                        );
+                                    Some(DirectEvent::Kick { reason }) => {
+                                        conn.send_packet(s2c::DISCONNECT, &encode_nbt_disconnect(&reason)).await?;
+                                        return Ok(());
                                     }
-                                } else if let Some((cpos, backlash, duuid, hfrac)) =
-                                    state.world.destroy_end_crystal(target_id)
-                                {
-                                    hit_landed = true;
-                                    let exp_out = state.world.execute_explosion(
-                                        cpos,
-                                        server_world::physics_sim::CRYSTAL_POWER,
-                                        false,
-                                        (target_id as u32).wrapping_mul(97) ^ 0xC125,
-                                        &state.next_entity_id,
-                                    );
-                                    for ((bx, by, bz), st) in exp_out.block_changes {
-                                        state.world.broadcast_all(
-                                            s2c::BLOCK_UPDATE,
-                                            encode_block_update(bx, by, bz, st),
-                                        );
-                                    }
-                                    for (epos, vol) in exp_out.explosion_sounds {
-                                        crate::sounds::broadcast_explosion_sound(
-                                            state.world,
-                                            epos,
-                                            vol,
-                                        );
-                                    }
-                                    state.world.broadcast_all(
-                                        s2c::REMOVE_ENTITIES,
-                                        encode_remove_entities(&[target_id]),
-                                    );
-                                    state.world.broadcast_all(
-                                        s2c::LEVEL_EVENT,
-                                        encode_level_event(
-                                            2001,
-                                            (
-                                                cpos[0].floor() as i32,
-                                                cpos[1].floor() as i32,
-                                                cpos[2].floor() as i32,
-                                            ),
-                                            0,
-                                            false,
-                                        ),
-                                    );
-                                    if backlash > 0.0 {
-                                        state.world.broadcast_all(
-                                            s2c::BOSS_EVENT,
-                                            encode_boss_event_progress(duuid, hfrac),
-                                        );
-                                    }
-                                } else if let Some((applied, _dying, duuid, hfrac)) =
-                                    state.world.attack_dragon(
-                                        target_id,
-                                        weapon_dmg.max(5.0),
-                                        false,
-                                    )
-                                {
-                                    hit_landed = true;
-                                    if applied > 0.0 {
-                                        state.world.broadcast_all(
-                                            s2c::BOSS_EVENT,
-                                            encode_boss_event_progress(duuid, hfrac),
-                                        );
-                                    }
-                                } else if let Some((mob, hurt_yaw, died)) =
-                                    state.world.attack_mob(target_id, player_pos, weapon_dmg.max(5.0))
-                                {
-                                    hit_landed = true;
-                                    crate::sounds::broadcast_mob_hurt_sound(state.world, mob.entity_id);
-                                    state.world.broadcast_all(
-                                        s2c::HURT_ANIMATION,
-                                        encode_hurt_animation(mob.entity_id, hurt_yaw),
-                                    );
-                                    if died {
-                                        if mob.kind == MobKind::Wither {
-                                            state.world.broadcast_all(
-                                                s2c::BOSS_EVENT,
-                                                encode_boss_event_remove(mob.uuid),
-                                            );
-                                        }
-                                        state.world.broadcast_all(
-                                            s2c::REMOVE_ENTITIES,
-                                            encode_remove_entities(&[mob.entity_id]),
-                                        );
-                                        let (loot_item, loot_cnt) = mob.kind.death_loot();
-                                        let drop_eid =
-                                            state.next_entity_id.fetch_add(1, Ordering::Relaxed);
-                                        let drop = state.world.spawn_item_drop(
-                                            drop_eid,
-                                            loot_item,
-                                            loot_cnt,
-                                            mob.position,
-                                        );
-                                        state.world.broadcast_all(
-                                            s2c::ADD_ENTITY,
-                                            encode_add_entity(
-                                                drop.entity_id,
-                                                drop.uuid,
-                                                WorldItemDrop::PROTOCOL_ENTITY_TYPE,
-                                                drop.position,
-                                                0.0,
-                                                0.0,
-                                            ),
-                                        );
-                                        if !mob.is_baby {
-                                            spawn_and_broadcast_xp_orb(
-                                                state,
-                                                mob.position,
-                                                mob.kind.death_xp(),
-                                            );
-                                        }
-                                    } else {
-                                        state.world.broadcast_all(
-                                            s2c::TELEPORT_ENTITY,
-                                            encode_teleport_entity(
-                                                mob.entity_id,
-                                                mob.position,
-                                                mob.yaw_deg,
-                                                0.0,
-                                                true,
-                                            ),
-                                        );
-                                    }
-                                } else if let Some((victim, _dealt, hurt_yaw)) =
-                                    state.world.attack_player(target_id, player_pos, weapon_dmg)
-                                {
-                                    hit_landed = true;
-                                    for (armor_idx, ast) in victim.inventory.armor.iter().enumerate() {
-                                        state.world.send_direct(
-                                            victim.entity_id,
-                                            s2c::SET_PLAYER_INVENTORY,
-                                            encode_set_player_inventory_slot_full(
-                                                36 + armor_idx,
-                                                to_wire_item(ast),
-                                            ),
-                                        );
-                                    }
-                                    let v_slot = victim.inventory.selected_hotbar.min(8);
-                                    let v_held = victim.inventory.main[v_slot];
-                                    state.world.send_direct(
-                                        victim.entity_id,
-                                        s2c::SET_PLAYER_INVENTORY,
-                                        encode_set_player_inventory_slot_full(
-                                            v_slot,
-                                            to_wire_item(&v_held),
-                                        ),
-                                    );
-                                    state.world.broadcast_all(
-                                        s2c::HURT_ANIMATION,
-                                        encode_hurt_animation(victim.entity_id, hurt_yaw),
-                                    );
-                                    crate::sounds::broadcast_player_hurt_sound(
-                                        state.world,
-                                        victim.entity_id,
-                                    );
-                                    state.world.send_direct(
-                                        victim.entity_id,
-                                        s2c::SET_HEALTH,
-                                        encode_set_health(
-                                            victim.vitals.health,
-                                            victim.vitals.food,
-                                            victim.vitals.saturation,
-                                        ),
-                                    );
-                                    state.world.send_direct(
-                                        victim.entity_id,
-                                        s2c::PLAYER_POSITION,
-                                        encode_player_position(
-                                            9000 + victim.entity_id,
-                                            victim.position,
-                                            victim.yaw_deg,
-                                            victim.pitch_deg,
-                                        ),
-                                    );
-                                    state.world.broadcast_others(
-                                        victim.entity_id,
-                                        s2c::TELEPORT_ENTITY,
-                                        encode_teleport_entity(
-                                            victim.entity_id,
-                                            victim.position,
-                                            victim.yaw_deg,
-                                            victim.pitch_deg,
-                                            false,
-                                        ),
-                                    );
-                                    if victim.vitals.is_dead() {
-                                        state.world.broadcast_all(
-                                            s2c::SYSTEM_CHAT,
-                                            encode_system_chat(
-                                                &format!("{} was slain by {username}", victim.username),
-                                                false,
-                                            ),
-                                        );
-                                        if let Some((v, _)) = state.world.grant_player_xp(entity_id, 15)
-                                        {
-                                            conn.send_packet(
-                                                s2c::SET_EXPERIENCE,
-                                                &encode_set_experience(
-                                                    v.xp_progress,
-                                                    v.xp_level,
-                                                    v.total_xp,
-                                                ),
-                                            )
-                                            .await?;
-                                        }
-                                    }
-                                }
-                                if hit_landed
-                                    && game_mode == GameMode::Survival
-                                    && let Some(Some((w_slot, w_st, _))) =
-                                        state.world.mutate_player(entity_id, |p| {
-                                            let roll = (state.world.clock_snapshot().0 as u8)
-                                                .wrapping_add(entity_id as u8);
-                                            p.inventory.damage_held_item_with_roll(melee_wear, roll)
-                                        })
-                                {
-                                    conn.send_packet(
-                                        s2c::SET_PLAYER_INVENTORY,
-                                        &encode_set_player_inventory_slot_full(
-                                            w_slot,
-                                            to_wire_item(&w_st),
-                                        ),
-                                    )
-                                    .await?;
-                                }
-                            }
-                        }
-                        c2s::CLIENT_COMMAND => {
-                            let mut r = PacketReader::new(&payload);
-                            if decode_client_command(&mut r)? == CLIENT_CMD_PERFORM_RESPAWN {
-                                // Check Nether Respawn Anchor first.
-                                let saved_anchor = state
-                                    .world
-                                    .mutate_player(entity_id, |p| p.anchor_spawn)
-                                    .flatten();
-                                let mut anchor_dest = None;
-                                if let Some([ax, ay, az]) = saved_anchor {
-                                    let anchor_st = state.server.nether.get_block(ax, ay, az);
-                                    if let Some(ch) = server_world::portal::respawn_anchor_charges(anchor_st)
-                                        && ch > 0
+                                    Some(DirectEvent::PortalTransfer { dest_key, dest_pos })
+                                        if !waiting_for_transfer =>
                                     {
-                                        let next_st = server_world::portal::with_respawn_anchor_charges(ch - 1);
-                                        state.server.nether.set_block(ax, ay, az, next_st);
-                                        state.server.nether.broadcast_all(
-                                            s2c::BLOCK_UPDATE,
-                                            encode_block_update(ax, ay, az, next_st),
-                                        );
-                                        if let Some(cpkt) = state.server.nether.reencode_chunk_packet(ChunkPos {
-                                            x: ax.div_euclid(16),
-                                            z: az.div_euclid(16),
-                                        }) {
-                                            state.server.nether.broadcast_all(s2c::LEVEL_CHUNK_WITH_LIGHT, cpkt);
+                                        self_player = guard.leave_world().context("missing portal traveler")?;
+                                        let old_tab: Vec<_> = state.world.snapshot_players().iter().map(|p| p.uuid).collect();
+                                        if !old_tab.is_empty() {
+                                            conn.send_packet(s2c::PLAYER_INFO_REMOVE, &encode_player_info_remove(&old_tab)).await?;
                                         }
-                                        anchor_dest = Some([ax as f64 + 0.5, ay as f64 + 1.0, az as f64 + 0.5]);
-                                    } else {
-                                        state.world.mutate_player(entity_id, |p| {
-                                            p.anchor_spawn = None;
-                                        });
+                                        beds.insert(state.name, self_player.bed_spawn);
+                                        self_player.bed_spawn = beds.remove(dest_key).flatten();
+                                        self_player.position = dest_pos;
+                                        self_player.vitals.last_y = dest_pos[1];
+                                        self_player.vitals.fall_distance = 0.0;
+                                        self_player.portal_ticks = 0;
+                                        self_player.portal_cooldown = 80;
+                                        self_player.active_mining = None;
+                                        self_player.step_distance = 0.0;
+                                        arrival_pos = dest_pos;
+                                        destination = dest_key;
+                                        continue 'visit;
                                     }
+                                    Some(DirectEvent::PortalTransfer { .. }) | None => {}
                                 }
-                                if let Some(dest) = anchor_dest {
-                                    self_player = guard.leave_world().context("missing respawn traveler")?;
-                                    let old_tab: Vec<_> = state.world.snapshot_players().iter().map(|p| p.uuid).collect();
-                                    if !old_tab.is_empty() {
-                                        conn.send_packet(s2c::PLAYER_INFO_REMOVE, &encode_player_info_remove(&old_tab)).await?;
-                                    }
-                                    beds.insert(state.name, self_player.bed_spawn);
-                                    self_player.bed_spawn = beds.remove(NETHER).flatten();
-                                    self_player.position = dest;
-                                    self_player.vitals.respawn_reset(dest[1]);
-                                    let _ = self_player.effects.clear();
-                                    self_player.portal_ticks = 0;
-                                    self_player.portal_cooldown = 40;
-                                    arrival_pos = dest;
-                                    destination = NETHER;
-                                    continue 'visit;
-                                }
-                                let (target_spawn, vitals, cleared_fx) = state
-                                    .world
-                                    .mutate_player(entity_id, |p| {
-                                        p.stats.deaths += 1;
-                                        if state.props.hardcore {
-                                            p.game_mode = GameMode::Spectator;
-                                        }
-                                        let dest = p.bed_spawn.unwrap_or(spawn_pos);
-                                        p.position = dest;
-                                        p.vitals.respawn_reset(dest[1]);
-                                        let cleared = p.effects.clear();
-                                        (dest, p.vitals, cleared)
-                                    })
-                                    .unwrap_or_else(|| {
-                                        (spawn_pos, PlayerVitals::new_full(spawn_pos[1]), Vec::new())
-                                    });
-                                if state.props.hardcore {
-                                    game_mode = GameMode::Spectator;
-                                    send_chat(
-                                        conn,
-                                        "[Hardcore] You died! Switching to Spectator Mode.",
-                                    )
-                                    .await?;
-                                }
-                                player_pos = target_spawn;
-                                player_yaw = 0.0;
-                                player_pitch = 0.0;
-                                for eid in cleared_fx {
-                                    conn.send_packet(
-                                        s2c::REMOVE_MOB_EFFECT,
-                                        &encode_remove_mob_effect(entity_id, eid),
-                                    )
-                                    .await?;
-                                }
-                                conn.send_packet(
-                                    s2c::RESPAWN,
-                                    &encode_respawn(&PlayerSpawnInfo { game_mode, ..spawn_info }, 0),
-                                )
-                                .await?;
-                                conn.send_packet(
-                                    s2c::SET_HEALTH,
-                                    &encode_set_health(vitals.health, vitals.food, vitals.saturation),
-                                )
-                                .await?;
-                                next_tp_id += 1;
-                                conn.send_packet(
-                                    s2c::PLAYER_POSITION,
-                                    &encode_player_position(next_tp_id, target_spawn, 0.0, 0.0),
-                                )
-                                .await?;
-                                state.world.broadcast_others(
-                                    entity_id,
-                                    s2c::TELEPORT_ENTITY,
-                                    encode_teleport_entity(entity_id, target_spawn, 0.0, 0.0, true),
-                                );
                             }
-                        }
-                        c2s::COMMAND_SUGGESTION => {
-                            let mut r = PacketReader::new(&payload);
-                            let (tx_id, input) = decode_command_suggestion(&mut r)?;
-                            let is_op = state.acl.is_op(username)
-                                || (!state.props.online_mode && !state.acl.has_any_ops());
-                            let online = state.world.online_usernames();
-                            let (start, length, matches) =
-                                complete_command_input(&input, is_op, &online);
-                            conn.send_packet(
-                                s2c::COMMAND_SUGGESTIONS,
-                                &encode_command_suggestions(tx_id, start, length, &matches),
-                            )
-                            .await?;
-                        }
-                        c2s::MOVE_PLAYER_ROT => {
-                            let mut r = PacketReader::new(&payload);
-                            player_yaw = r.read_f32()?;
-                            player_pitch = r.read_f32()?;
-                            let flags = r.read_u8()?;
-                            state.world.update_player_transform(entity_id, player_pos, player_yaw, player_pitch);
-                            state.world.broadcast_others(
-                                entity_id,
-                                s2c::TELEPORT_ENTITY,
-                                encode_teleport_entity(entity_id, player_pos, player_yaw, player_pitch, (flags & 1) != 0),
-                            );
-                        }
-                        c2s::SET_CARRIED_ITEM => {
-                            let mut r = PacketReader::new(&payload);
-                            let slot = usize::from(r.read_u16()?);
-                            if slot < HOTBAR_BLOCKS.len() {
-                                held_slot = slot;
-                                state.world.mutate_player(entity_id, |p| {
-                                    p.inventory.selected_hotbar = slot;
-                                });
-                            }
-                        }
-                        c2s::PUNCH => {
-                            let mut r = PacketReader::new(&payload);
-                            let hand = r.read_varint().unwrap_or(0);
-                            let anim = if hand == 0 { 0u8 } else { 3u8 };
-                            state
-                                .world
-                                .broadcast_others(entity_id, s2c::ANIMATE, encode_animate(entity_id, anim));
-                        }
-                        c2s::USE_ITEM => {
-                            let mut r = PacketReader::new(&payload);
-                            let (hand, seq, y_rot, x_rot) = decode_use_item_rot(&mut r)?;
-                            if hand == 0 {
-                                let held_now = state
-                                    .world
-                                    .mutate_player(entity_id, |p| p.inventory.main[held_slot])
-                                    .unwrap_or(ItemStack::EMPTY);
-
-                                if held_now.item_id == item_id::BUCKET
-                                    || held_now.item_id == item_id::WATER_BUCKET
-                                    || held_now.item_id == item_id::LAVA_BUCKET
-                                {
-                                    let yaw_r = f64::from(y_rot).to_radians();
-                                    let pitch_r = f64::from(x_rot).to_radians();
-                                    let look_dir = [
-                                        -yaw_r.sin() * pitch_r.cos(),
-                                        -pitch_r.sin(),
-                                        yaw_r.cos() * pitch_r.cos(),
-                                    ];
-                                    let is_sneaking = state
-                                        .world
-                                        .mutate_player(entity_id, |p| p.sneaking)
-                                        .unwrap_or(false);
-                                    let eye_h = if is_sneaking { 1.27 } else { 1.62 };
-                                    let eye = [player_pos[0], player_pos[1] + eye_h, player_pos[2]];
-                                    if let Some((hit_pos, adj_pos)) =
-                                        server_world::fluids::raycast_fluid_or_block(
-                                            eye,
-                                            look_dir,
-                                            5.0,
-                                            &|qx, qy, qz| state.world.get_block(qx, qy, qz),
-                                        )
+                            bcast = broadcast_rx.recv() => {
+                                match bcast {
+                                    Ok(BroadcastEvent::Packet { exclude_entity_id, packet_id, payload })
+                                        if exclude_entity_id != Some(entity_id) =>
                                     {
-                                        apply_bucket_interaction(
+                                        conn.send_packet(packet_id, &payload).await?;
+                                    }
+                                    Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
+                                        warn!(%username, skipped, "server broadcast receiver lagged");
+                                    }
+                                    _ => {}
+                                }
+                            }
+                            pkt_res = conn.read_packet() => {
+                                let Some((pkt_id, payload)) = pkt_res? else {
+                                    info!(%username, "player disconnected cleanly");
+                                    state.world.broadcast_all(
+                                        s2c::SYSTEM_CHAT,
+                                        encode_system_chat(&format!("{username} left the game"), false),
+                                    );
+                                    return Ok(());
+                                };
+                                if waiting_for_transfer && pkt_id != c2s::ACCEPT_TELEPORTATION {
+                                    continue;
+                                }
+                                match pkt_id {
+                                    c2s::ACCEPT_TELEPORTATION => {
+                                        let mut r = PacketReader::new(&payload);
+                                        let ack = AcceptTeleportC2s::decode(&mut r)?;
+                                        if waiting_for_transfer {
+                                            if ack.teleport_id != next_tp_id { continue; }
+                                            waiting_for_transfer = false;
+                                            continue;
+                                        }
+                                        let ack_pos = [ack.x, ack.y, ack.z];
+                                        if !is_valid_player_pos(ack_pos) || !is_valid_rot(ack.yaw, ack.pitch) {
+                                            continue;
+                                        }
+                                        player_pos = ack_pos;
+                                        player_yaw = ack.yaw;
+                                        player_pitch = ack.pitch;
+                                        state.world.update_player_transform(entity_id, player_pos, player_yaw, player_pitch);
+                                    }
+                                    c2s::MOVE_PLAYER_POS => {
+                                        let mut r = PacketReader::new(&payload);
+                                        let new_pos = [r.read_f64()?, r.read_f64()?, r.read_f64()?];
+                                        let flags = r.read_u8()?;
+                                        if !is_valid_player_pos(new_pos) {
+                                            warn!(%username, pos = ?new_pos, "rejecting invalid MOVE_PLAYER_POS");
+                                            continue;
+                                        }
+                                        player_pos = new_pos;
+                                        let on_ground = (flags & 1) != 0;
+                                        apply_player_move_updates(
                                             conn,
                                             state,
                                             entity_id,
                                             username,
-                                            uuid,
-                                            game_mode,
-                                            held_slot,
-                                            held_now,
-                                            hit_pos,
-                                            adj_pos,
-                                            is_sneaking,
+                                            player_pos,
+                                            player_yaw,
+                                            player_pitch,
+                                            on_ground,
+                                            view_radius,
+                                            &mut current_center,
+                                            &mut loaded_chunks,
                                         )
                                         .await?;
                                     }
-                                } else if held_now.item_id == item_id::POTION {
-                                    let pid = held_now.potion_id_opt().unwrap_or(0);
-                                    let applied = state.world.apply_potion_to_player(entity_id, pid, 1.0);
-                                    for (eff_id, amp, dur) in applied.effects {
-                                        conn.send_packet(
-                                            s2c::UPDATE_MOB_EFFECT,
-                                            &encode_update_mob_effect(entity_id, eff_id, amp, dur),
-                                        )
-                                        .await?;
-                                    }
-                                    if let Some(vitals) = applied.vitals_changed {
-                                        conn.send_packet(
-                                            s2c::SET_HEALTH,
-                                            &encode_set_health(
-                                                vitals.health,
-                                                vitals.food,
-                                                vitals.saturation,
-                                            ),
-                                        )
-                                        .await?;
-                                    }
-                                    if game_mode != GameMode::Creative
-                                        && let Some(slot_after) = state.world.mutate_player(entity_id, |p| {
-                                            p.inventory.main[held_slot] =
-                                                ItemStack::new(item_id::GLASS_BOTTLE, 1);
-                                            p.inventory.main[held_slot]
-                                        })
-                                    {
-                                        conn.send_packet(
-                                            s2c::SET_PLAYER_INVENTORY,
-                                            &encode_set_player_inventory_slot_full(
-                                                held_slot,
-                                                to_wire_item(&slot_after),
-                                            ),
-                                        )
-                                        .await?;
-                                    }
-                                    crate::sounds::broadcast_drink_sound(state.world, entity_id);
-                                } else if held_now.item_id == item_id::SPLASH_POTION
-                                    || held_now.item_id == item_id::LINGERING_POTION
-                                {
-                                    let is_lingering = held_now.item_id == item_id::LINGERING_POTION;
-                                    let pid = held_now.potion_id_opt().unwrap_or(0);
-                                    let proj_id = state.next_entity_id.fetch_add(1, Ordering::Relaxed);
-                                    let eye = [player_pos[0], player_pos[1] + 1.62, player_pos[2]];
-                                    let proj = state.world.spawn_thrown_potion(
-                                        proj_id,
-                                        entity_id,
-                                        eye,
-                                        y_rot,
-                                        x_rot,
-                                        is_lingering,
-                                        pid,
-                                    );
-                                    state.world.broadcast_all(
-                                        s2c::ADD_ENTITY,
-                                        encode_add_entity(
-                                            proj.entity_id,
-                                            proj.uuid,
-                                            proj.protocol_entity_type(),
-                                            proj.position,
-                                            y_rot,
-                                            x_rot,
-                                        ),
-                                    );
-                                    state.world.broadcast_all(
-                                        s2c::SET_ENTITY_DATA,
-                                        encode_thrown_potion_metadata(
-                                            proj.entity_id,
-                                            held_now.item_id,
-                                            pid,
-                                        ),
-                                    );
-                                    crate::sounds::broadcast_potion_throw_sound(
-                                        state.world,
-                                        player_pos,
-                                        is_lingering,
-                                    );
-                                    if game_mode != GameMode::Creative
-                                        && let Some(slot_after) = state.world.mutate_player(entity_id, |p| {
-                                            p.inventory.consume_slot(held_slot, 1)
-                                                .unwrap_or(ItemStack::EMPTY)
-                                        })
-                                    {
-                                        conn.send_packet(
-                                            s2c::SET_PLAYER_INVENTORY,
-                                            &encode_set_player_inventory_slot_full(
-                                                held_slot,
-                                                to_wire_item(&slot_after),
-                                            ),
-                                        )
-                                        .await?;
-                                    }
-                                } else if held_now.item_id == item_id::WIND_CHARGE {
-                                    let wc_eid = state.next_entity_id.fetch_add(1, Ordering::Relaxed);
-                                    let eye = [player_pos[0], player_pos[1] + 1.5, player_pos[2]];
-                                    let wc = state.world.spawn_wind_charge(
-                                        wc_eid, entity_id, eye, y_rot, x_rot, false,
-                                    );
-                                    state.world.broadcast_all(
-                                        s2c::ADD_ENTITY,
-                                        encode_add_entity(
-                                            wc.entity_id,
-                                            wc.uuid,
-                                            wc.protocol_entity_type(),
-                                            wc.position,
-                                            y_rot,
-                                            x_rot,
-                                        ),
-                                    );
-                                    crate::sounds::broadcast_pos_sound(
-                                        state.world,
-                                        solara_data::generated_sounds::id::ENTITY_WIND_CHARGE_THROW,
-                                        server_protocol::survival::SoundSource::Players,
-                                        eye,
-                                        0.8,
-                                        1.0,
-                                    );
-                                    if game_mode != GameMode::Creative
-                                        && let Some(slot_after) =
-                                            state.world.mutate_player(entity_id, |p| {
-                                                p.inventory
-                                                    .consume_slot(held_slot, 1)
-                                                    .unwrap_or(ItemStack::EMPTY)
-                                            })
-                                    {
-                                        conn.send_packet(
-                                            s2c::SET_PLAYER_INVENTORY,
-                                            &encode_set_player_inventory_slot_full(
-                                                held_slot,
-                                                to_wire_item(&slot_after),
-                                            ),
-                                        )
-                                        .await?;
-                                    }
-                                } else if held_now.item_id == item_id::OMINOUS_BOTTLE {
-                                    let _ = state.world.mutate_player(entity_id, |p| {
-                                        p.effects.apply(
-                                            solara_data::generated_effects::id::TRIAL_OMEN,
-                                            0,
-                                            18_000,
-                                        );
-                                    });
-                                    crate::sounds::broadcast_pos_sound(
-                                        state.world,
-                                        solara_data::generated_sounds::id::ITEM_OMINOUS_BOTTLE_DISPOSE,
-                                        server_protocol::survival::SoundSource::Players,
-                                        player_pos,
-                                        1.0,
-                                        1.0,
-                                    );
-                                    if game_mode != GameMode::Creative
-                                        && let Some(slot_after) =
-                                            state.world.mutate_player(entity_id, |p| {
-                                                p.inventory
-                                                    .consume_slot(held_slot, 1)
-                                                    .unwrap_or(ItemStack::EMPTY)
-                                            })
-                                    {
-                                        conn.send_packet(
-                                            s2c::SET_PLAYER_INVENTORY,
-                                            &encode_set_player_inventory_slot_full(
-                                                held_slot,
-                                                to_wire_item(&slot_after),
-                                            ),
-                                        )
-                                        .await?;
-                                    }
-                                } else if held_now.item_id == item_id::ENDER_PEARL {
-                                    let pearl_eid = state.next_entity_id.fetch_add(1, Ordering::Relaxed);
-                                    let eye = [player_pos[0], player_pos[1] + 1.5, player_pos[2]];
-                                    let pearl = state
-                                        .world
-                                        .spawn_ender_pearl(pearl_eid, entity_id, eye, y_rot, x_rot);
-                                    state.world.broadcast_all(
-                                        s2c::ADD_ENTITY,
-                                        encode_add_entity(
-                                            pearl.entity_id,
-                                            pearl.uuid,
-                                            server_projectile::WorldEnderPearl::PROTOCOL_ENTITY_TYPE,
-                                            pearl.position,
-                                            y_rot,
-                                            x_rot,
-                                        ),
-                                    );
-                                    if game_mode != GameMode::Creative
-                                        && let Some(slot_after) = state.world.mutate_player(entity_id, |p| {
-                                            p.inventory
-                                                .consume_slot(held_slot, 1)
-                                                .unwrap_or(ItemStack::EMPTY)
-                                        })
-                                    {
-                                        conn.send_packet(
-                                            s2c::SET_PLAYER_INVENTORY,
-                                            &encode_set_player_inventory_slot_full(
-                                                held_slot,
-                                                to_wire_item(&slot_after),
-                                            ),
-                                        )
-                                        .await?;
-                                    }
-                                } else if held_now.item_id == item_id::FIREWORK_ROCKET {
-                                    let wearing_elytra = state
-                                        .world
-                                        .mutate_player(entity_id, |p| {
-                                            p.inventory.armor[1].item_id == item_id::ELYTRA
-                                        })
-                                        .unwrap_or(false);
-                                    if wearing_elytra {
-                                        let yaw_r = f64::from(y_rot).to_radians();
-                                        let pitch_r = f64::from(x_rot).to_radians();
-                                        let boost = 14.0;
-                                        let next_pos = [
-                                            player_pos[0] - yaw_r.sin() * pitch_r.cos() * boost,
-                                            (player_pos[1] - pitch_r.sin() * boost).clamp(0.0, 320.0),
-                                            player_pos[2] + yaw_r.cos() * pitch_r.cos() * boost,
-                                        ];
-                                        player_pos = next_pos;
-                                        state.world.mutate_player(entity_id, |p| {
-                                            p.position = next_pos;
-                                            p.is_gliding = true;
-                                            if let Some(t) = p.advancements.grant("minecraft:end/elytra") {
-                                                let _ = t;
-                                            }
-                                        });
-                                        next_tp_id += 1;
-                                        conn.send_packet(
-                                            s2c::PLAYER_POSITION,
-                                            &encode_player_position(next_tp_id, next_pos, y_rot, x_rot),
-                                        )
-                                        .await?;
-                                        if game_mode != GameMode::Creative
-                                            && let Some(slot_after) =
-                                                state.world.mutate_player(entity_id, |p| {
-                                                    p.inventory
-                                                        .consume_slot(held_slot, 1)
-                                                        .unwrap_or(ItemStack::EMPTY)
-                                                })
-                                        {
-                                            conn.send_packet(
-                                                s2c::SET_PLAYER_INVENTORY,
-                                                &encode_set_player_inventory_slot_full(
-                                                    held_slot,
-                                                    to_wire_item(&slot_after),
-                                                ),
-                                            )
-                                            .await?;
+                                    c2s::MOVE_PLAYER_POS_ROT => {
+                                        let mut r = PacketReader::new(&payload);
+                                        let new_pos = [r.read_f64()?, r.read_f64()?, r.read_f64()?];
+                                        let new_yaw = r.read_f32()?;
+                                        let new_pitch = r.read_f32()?;
+                                        let flags = r.read_u8()?;
+                                        if !is_valid_player_pos(new_pos) || !is_valid_rot(new_yaw, new_pitch) {
+                                            warn!(%username, pos = ?new_pos, yaw = new_yaw, pitch = new_pitch, "rejecting invalid MOVE_PLAYER_POS_ROT");
+                                            continue;
                                         }
-                                    }
-                                } else if held_now.item_id == item_id::CHORUS_FRUIT {
-                                    let t = state.world.clock_snapshot().0;
-                                    let off_x = ((t.wrapping_mul(31) & 15) as f64) - 7.5;
-                                    let off_z = ((t.wrapping_mul(17) & 15) as f64) - 7.5;
-                                    let next_pos = [
-                                        player_pos[0] + off_x,
-                                        player_pos[1],
-                                        player_pos[2] + off_z,
-                                    ];
-                                    player_pos = next_pos;
-                                    state.world.mutate_player(entity_id, |p| {
-                                        p.position = next_pos;
-                                        let _ = p.vitals.eat_food(4, 2.4);
-                                    });
-                                    next_tp_id += 1;
-                                    conn.send_packet(
-                                        s2c::PLAYER_POSITION,
-                                        &encode_player_position(next_tp_id, next_pos, y_rot, x_rot),
-                                    )
-                                    .await?;
-                                    if game_mode != GameMode::Creative
-                                        && let Some(slot_after) =
-                                            state.world.mutate_player(entity_id, |p| {
-                                                p.inventory
-                                                    .consume_slot(held_slot, 1)
-                                                    .unwrap_or(ItemStack::EMPTY)
-                                            })
-                                    {
-                                        conn.send_packet(
-                                            s2c::SET_PLAYER_INVENTORY,
-                                            &encode_set_player_inventory_slot_full(
-                                                held_slot,
-                                                to_wire_item(&slot_after),
-                                            ),
-                                        )
-                                        .await?;
-                                    }
-                                } else if held_now.item_id == item_id::ENDER_EYE {
-                                    let eye_eid = state.next_entity_id.fetch_add(1, Ordering::Relaxed);
-                                    let origin = [player_pos[0], player_pos[1] + 1.4, player_pos[2]];
-                                    let survives = (state.world.clock_snapshot().0 % 5) != 0;
-                                    let eye = state.world.spawn_eye_of_ender(eye_eid, origin, survives);
-                                    state.world.broadcast_all(
-                                        s2c::ADD_ENTITY,
-                                        encode_add_entity(
-                                            eye.entity_id,
-                                            eye.uuid,
-                                            server_projectile::WorldEyeOfEnder::PROTOCOL_ENTITY_TYPE,
-                                            eye.position,
-                                            y_rot,
-                                            x_rot,
-                                        ),
-                                    );
-                                    if game_mode != GameMode::Creative
-                                        && let Some(slot_after) = state.world.mutate_player(entity_id, |p| {
-                                            p.inventory
-                                                .consume_slot(held_slot, 1)
-                                                .unwrap_or(ItemStack::EMPTY)
-                                        })
-                                    {
-                                        conn.send_packet(
-                                            s2c::SET_PLAYER_INVENTORY,
-                                            &encode_set_player_inventory_slot_full(
-                                                held_slot,
-                                                to_wire_item(&slot_after),
-                                            ),
-                                        )
-                                        .await?;
-                                    }
-                                } else if held_now.item_id == item_id::BOW {
-                                    let power_lvl = held_now.enchantment_level(ench_id::POWER);
-                                    let roll = (state.world.clock_snapshot().0 as u8)
-                                        .wrapping_add(entity_id as u8);
-                                    let shot = if game_mode == GameMode::Creative {
-                                        let tipped = state
-                                            .world
-                                            .mutate_player(entity_id, |p| {
-                                                p.inventory
-                                                    .main
-                                                    .iter()
-                                                    .find(|s| s.item_id == item_id::TIPPED_ARROW)
-                                                    .and_then(|s| s.potion_id_opt())
-                                            })
-                                            .flatten();
-                                        Some((None, tipped))
-                                    } else {
-                                        state
-                                            .world
-                                            .mutate_player(entity_id, |p| {
-                                                let ammo_slot = p
-                                                    .inventory
-                                                    .main
-                                                    .iter()
-                                                    .position(|s| {
-                                                        !s.is_empty()
-                                                            && (s.item_id == item_id::ARROW
-                                                                || s.item_id == item_id::TIPPED_ARROW)
-                                                    });
-                                                if let Some(a_idx) = ammo_slot {
-                                                    let tipped_pid = if p.inventory.main[a_idx].item_id
-                                                        == item_id::TIPPED_ARROW
-                                                    {
-                                                        p.inventory.main[a_idx].potion_id_opt()
-                                                    } else {
-                                                        None
-                                                    };
-                                                    p.inventory.consume_slot(a_idx, 1);
-                                                    let _ = p
-                                                        .inventory
-                                                        .damage_held_item_with_roll(1, roll);
-                                                    Some((Some(p.inventory.clone()), tipped_pid))
-                                                } else {
-                                                    None
-                                                }
-                                            })
-                                            .flatten()
-                                    };
-                                    if let Some((maybe_inv, tipped_pid)) = shot {
-                                        crate::sounds::broadcast_bow_shoot_sound(state.world, entity_id);
-                                        let arrow_id =
-                                            state.next_entity_id.fetch_add(1, Ordering::Relaxed);
-                                        let eye = [player_pos[0], player_pos[1] + 1.62, player_pos[2]];
-                                        let arrow = state.world.spawn_arrow_with_potion(
-                                            arrow_id,
-                                            entity_id,
-                                            eye,
-                                            y_rot,
-                                            x_rot,
-                                            power_lvl,
-                                            tipped_pid,
-                                        );
-                                        state.world.broadcast_all(
-                                            s2c::ADD_ENTITY,
-                                            encode_add_entity(
-                                                arrow.entity_id,
-                                                arrow.uuid,
-                                                WorldArrow::PROTOCOL_ENTITY_TYPE,
-                                                arrow.position,
-                                                arrow.yaw_deg,
-                                                arrow.pitch_deg,
-                                            ),
-                                        );
-                                        if let Some(pid) = tipped_pid {
-                                            state.world.broadcast_all(
-                                                s2c::SET_ENTITY_DATA,
-                                                encode_tipped_arrow_metadata(
-                                                    arrow.entity_id,
-                                                    potion_color(pid),
-                                                ),
-                                            );
-                                        }
-                                        if let Some(inv_after) = maybe_inv {
-                                            sync_player_inventory(conn, &inv_after).await?;
-                                        }
-                                    }
-                                } else if held_now.armor_slot_and_defense().is_some() {
-                                    if let Some(Some((armor_idx, inv_after, total_def))) =
-                                        state.world.mutate_player(entity_id, |p| {
-                                            let piece = p.inventory.main[held_slot];
-                                            let (a_idx, displaced) = p.inventory.equip_armor(piece)?;
-                                            p.inventory.main[held_slot] = displaced;
-                                            let def = p.inventory.total_armor_points();
-                                            Some((a_idx, p.inventory.clone(), def))
-                                        })
-                                    {
-                                        sync_player_inventory(conn, &inv_after).await?;
-                                        send_chat(
+                                        player_pos = new_pos;
+                                        player_yaw = new_yaw;
+                                        player_pitch = new_pitch;
+                                        let on_ground = (flags & 1) != 0;
+                                        apply_player_move_updates(
                                             conn,
-                                            &format!(
-                                                "[Armor] Equipped {} (slot #{armor_idx}, Defense: {total_def}/20).",
-                                                held_now
-                                                    .key()
-                                                    .unwrap_or("armor")
-                                                    .trim_start_matches("minecraft:")
-                                            ),
-                                        )
-                                        .await?;
-                                    }
-                                } else if held_now.item_id == item_id::FISHING_ROD {
-                                    handle_fishing_rod_use(
-                                        conn,
-                                        state,
-                                        entity_id,
-                                        player_pos,
-                                        y_rot,
-                                        x_rot,
-                                        game_mode,
-                                        held_slot,
-                                    )
-                                    .await?;
-                                } else if let Some(Some((vitals, updated_slot, gapple))) =
-                                    state.world.mutate_player(entity_id, |p| {
-                                        let held = p.inventory.main[held_slot];
-                                        let (pts, sat) = held.food_nutrition()?;
-                                        let is_gapple = held.item_id == item_id::GOLDEN_APPLE;
-                                        if is_gapple || p.vitals.eat_food(pts, sat) {
-                                            if is_gapple {
-                                                p.vitals.food = (p.vitals.food + pts).clamp(0, 20);
-                                                p.vitals.saturation =
-                                                    (p.vitals.saturation + sat).min(20.0);
-                                                p.effects.apply(effect_id::REGENERATION, 1, 100);
-                                                p.effects.apply(effect_id::RESISTANCE, 0, 1200);
-                                            }
-                                            let slot_after = p.inventory.consume_slot(held_slot, 1)?;
-                                            Some((p.vitals, slot_after, is_gapple))
-                                        } else {
-                                            None
-                                        }
-                                    })
-                                {
-                                    crate::sounds::broadcast_eat_sound(state.world, entity_id);
-                                    conn.send_packet(
-                                        s2c::SET_HEALTH,
-                                        &encode_set_health(vitals.health, vitals.food, vitals.saturation),
-                                    )
-                                    .await?;
-                                    conn.send_packet(
-                                        s2c::SET_PLAYER_INVENTORY,
-                                        &encode_set_player_inventory_slot_full(
-                                            held_slot,
-                                            to_wire_item(&updated_slot),
-                                        ),
-                                    )
-                                    .await?;
-                                    if gapple {
-                                        conn.send_packet(
-                                            s2c::UPDATE_MOB_EFFECT,
-                                            &encode_update_mob_effect(
-                                                entity_id,
-                                                effect_id::REGENERATION,
-                                                1,
-                                                100,
-                                            ),
-                                        )
-                                        .await?;
-                                        conn.send_packet(
-                                            s2c::UPDATE_MOB_EFFECT,
-                                            &encode_update_mob_effect(
-                                                entity_id,
-                                                effect_id::RESISTANCE,
-                                                0,
-                                                1200,
-                                            ),
-                                        )
-                                        .await?;
-                                    }
-                                }
-                            }
-                            conn.send_packet(s2c::BLOCK_CHANGED_ACK, &encode_block_changed_ack(seq))
-                                .await?;
-                        }
-                        c2s::PLAYER_ACTION => {
-                            let mut r = PacketReader::new(&payload);
-                            let act = PlayerActionC2s::decode(&mut r)?;
-                            let (bx, by, bz) = act.pos;
-                            let air = generated_blocks::default_state::AIR;
-                            let old_state = state.world.get_block(bx, by, bz);
-
-                            let (
-                                held_tool,
-                                held_tier,
-                                tool_speed,
-                                player_on_ground,
-                                held_is_sword,
-                                efficiency_lvl,
-                                fortune_lvl,
-                                silk_touch,
-                            ) = state
-                                .world
-                                .mutate_player(entity_id, |p| {
-                                    let held = p.inventory.main[held_slot];
-                                    let (cat, tier) = held.tool_category_and_tier();
-                                    (
-                                        to_harvest_tool(cat),
-                                        to_harvest_tier(tier),
-                                        held.tool_mining_speed(),
-                                        p.on_ground,
-                                        cat == ToolCategory::Sword,
-                                        held.enchantment_level(ench_id::EFFICIENCY),
-                                        held.enchantment_level(ench_id::FORTUNE),
-                                        held.enchantment_level(ench_id::SILK_TOUCH) > 0,
-                                    )
-                                })
-                                .unwrap_or((
-                                    HarvestTool::None,
-                                    HarvestTier::None,
-                                    1.0,
-                                    true,
-                                    false,
-                                    0,
-                                    0,
-                                    false,
-                                ));
-
-                            let in_water = state.world.get_block(
-                                player_pos[0].floor() as i32,
-                                (player_pos[1] + 1.2).floor() as i32,
-                                player_pos[2].floor() as i32,
-                            ) == generated_blocks::default_state::WATER;
-                            let effect_mining_mul = state
-                                .world
-                                .mutate_player(entity_id, |p| p.effects.mining_speed_multiplier(in_water))
-                                .unwrap_or(1.0);
-                            let effective_tool_speed = tool_speed * effect_mining_mul;
-
-                            if act.action == PlayerActionC2s::ABORT_DESTROY_BLOCK {
-                                state.world.mutate_player(entity_id, |p| {
-                                    p.active_mining = None;
-                                });
-                                state.world.broadcast_others(
-                                    entity_id,
-                                    s2c::BLOCK_DESTRUCTION,
-                                    encode_block_destruction(entity_id, (bx, by, bz), 255),
-                                );
-                            } else {
-                                let hardness = block_hardness(old_state);
-                                let expected_ticks = expected_break_ticks_enchanted(
-                                    old_state,
-                                    held_tool,
-                                    held_tier,
-                                    effective_tool_speed,
-                                    efficiency_lvl,
-                                    player_on_ground,
-                                    in_water,
-                                );
-
-                                let mut execute_break = false;
-                                if act.action == PlayerActionC2s::START_DESTROY_BLOCK {
-                                    if game_mode == GameMode::Creative || hardness == Some(0.0) {
-                                        execute_break = true;
-                                    } else if let Some(exp) = expected_ticks {
-                                        state.world.mutate_player(entity_id, |p| {
-                                            p.active_mining = Some(ActiveMining {
-                                                pos: (bx, by, bz),
-                                                started_at: Instant::now(),
-                                                elapsed_ticks: 0,
-                                                expected_ticks: exp,
-                                                last_stage: Some(0),
-                                            });
-                                        });
-                                        state.world.broadcast_others(
+                                            state,
                                             entity_id,
-                                            s2c::BLOCK_DESTRUCTION,
-                                            encode_block_destruction(entity_id, (bx, by, bz), 0),
-                                        );
-                                    } else {
-                                        // Unbreakable block in Survival (e.g. bedrock): resync client
-                                        conn.send_packet(
-                                            s2c::BLOCK_UPDATE,
-                                            &encode_block_update(bx, by, bz, old_state),
+                                            username,
+                                            player_pos,
+                                            player_yaw,
+                                            player_pitch,
+                                            on_ground,
+                                            view_radius,
+                                            &mut current_center,
+                                            &mut loaded_chunks,
                                         )
                                         .await?;
                                     }
-                                } else if act.action == PlayerActionC2s::STOP_DESTROY_BLOCK {
-                                    state.world.broadcast_others(
-                                        entity_id,
-                                        s2c::BLOCK_DESTRUCTION,
-                                        encode_block_destruction(entity_id, (bx, by, bz), 255),
-                                    );
-                                    let prev_mining = state
-                                        .world
-                                        .mutate_player(entity_id, |p| p.active_mining.take())
-                                        .flatten();
-
-                                    if game_mode == GameMode::Creative {
-                                        execute_break = true;
-                                    } else if hardness.is_none() {
-                                        conn.send_packet(
-                                            s2c::BLOCK_UPDATE,
-                                            &encode_block_update(bx, by, bz, old_state),
-                                        )
-                                        .await?;
-                                    } else {
-                                        let req_ticks = prev_mining
-                                            .filter(|m| m.pos == (bx, by, bz))
-                                            .map(|m| m.expected_ticks)
-                                            .or(expected_ticks)
-                                            .unwrap_or(0);
-                                        let min_ms = (u128::from(req_ticks) * 50 * 60) / 100;
-                                        let elapsed_ms = prev_mining
-                                            .filter(|m| m.pos == (bx, by, bz))
-                                            .map(|m| m.started_at.elapsed().as_millis())
-                                            .unwrap_or(0);
-                                        if req_ticks >= 6 && elapsed_ms < min_ms {
-                                            // Reject impossibly fast break & restore original block on client!
-                                            conn.send_packet(
-                                                s2c::BLOCK_UPDATE,
-                                                &encode_block_update(bx, by, bz, old_state),
-                                            )
-                                            .await?;
-                                        } else {
-                                            execute_break = true;
-                                        }
-                                    }
-                                }
-
-                                if execute_break {
-                                    let post_break_state = if server_world::fluids::is_waterlogged(old_state) {
-                                        server_world::fluids::fluid_state_id(
-                                            server_world::fluids::FluidKind::Water,
-                                            0,
-                                        )
-                                    } else {
-                                        air
-                                    };
-                                    let mut bev = BlockChangeEvent {
-                                        player_username: username.to_owned(),
-                                        player_uuid: uuid,
-                                        pos: (bx, by, bz),
-                                        kind: BlockChangeKind::Break,
-                                        new_state_id: post_break_state,
-                                        cancelled: false,
-                                    };
-                                    state.plugins.fire_block_change(&mut bev);
-                                    if !bev.cancelled
-                                        && old_state != air
-                                        && state.world.set_block(bx, by, bz, post_break_state)
-                                    {
-                                        crate::sounds::broadcast_block_break_sound(
-                                            state.world,
-                                            old_state,
-                                            (bx, by, bz),
-                                        );
-                                        let break_update =
-                                            encode_block_update(bx, by, bz, post_break_state);
-                                        conn.send_packet(s2c::BLOCK_UPDATE, &break_update)
-                                            .await?;
-                                        state.world.broadcast_others(
-                                            entity_id,
-                                            s2c::BLOCK_UPDATE,
-                                            break_update,
-                                        );
-                                        state.world.schedule_fluid_and_neighbors((bx, by, bz));
-                                        state.world.queue_gravity_around((bx, by, bz));
-                                        for (wpos, wst) in
-                                            state.world.notify_redstone_update((bx, by, bz))
+                                    c2s::PLAYER_INPUT => {
+                                        let mut r = PacketReader::new(&payload);
+                                        let inp = PlayerInputFlags::decode(&mut r)?;
+                                        let sneak = inp.sneaking();
+                                        let sprint = inp.sprinting() && !sneak;
+                                        if sneak
+                                            && let Some((vid, remaining, dismount_pos)) =
+                                                state.world.dismount_player(entity_id)
                                         {
-                                            state.world.broadcast_all(
-                                                s2c::BLOCK_UPDATE,
-                                                encode_block_update(wpos.0, wpos.1, wpos.2, wst),
+                                            player_pos = dismount_pos;
+                                            state.world.broadcast_entity_chunk(
+                                                vid,
+                                                None,
+                                                s2c::SET_PASSENGERS,
+                                                encode_set_passengers(vid, &remaining),
                                             );
                                         }
-                                        // Cascade-clear connected Nether Portal interior when obsidian or portal breaks.
-                                        if server_world::portal::is_obsidian(old_state)
-                                            || server_world::portal::is_nether_portal(old_state)
-                                        {
-                                            let portal_cells =
-                                                server_world::portal::collect_connected_portal_blocks(
-                                                    [bx, by, bz],
-                                                    |qx, qy, qz| state.world.get_block(qx, qy, qz),
-                                                );
-                                            for [px, py, pz] in portal_cells {
-                                                if state.world.set_block(px, py, pz, air) {
-                                                    state.world.broadcast_all(
-                                                        s2c::BLOCK_UPDATE,
-                                                        encode_block_update(px, py, pz, air),
-                                                    );
-                                                }
-                                            }
-                                        }
-                                        let mut changed_break = vec![(bx, by, bz)];
-                                        if let Some((partner_pos, partner_next)) =
-                                            server_world::placement::structural_break_followup(
-                                                (bx, by, bz),
-                                                old_state,
-                                                &|qx, qy, qz| state.world.get_block(qx, qy, qz),
-                                            )
-                                            && state.world.set_block(
-                                                partner_pos.0,
-                                                partner_pos.1,
-                                                partner_pos.2,
-                                                partner_next,
-                                            )
-                                        {
-                                            state.world.broadcast_all(
-                                                s2c::BLOCK_UPDATE,
-                                                encode_block_update(
-                                                    partner_pos.0,
-                                                    partner_pos.1,
-                                                    partner_pos.2,
-                                                    partner_next,
-                                                ),
-                                            );
-                                            changed_break.push(partner_pos);
-                                        }
-                                        for (np, nst) in server_world::placement::compute_neighbor_updates(
-                                            &changed_break,
-                                            &|qx, qy, qz| state.world.get_block(qx, qy, qz),
-                                        ) {
-                                            if state.world.set_block(np.0, np.1, np.2, nst) {
-                                                state.world.broadcast_all(
-                                                    s2c::BLOCK_UPDATE,
-                                                    encode_block_update(np.0, np.1, np.2, nst),
-                                                );
-                                            }
-                                        }
-                                        state.world.broadcast_all(
-                                            s2c::LEVEL_EVENT,
-                                            encode_level_event(
-                                                2001,
-                                                (bx, by, bz),
-                                                old_state as i32,
-                                                false,
-                                            ),
-                                        );
-                                        if server_world::lighting::block_emission(old_state) > 0
-                                            && let Some(cpkt) =
-                                                state.world.reencode_chunk_packet(ChunkPos {
-                                                    x: bx.div_euclid(16),
-                                                    z: bz.div_euclid(16),
-                                                })
-                                        {
-                                            state
-                                                .world
-                                                .broadcast_all(s2c::LEVEL_CHUNK_WITH_LIGHT, cpkt);
-                                        }
-                                        // Drop any items stored inside broken Chest or Furnace block entities!
-                                        for stored in
-                                            state.world.drain_broken_block_entity((bx, by, bz))
-                                        {
-                                            let drop_eid =
-                                                state.next_entity_id.fetch_add(1, Ordering::Relaxed);
-                                            let drop = state.world.spawn_item_drop(
-                                                drop_eid,
-                                                stored.item_id,
-                                                stored.count,
-                                                [bx as f64 + 0.5, by as f64 + 0.35, bz as f64 + 0.5],
-                                            );
-                                            state.world.broadcast_all(
-                                                s2c::ADD_ENTITY,
-                                                encode_add_entity(
-                                                    drop.entity_id,
-                                                    drop.uuid,
-                                                    WorldItemDrop::PROTOCOL_ENTITY_TYPE,
-                                                    drop.position,
-                                                    0.0,
-                                                    0.0,
+                                        let (changed, meta_args) = state
+                                            .world
+                                            .mutate_player(entity_id, |p| {
+                                                let diff = p.sneaking != sneak || p.sprinting != sprint;
+                                                p.sneaking = sneak;
+                                                p.sprinting = sprint;
+                                                (
+                                                    diff,
+                                                    (
+                                                        p.vitals.fire_ticks > 0,
+                                                        sneak,
+                                                        sprint,
+                                                        p.vitals.air_supply,
+                                                    ),
+                                                )
+                                            })
+                                            .unwrap_or((false, (false, sneak, sprint, 300)));
+                                        if changed {
+                                            state.world.broadcast_others(
+                                                entity_id,
+                                                s2c::SET_ENTITY_DATA,
+                                                encode_entity_metadata_full(
+                                                    entity_id,
+                                                    meta_args.0,
+                                                    meta_args.1,
+                                                    meta_args.2,
+                                                    meta_args.3,
                                                 ),
                                             );
                                         }
-                                        if game_mode == GameMode::Survival {
-                                            // Harvest tier gating: diamond_ore without Iron+ pickaxe drops nothing!
-                                            if can_harvest_block(old_state, held_tool, held_tier)
-                                                && let Some(br) =
-                                                    generated_blocks::block_by_state_id(old_state)
-                                            {
-                                                let loot_block_name = match br.name {
-                                                    "minecraft:wall_torch" => "minecraft:torch",
-                                                    "minecraft:soul_wall_torch" => {
-                                                        "minecraft:soul_torch"
-                                                    }
-                                                    "minecraft:redstone_wall_torch" => {
-                                                        "minecraft:redstone_torch"
-                                                    }
-                                                    other => other,
-                                                };
-                                                let is_double_slab =
-                                                    server_world::placement::is_slab_name(
-                                                        server_world::placement::bare_block_name(
-                                                            old_state,
-                                                        ),
-                                                    ) && generated_blocks::state_property(
-                                                        old_state, "type",
-                                                    ) == Some("double");
-                                                let loot_seed = (bx as u64).wrapping_mul(31)
-                                                    ^ (by as u64).wrapping_mul(17)
-                                                    ^ (bz as u64)
-                                                    ^ (state.world.clock_snapshot().0 as u64);
-
-                                                // 1. Crop drops (age-aware + Fortune!)
-                                                if let Some(crop_drops) =
-                                                    server_world::farming::crop_harvest_drops(
-                                                        old_state,
-                                                        fortune_lvl,
-                                                        loot_seed,
-                                                    )
-                                                {
-                                                    for (c_item, c_cnt) in crop_drops {
-                                                        let drop_eid = state
-                                                            .next_entity_id
-                                                            .fetch_add(1, Ordering::Relaxed);
-                                                        let drop = state.world.spawn_item_drop(
-                                                            drop_eid,
-                                                            c_item,
-                                                            c_cnt,
-                                                            [
-                                                                bx as f64 + 0.5,
-                                                                by as f64 + 0.25,
-                                                                bz as f64 + 0.5,
-                                                            ],
-                                                        );
-                                                        state.world.broadcast_all(
-                                                            s2c::ADD_ENTITY,
-                                                            encode_add_entity(
-                                                                drop.entity_id,
-                                                                drop.uuid,
-                                                                WorldItemDrop::PROTOCOL_ENTITY_TYPE,
-                                                                drop.position,
-                                                                0.0,
-                                                                0.0,
-                                                            ),
-                                                        );
-                                                    }
-                                                } else {
-                                                    let dp_drops =
-                                                        server_inventory::datapack::active_datapack()
-                                                            .and_then(|dp| {
-                                                                dp.evaluate_block_drops(
-                                                                    loot_block_name,
-                                                                    None,
-                                                                    silk_touch,
-                                                                    fortune_lvl,
-                                                                    loot_seed,
-                                                                )
-                                                            });
-                                                    let (drop_item, mut drop_cnt) = if silk_touch
-                                                        && let Some(self_item) =
-                                                            solara_data::generated_items::by_key(
-                                                                loot_block_name,
-                                                            )
-                                                    {
-                                                        (self_item.id, 1u8)
-                                                    } else if let Some(mut list) = dp_drops
-                                                        && !list.is_empty()
-                                                    {
-                                                        let first = list.remove(0);
-                                                        (first.item_id, first.count)
-                                                    } else if let Some((id, base_c)) =
-                                                        block_survival_drop(loot_block_name)
-                                                    {
-                                                        let boosted =
-                                                            server_world::farming::apply_fortune_ore_count(
-                                                                base_c,
-                                                                loot_block_name,
-                                                                fortune_lvl,
-                                                                loot_seed,
-                                                            );
-                                                        (id, boosted)
-                                                    } else {
-                                                        (0, 0)
-                                                    };
-                                                    if is_double_slab && drop_cnt == 1 {
-                                                        drop_cnt = 2;
-                                                    }
-                                                    if drop_item > 0 && drop_cnt > 0 {
-                                                        let drop_eid = state
-                                                            .next_entity_id
-                                                            .fetch_add(1, Ordering::Relaxed);
-                                                        let drop = state.world.spawn_item_drop(
-                                                            drop_eid,
-                                                            drop_item,
-                                                            drop_cnt,
-                                                            [
-                                                                bx as f64 + 0.5,
-                                                                by as f64 + 0.25,
-                                                                bz as f64 + 0.5,
-                                                            ],
-                                                        );
-                                                        state.world.broadcast_all(
-                                                            s2c::ADD_ENTITY,
-                                                            encode_add_entity(
-                                                                drop.entity_id,
-                                                                drop.uuid,
-                                                                WorldItemDrop::PROTOCOL_ENTITY_TYPE,
-                                                                drop.position,
-                                                                0.0,
-                                                                0.0,
-                                                            ),
-                                                        );
-                                                        let xp_val = server_world::farming::ore_mining_xp(
-                                                            br.name,
-                                                            silk_touch,
-                                                        );
-                                                        if xp_val > 0 {
-                                                            spawn_and_broadcast_xp_orb(
-                                                                state,
-                                                                [
-                                                                    bx as f64 + 0.5,
-                                                                    by as f64 + 0.5,
-                                                                    bz as f64 + 0.5,
-                                                                ],
-                                                                xp_val,
-                                                            );
-                                                        }
-                                                    }
-                                                }
-                                            }
-
-                                            // Decrement tool durability (respecting Unbreaking) & apply mining exhaustion!
-                                            let wear = if hardness.unwrap_or(0.0) > 0.0 {
-                                                if held_is_sword { 2u16 } else { 1u16 }
-                                            } else {
-                                                0u16
-                                            };
-                                            let unb_roll = ((bx ^ by ^ bz) as u8)
-                                                .wrapping_add(state.world.clock_snapshot().0 as u8);
-                                            let (dur_update, hunger_sync) = state
+                                    }
+                                    c2s::ATTACK => {
+                                        let mut r = PacketReader::new(&payload);
+                                        let target_id = decode_attack_entity(&mut r)?;
+                                        if target_id == entity_id {
+                                            continue;
+                                        }
+                                        let is_dead = state
+                                            .world
+                                            .mutate_player(entity_id, |p| p.vitals.is_dead())
+                                            .unwrap_or(true);
+                                        if is_dead || game_mode == GameMode::Spectator {
+                                            continue;
+                                        }
+                                        let Some((target_pos, max_reach)) =
+                                            state.world.attack_target_pos_and_reach(target_id)
+                                        else {
+                                            continue;
+                                        };
+                                        if !is_within_reach(player_pos, target_pos, max_reach) {
+                                            continue;
+                                        }
+                                        {
+                                            let (mut weapon_dmg, melee_wear, is_mace, density_l, breach_l, wb_l) = state
                                                 .world
                                                 .mutate_player(entity_id, |p| {
-                                                    let d = (wear > 0)
-                                                        .then(|| {
-                                                            p.inventory.damage_held_item_with_roll(
-                                                                wear, unb_roll,
-                                                            )
-                                                        })
-                                                        .flatten();
-                                                    let h = p
-                                                        .vitals
-                                                        .add_exhaustion(0.005)
-                                                        .then_some(p.vitals);
-                                                    (d, h)
+                                                    let held = p.inventory.held_stack();
+                                                    let dmg = effective_melee_damage(
+                                                        held.is_empty(),
+                                                        held.melee_attack_damage(),
+                                                        p.effects.melee_damage_bonus(),
+                                                    );
+                                                    let wear = if held.tool_category_and_tier().0
+                                                        == ToolCategory::Sword
+                                                    {
+                                                        1u16
+                                                    } else {
+                                                        2u16
+                                                    };
+                                                    (
+                                                        dmg,
+                                                        wear,
+                                                        held.item_id == item_id::MACE,
+                                                        held.enchantment_level(ench_id::DENSITY),
+                                                        held.enchantment_level(ench_id::BREACH),
+                                                        held.enchantment_level(ench_id::WIND_BURST),
+                                                    )
                                                 })
-                                                .unwrap_or((None, None));
-                                            if let Some((d_slot, d_st, _broke)) = dur_update {
+                                                .unwrap_or((1.0, 1, false, 0, 0, 0));
+                                            if is_mace {
+                                                let smash = state.world.eval_mace_smash(
+                                                    entity_id,
+                                                    weapon_dmg,
+                                                    density_l,
+                                                    breach_l,
+                                                    wb_l,
+                                                );
+                                                weapon_dmg = smash.total_damage;
+                                                if smash.is_smash {
+                                                    let sid = if smash.is_heavy_smash {
+                                                        solara_data::generated_sounds::id::ITEM_MACE_SMASH_GROUND_HEAVY
+                                                    } else {
+                                                        solara_data::generated_sounds::id::ITEM_MACE_SMASH_GROUND
+                                                    };
+                                                    crate::sounds::broadcast_pos_sound(
+                                                        state.world,
+                                                        sid,
+                                                        server_protocol::survival::SoundSource::Players,
+                                                        player_pos,
+                                                        1.0,
+                                                        1.0,
+                                                    );
+                                                    if smash.total_damage >= 100.0 {
+                                                        let _ = state.world.mutate_player(entity_id, |p| {
+                                                            p.advancements
+                                                                .grant("minecraft:adventure/overoverkill")
+                                                        });
+                                                    }
+                                                    if smash.wind_burst_upward_vel > 0.0 {
+                                                        let bounce = [
+                                                            player_pos[0],
+                                                            (player_pos[1] + smash.wind_burst_upward_vel * 4.5)
+                                                                .min(319.0),
+                                                            player_pos[2],
+                                                        ];
+                                                        player_pos = bounce;
+                                                        state.world.mutate_player(entity_id, |p| {
+                                                            p.position = bounce;
+                                                        });
+                                                        next_tp_id += 1;
+                                                        conn.send_packet(
+                                                            s2c::PLAYER_POSITION,
+                                                            &encode_player_position(
+                                                                next_tp_id,
+                                                                bounce,
+                                                                player_yaw,
+                                                                player_pitch,
+                                                            ),
+                                                        )
+                                                        .await?;
+                                                    }
+                                                }
+                                            }
+                                            let mut hit_landed = false;
+                                            if let Some((apos, maybe_drops)) =
+                                                state.world.damage_armor_stand(target_id)
+                                            {
+                                                hit_landed = true;
+                                                if let Some(drops) = maybe_drops {
+                                                    crate::sounds::broadcast_armor_stand_sound(
+                                                        state.world,
+                                                        2,
+                                                        apos,
+                                                    );
+                                                    state.world.broadcast_chunk(
+                                                        chunk_of_pos(apos),
+                                                        s2c::REMOVE_ENTITIES,
+                                                        encode_remove_entities(&[target_id]),
+                                                    );
+                                                    for item in drops {
+                                                        let drop_eid = state
+                                                            .next_entity_id
+                                                            .fetch_add(1, Ordering::Relaxed);
+                                                        let drop = state.world.spawn_item_drop(
+                                                            drop_eid,
+                                                            item.item_id,
+                                                            item.count,
+                                                            [apos[0], apos[1] + 0.5, apos[2]],
+                                                        );
+                                                        state.world.broadcast_chunk(
+            chunk_of_pos(drop.position),
+            s2c::ADD_ENTITY,
+            encode_add_entity(
+            drop.entity_id,
+                                                                drop.uuid,
+                                                                server_entity::WorldItemDrop::PROTOCOL_ENTITY_TYPE,
+                                                                drop.position,
+                                                                0.0,
+                                                                0.0,
+                                                            ),
+                                                        );
+                                                    }
+                                                } else {
+                                                    crate::sounds::broadcast_armor_stand_sound(
+                                                        state.world,
+                                                        1,
+                                                        apos,
+                                                    );
+                                                }
+                                            } else if let Some((cpos, backlash, duuid, hfrac)) =
+                                                state.world.destroy_end_crystal(target_id)
+                                            {
+                                                hit_landed = true;
+                                                let exp_out = state.world.execute_explosion(
+                                                    cpos,
+                                                    server_world::physics_sim::CRYSTAL_POWER,
+                                                    false,
+                                                    (target_id as u32).wrapping_mul(97) ^ 0xC125,
+                                                    &state.next_entity_id,
+                                                );
+                                                for ((bx, by, bz), st) in exp_out.block_changes {
+                                                    state.world.broadcast_block_chunk(
+                                                        bx,
+                                                        bz,
+                                                        s2c::BLOCK_UPDATE,
+                                                        encode_block_update(bx, by, bz, st),
+                                                    );
+                                                }
+                                                for (epos, vol) in exp_out.explosion_sounds {
+                                                    crate::sounds::broadcast_explosion_sound(
+                                                        state.world,
+                                                        epos,
+                                                        vol,
+                                                    );
+                                                }
+                                                state.world.broadcast_near(
+                                                    cpos[0],
+                                                    cpos[2],
+                                                    16,
+                                                    None,
+                                                    s2c::REMOVE_ENTITIES,
+                                                    encode_remove_entities(&[target_id]),
+                                                );
+                                                state.world.broadcast_near(
+                                                    cpos[0],
+                                                    cpos[2],
+                                                    16,
+                                                    None,
+                                                    s2c::LEVEL_EVENT,
+                                                    encode_level_event(
+                                                        2001,
+                                                        (
+                                                            cpos[0].floor() as i32,
+                                                            cpos[1].floor() as i32,
+                                                            cpos[2].floor() as i32,
+                                                        ),
+                                                        0,
+                                                        false,
+                                                    ),
+                                                );
+                                                if backlash > 0.0 {
+                                                    state.world.broadcast_all(
+                                                        s2c::BOSS_EVENT,
+                                                        encode_boss_event_progress(duuid, hfrac),
+                                                    );
+                                                }
+                                            } else if let Some((applied, _dying, duuid, hfrac)) =
+                                                state.world.attack_dragon(
+                                                    target_id,
+                                                    weapon_dmg.max(1.0),
+                                                    false,
+                                                )
+                                            {
+                                                hit_landed = true;
+                                                if applied > 0.0 {
+                                                    state.world.broadcast_all(
+                                                        s2c::BOSS_EVENT,
+                                                        encode_boss_event_progress(duuid, hfrac),
+                                                    );
+                                                }
+                                            } else if let Some((mob, hurt_yaw, died)) =
+                                                state.world.attack_mob(target_id, player_pos, weapon_dmg.max(1.0))
+                                            {
+                                                hit_landed = true;
+                                                crate::sounds::broadcast_mob_hurt_sound(state.world, mob.entity_id);
+                                                state.world.broadcast_chunk(
+                                                    chunk_of_pos(mob.position),
+                                                    s2c::HURT_ANIMATION,
+                                                    encode_hurt_animation(mob.entity_id, hurt_yaw),
+                                                );
+                                                if died {
+                                                    if mob.kind == MobKind::Wither {
+                                                        state.world.broadcast_all(
+                                                            s2c::BOSS_EVENT,
+                                                            encode_boss_event_remove(mob.uuid),
+                                                        );
+                                                    }
+                                                    state.world.broadcast_chunk(
+                                                        chunk_of_pos(mob.position),
+                                                        s2c::REMOVE_ENTITIES,
+                                                        encode_remove_entities(&[mob.entity_id]),
+                                                    );
+                                                    let (loot_item, loot_cnt) = mob.kind.death_loot();
+                                                    let drop_eid =
+                                                        state.next_entity_id.fetch_add(1, Ordering::Relaxed);
+                                                    let drop = state.world.spawn_item_drop(
+                                                        drop_eid,
+                                                        loot_item,
+                                                        loot_cnt,
+                                                        mob.position,
+                                                    );
+                                                    state.world.broadcast_chunk(
+            chunk_of_pos(drop.position),
+            s2c::ADD_ENTITY,
+            encode_add_entity(
+            drop.entity_id,
+                                                            drop.uuid,
+                                                            WorldItemDrop::PROTOCOL_ENTITY_TYPE,
+                                                            drop.position,
+                                                            0.0,
+                                                            0.0,
+                                                        ),
+                                                    );
+                                                    if !mob.is_baby {
+                                                        spawn_and_broadcast_xp_orb(
+                                                            state,
+                                                            mob.position,
+                                                            mob.kind.death_xp(),
+                                                        );
+                                                    }
+                                                } else {
+                                                    state.world.broadcast_chunk(
+                                                        chunk_of_pos(mob.position),
+                                                        s2c::TELEPORT_ENTITY,
+                                                        encode_teleport_entity(
+                                                            mob.entity_id,
+                                                            mob.position,
+                                                            mob.yaw_deg,
+                                                            0.0,
+                                                            true,
+                                                        ),
+                                                    );
+                                                }
+                                            } else if let Some((victim, _dealt, hurt_yaw)) =
+                                                state.world.attack_player(target_id, player_pos, weapon_dmg)
+                                            {
+                                                hit_landed = true;
+                                                for (armor_idx, ast) in victim.inventory.armor.iter().enumerate() {
+                                                    state.world.send_direct(
+                                                        victim.entity_id,
+                                                        s2c::SET_PLAYER_INVENTORY,
+                                                        encode_set_player_inventory_slot_full(
+                                                            36 + armor_idx,
+                                                            to_wire_item(ast),
+                                                        ),
+                                                    );
+                                                }
+                                                let v_slot = victim.inventory.selected_hotbar.min(8);
+                                                let v_held = victim.inventory.main[v_slot];
+                                                state.world.send_direct(
+                                                    victim.entity_id,
+                                                    s2c::SET_PLAYER_INVENTORY,
+                                                    encode_set_player_inventory_slot_full(
+                                                        v_slot,
+                                                        to_wire_item(&v_held),
+                                                    ),
+                                                );
+                                                state.world.broadcast_chunk(
+                                                    chunk_of_pos(victim.position),
+                                                    s2c::HURT_ANIMATION,
+                                                    encode_hurt_animation(victim.entity_id, hurt_yaw),
+                                                );
+                                                crate::sounds::broadcast_player_hurt_sound(
+                                                    state.world,
+                                                    victim.entity_id,
+                                                );
+                                                state.world.send_direct(
+                                                    victim.entity_id,
+                                                    s2c::SET_HEALTH,
+                                                    encode_set_health(
+                                                        victim.vitals.health,
+                                                        victim.vitals.food,
+                                                        victim.vitals.saturation,
+                                                    ),
+                                                );
+                                                state.world.send_direct(
+                                                    victim.entity_id,
+                                                    s2c::PLAYER_POSITION,
+                                                    encode_player_position(
+                                                        9000 + victim.entity_id,
+                                                        victim.position,
+                                                        victim.yaw_deg,
+                                                        victim.pitch_deg,
+                                                    ),
+                                                );
+                                                state.world.broadcast_others(
+                                                    victim.entity_id,
+                                                    s2c::TELEPORT_ENTITY,
+                                                    encode_teleport_entity(
+                                                        victim.entity_id,
+                                                        victim.position,
+                                                        victim.yaw_deg,
+                                                        victim.pitch_deg,
+                                                        false,
+                                                    ),
+                                                );
+                                                if victim.vitals.is_dead() {
+                                                    state.world.broadcast_all(
+                                                        s2c::SYSTEM_CHAT,
+                                                        encode_system_chat(
+                                                            &format!("{} was slain by {username}", victim.username),
+                                                            false,
+                                                        ),
+                                                    );
+                                                    if let Some((v, _)) = state.world.grant_player_xp(entity_id, 15)
+                                                    {
+                                                        conn.send_packet(
+                                                            s2c::SET_EXPERIENCE,
+                                                            &encode_set_experience(
+                                                                v.xp_progress,
+                                                                v.xp_level,
+                                                                v.total_xp,
+                                                            ),
+                                                        )
+                                                        .await?;
+                                                    }
+                                                }
+                                            }
+                                            if hit_landed
+                                                && game_mode == GameMode::Survival
+                                                && let Some(Some((w_slot, w_st, _))) =
+                                                    state.world.mutate_player(entity_id, |p| {
+                                                        let roll = (state.world.clock_snapshot().0 as u8)
+                                                            .wrapping_add(entity_id as u8);
+                                                        p.inventory.damage_held_item_with_roll(melee_wear, roll)
+                                                    })
+                                            {
                                                 conn.send_packet(
                                                     s2c::SET_PLAYER_INVENTORY,
                                                     &encode_set_player_inventory_slot_full(
-                                                        d_slot,
-                                                        to_wire_item(&d_st),
-                                                    ),
-                                                )
-                                                .await?;
-                                            }
-                                            if let Some(v) = hunger_sync {
-                                                conn.send_packet(
-                                                    s2c::SET_HEALTH,
-                                                    &encode_set_health(v.health, v.food, v.saturation),
-                                                )
-                                                .await?;
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            conn.send_packet(
-                                s2c::BLOCK_CHANGED_ACK,
-                                &encode_block_changed_ack(act.sequence),
-                            )
-                            .await?;
-                        }
-                        c2s::USE_ITEM_ON => {
-                            let mut r = PacketReader::new(&payload);
-                            let use_pkt = UseItemOnC2s::decode(&mut r)?;
-                            if use_pkt.hand == 0 {
-                                let clicked_state =
-                                    state.world.get_block(use_pkt.pos.0, use_pkt.pos.1, use_pkt.pos.2);
-                                let clicked_name = generated_blocks::block_by_state_id(clicked_state)
-                                    .map(|b| b.name)
-                                    .unwrap_or("");
-                                let clicked_bare = server_world::placement::bare_block_name(clicked_state);
-                                let is_sneaking = state
-                                    .world
-                                    .mutate_player(entity_id, |p| p.sneaking)
-                                    .unwrap_or(false);
-                                let open_menu = if !is_sneaking {
-                                    match clicked_name {
-                                        "minecraft:crafting_table" => Some(MenuKind::Crafting),
-                                        "minecraft:chest" | "minecraft:trapped_chest" => {
-                                            Some(MenuKind::Chest)
-                                        }
-                                        "minecraft:ender_chest" => Some(MenuKind::EnderChest),
-                                        name if name.ends_with("shulker_box") => {
-                                            Some(MenuKind::ShulkerBox)
-                                        }
-                                        "minecraft:furnace" => Some(MenuKind::Furnace),
-                                        "minecraft:smoker" => Some(MenuKind::Smoker),
-                                        "minecraft:blast_furnace" => Some(MenuKind::BlastFurnace),
-                                        "minecraft:brewing_stand" => Some(MenuKind::BrewingStand),
-                                        "minecraft:enchanting_table" => Some(MenuKind::Enchantment),
-                                        "minecraft:anvil"
-                                        | "minecraft:chipped_anvil"
-                                        | "minecraft:damaged_anvil" => Some(MenuKind::Anvil),
-                                        "minecraft:grindstone" => Some(MenuKind::Grindstone),
-                                        "minecraft:smithing_table" => Some(MenuKind::Smithing),
-                                        "minecraft:beacon" => Some(MenuKind::Beacon),
-                                        "minecraft:dispenser" | "minecraft:dropper" => {
-                                            Some(MenuKind::Generic3x3)
-                                        }
-                                        "minecraft:crafter" => Some(MenuKind::Crafter),
-                                        "minecraft:hopper" => Some(MenuKind::Hopper),
-                                        _ => None,
-                                    }
-                                } else {
-                                    None
-                                };
-                                if let Some(menu) = open_menu {
-                                    if let Some(snap) =
-                                        state.world.open_container_window(entity_id, menu, use_pkt.pos)
-                                        && let Some(menu_proto_id) = snap.menu.menu_protocol_id()
-                                    {
-                                        if matches!(snap.menu, MenuKind::Chest | MenuKind::DoubleChest)
-                                        {
-                                            crate::sounds::broadcast_chest_open_sound(
-                                                state.world,
-                                                use_pkt.pos,
-                                            );
-                                        }
-                                        conn.send_packet(
-                                            s2c::OPEN_SCREEN,
-                                            &encode_open_screen(
-                                                snap.container_id,
-                                                menu_proto_id,
-                                                snap.menu.default_title(),
-                                            ),
-                                        )
-                                        .await?;
-                                        let wire_slots: Vec<WireItemStack<'_>> =
-                                            snap.slots.iter().map(to_wire_item).collect();
-                                        conn.send_packet(
-                                            s2c::CONTAINER_SET_CONTENT,
-                                            &encode_container_set_content_full(
-                                                snap.container_id,
-                                                snap.state_id,
-                                                &wire_slots,
-                                                WireItemStack::EMPTY,
-                                            ),
-                                        )
-                                        .await?;
-                                        if let Some(vals) = snap.furnace_data {
-                                            for (prop_id, val) in vals.into_iter().enumerate() {
-                                                conn.send_packet(
-                                                    s2c::CONTAINER_SET_DATA,
-                                                    &encode_container_set_data(
-                                                        snap.container_id,
-                                                        prop_id as i16,
-                                                        val,
+                                                        w_slot,
+                                                        to_wire_item(&w_st),
                                                     ),
                                                 )
                                                 .await?;
                                             }
                                         }
-                                        for (prop_id, val) in snap.extra_data {
-                                            conn.send_packet(
-                                                s2c::CONTAINER_SET_DATA,
-                                                &encode_container_set_data(
-                                                    snap.container_id,
-                                                    prop_id,
-                                                    val,
-                                                ),
-                                            )
-                                            .await?;
-                                        }
                                     }
-                                    conn.send_packet(
-                                        s2c::BLOCK_CHANGED_ACK,
-                                        &encode_block_changed_ack(use_pkt.sequence),
-                                    )
-                                    .await?;
-                                    continue;
-                                } else if !is_sneaking
-                                    && matches!(clicked_bare, "obsidian" | "bedrock")
-                                    && state.world.is_end()
-                                    && state
-                                        .world
-                                        .mutate_player(entity_id, |p| p.inventory.main[held_slot].item_id)
-                                        == Some(item_id::END_CRYSTAL)
-                                {
-                                    let cpos = [
-                                        use_pkt.pos.0 as f64 + 0.5,
-                                        use_pkt.pos.1 as f64 + 1.0,
-                                        use_pkt.pos.2 as f64 + 0.5,
-                                    ];
-                                    let ceid = state.next_entity_id.fetch_add(1, Ordering::Relaxed);
-                                    if let Some(c) = state.world.spawn_end_crystal(ceid, cpos) {
-                                        state.world.broadcast_all(
-                                            s2c::ADD_ENTITY,
-                                            encode_add_entity(
-                                                c.entity_id,
-                                                c.uuid,
-                                                server_entity::EndCrystal::PROTOCOL_ENTITY_TYPE,
-                                                c.position,
-                                                0.0,
-                                                0.0,
-                                            ),
-                                        );
-                                        if game_mode != GameMode::Creative
-                                            && let Some(slot_after) =
-                                                state.world.mutate_player(entity_id, |p| {
-                                                    p.inventory
-                                                        .consume_slot(held_slot, 1)
-                                                        .unwrap_or(ItemStack::EMPTY)
-                                                })
-                                        {
-                                            conn.send_packet(
-                                                s2c::SET_PLAYER_INVENTORY,
-                                                &encode_set_player_inventory_slot_full(
-                                                    held_slot,
-                                                    to_wire_item(&slot_after),
-                                                ),
-                                            )
-                                            .await?;
-                                        }
-                                    }
-                                    conn.send_packet(
-                                        s2c::BLOCK_CHANGED_ACK,
-                                        &encode_block_changed_ack(use_pkt.sequence),
-                                    )
-                                    .await?;
-                                    continue;
-                                } else if !is_sneaking
-                                    && server_world::portal::is_end_portal_frame(clicked_state)
-                                {
-                                    let held_now = state
-                                        .world
-                                        .mutate_player(entity_id, |p| p.inventory.main[held_slot])
-                                        .unwrap_or(ItemStack::EMPTY);
-                                    if held_now.item_id == item_id::ENDER_EYE
-                                        && server_world::portal::end_portal_frame_has_eye(clicked_state)
-                                            == Some(false)
-                                    {
-                                        let filled = server_world::portal::with_end_portal_frame_eye(
-                                            clicked_state,
-                                            true,
-                                        );
-                                        if state.world.set_block(
-                                            use_pkt.pos.0,
-                                            use_pkt.pos.1,
-                                            use_pkt.pos.2,
-                                            filled,
-                                        ) {
-                                            state.world.broadcast_all(
-                                                s2c::BLOCK_UPDATE,
-                                                encode_block_update(
-                                                    use_pkt.pos.0,
-                                                    use_pkt.pos.1,
-                                                    use_pkt.pos.2,
-                                                    filled,
-                                                ),
-                                            );
-                                            if let Some(interior) =
-                                                server_world::portal::find_end_portal_interior(
-                                                    [use_pkt.pos.0, use_pkt.pos.1, use_pkt.pos.2],
-                                                    |x, y, z| state.world.get_block(x, y, z),
-                                                )
-                                            {
-                                                let end_portal_st =
-                                                    generated_blocks::default_state_by_name(
-                                                        "minecraft:end_portal",
-                                                    )
-                                                    .unwrap_or(0);
-                                                for [px, py, pz] in interior {
-                                                    state.world.set_block(px, py, pz, end_portal_st);
-                                                    state.world.broadcast_all(
+                                    c2s::CLIENT_COMMAND => {
+                                        let mut r = PacketReader::new(&payload);
+                                        if decode_client_command(&mut r)? == CLIENT_CMD_PERFORM_RESPAWN {
+                                            let is_dead = state
+                                                .world
+                                                .mutate_player(entity_id, |p| p.vitals.is_dead())
+                                                .unwrap_or(false);
+                                            if !can_perform_respawn(is_dead) {
+                                                continue;
+                                            }
+                                            // Check Nether Respawn Anchor first.
+                                            let saved_anchor = state
+                                                .world
+                                                .mutate_player(entity_id, |p| p.anchor_spawn)
+                                                .flatten();
+                                            let mut anchor_dest = None;
+                                            if let Some([ax, ay, az]) = saved_anchor {
+                                                let anchor_st = state.server.nether.get_block(ax, ay, az);
+                                                if let Some(ch) = server_world::portal::respawn_anchor_charges(anchor_st)
+                                                    && ch > 0
+                                                {
+                                                    let next_st = server_world::portal::with_respawn_anchor_charges(ch - 1);
+                                                    state.server.nether.set_block(ax, ay, az, next_st);
+                                                    let anchor_cpos = ChunkPos {
+                                                        x: ax.div_euclid(16),
+                                                        z: az.div_euclid(16),
+                                                    };
+                                                    state.server.nether.broadcast_chunk(
+                                                        anchor_cpos,
                                                         s2c::BLOCK_UPDATE,
-                                                        encode_block_update(px, py, pz, end_portal_st),
+                                                        encode_block_update(ax, ay, az, next_st),
                                                     );
+                                                    if let Some(cpkt) = state.server.nether.reencode_chunk_packet(anchor_cpos) {
+                                                        state.server.nether.broadcast_chunk(anchor_cpos, s2c::LEVEL_CHUNK_WITH_LIGHT, cpkt);
+                                                    }
+                                                    anchor_dest = Some([ax as f64 + 0.5, ay as f64 + 1.0, az as f64 + 0.5]);
+                                                } else {
+                                                    state.world.mutate_player(entity_id, |p| {
+                                                        p.anchor_spawn = None;
+                                                    });
                                                 }
+                                            }
+                                            if let Some(dest) = anchor_dest {
+                                                self_player = guard.leave_world().context("missing respawn traveler")?;
+                                                let old_tab: Vec<_> = state.world.snapshot_players().iter().map(|p| p.uuid).collect();
+                                                if !old_tab.is_empty() {
+                                                    conn.send_packet(s2c::PLAYER_INFO_REMOVE, &encode_player_info_remove(&old_tab)).await?;
+                                                }
+                                                beds.insert(state.name, self_player.bed_spawn);
+                                                self_player.bed_spawn = beds.remove(NETHER).flatten();
+                                                self_player.position = dest;
+                                                self_player.vitals.respawn_reset(dest[1]);
+                                                let _ = self_player.effects.clear();
+                                                self_player.portal_ticks = 0;
+                                                self_player.portal_cooldown = 40;
+                                                arrival_pos = dest;
+                                                destination = NETHER;
+                                                continue 'visit;
+                                            }
+                                            let (target_spawn, vitals, cleared_fx) = state
+                                                .world
+                                                .mutate_player(entity_id, |p| {
+                                                    p.stats.deaths += 1;
+                                                    if state.props.hardcore {
+                                                        p.game_mode = GameMode::Spectator;
+                                                    }
+                                                    let dest = p.bed_spawn.unwrap_or(spawn_pos);
+                                                    p.position = dest;
+                                                    p.vitals.respawn_reset(dest[1]);
+                                                    let cleared = p.effects.clear();
+                                                    (dest, p.vitals, cleared)
+                                                })
+                                                .unwrap_or_else(|| {
+                                                    (spawn_pos, PlayerVitals::new_full(spawn_pos[1]), Vec::new())
+                                                });
+                                            if state.props.hardcore {
+                                                game_mode = GameMode::Spectator;
                                                 send_chat(
                                                     conn,
-                                                    "[End Portal] All 12 eyes placed — The End portal is open!",
+                                                    "[Hardcore] You died! Switching to Spectator Mode.",
                                                 )
                                                 .await?;
                                             }
-                                            if game_mode != GameMode::Creative
-                                                && let Some(slot_after) =
-                                                    state.world.mutate_player(entity_id, |p| {
+                                            player_pos = target_spawn;
+                                            player_yaw = 0.0;
+                                            player_pitch = 0.0;
+                                            for eid in cleared_fx {
+                                                conn.send_packet(
+                                                    s2c::REMOVE_MOB_EFFECT,
+                                                    &encode_remove_mob_effect(entity_id, eid),
+                                                )
+                                                .await?;
+                                            }
+                                            conn.send_packet(
+                                                s2c::RESPAWN,
+                                                &encode_respawn(&PlayerSpawnInfo { game_mode, ..spawn_info }, 0),
+                                            )
+                                            .await?;
+                                            conn.send_packet(
+                                                s2c::SET_HEALTH,
+                                                &encode_set_health(vitals.health, vitals.food, vitals.saturation),
+                                            )
+                                            .await?;
+                                            next_tp_id += 1;
+                                            conn.send_packet(
+                                                s2c::PLAYER_POSITION,
+                                                &encode_player_position(next_tp_id, target_spawn, 0.0, 0.0),
+                                            )
+                                            .await?;
+                                            state.world.broadcast_others(
+                                                entity_id,
+                                                s2c::TELEPORT_ENTITY,
+                                                encode_teleport_entity(entity_id, target_spawn, 0.0, 0.0, true),
+                                            );
+                                        }
+                                    }
+                                    c2s::COMMAND_SUGGESTION => {
+                                        let mut r = PacketReader::new(&payload);
+                                        let (tx_id, input) = decode_command_suggestion(&mut r)?;
+                                        let is_op = state.acl.is_op(username)
+                                            || (!state.props.online_mode && !state.acl.has_any_ops());
+                                        let online = state.world.online_usernames();
+                                        let (start, length, matches) =
+                                            complete_command_input(&input, is_op, &online);
+                                        conn.send_packet(
+                                            s2c::COMMAND_SUGGESTIONS,
+                                            &encode_command_suggestions(tx_id, start, length, &matches),
+                                        )
+                                        .await?;
+                                    }
+                                    c2s::MOVE_PLAYER_ROT => {
+                                        let mut r = PacketReader::new(&payload);
+                                        let new_yaw = r.read_f32()?;
+                                        let new_pitch = r.read_f32()?;
+                                        let flags = r.read_u8()?;
+                                        if !is_valid_rot(new_yaw, new_pitch) {
+                                            warn!(%username, yaw = new_yaw, pitch = new_pitch, "rejecting invalid MOVE_PLAYER_ROT");
+                                            continue;
+                                        }
+                                        player_yaw = new_yaw;
+                                        player_pitch = new_pitch;
+                                        state.world.update_player_transform(entity_id, player_pos, player_yaw, player_pitch);
+                                        state.world.broadcast_others(
+                                            entity_id,
+                                            s2c::TELEPORT_ENTITY,
+                                            encode_teleport_entity(entity_id, player_pos, player_yaw, player_pitch, (flags & 1) != 0),
+                                        );
+                                    }
+                                    c2s::SET_CARRIED_ITEM => {
+                                        let mut r = PacketReader::new(&payload);
+                                        let slot = usize::from(r.read_u16()?);
+                                        if slot < HOTBAR_BLOCKS.len() {
+                                            held_slot = slot;
+                                            state.world.mutate_player(entity_id, |p| {
+                                                p.inventory.selected_hotbar = slot;
+                                            });
+                                        }
+                                    }
+                                    c2s::PUNCH => {
+                                        let mut r = PacketReader::new(&payload);
+                                        let hand = r.read_varint().unwrap_or(0);
+                                        let anim = if hand == 0 { 0u8 } else { 3u8 };
+                                        state
+                                            .world
+                                            .broadcast_others(entity_id, s2c::ANIMATE, encode_animate(entity_id, anim));
+                                    }
+                                    c2s::USE_ITEM => {
+                                        let mut r = PacketReader::new(&payload);
+                                        let (hand, seq, y_rot, x_rot) = decode_use_item_rot(&mut r)?;
+                                        if hand == 0 {
+                                            let held_now = state
+                                                .world
+                                                .mutate_player(entity_id, |p| p.inventory.main[held_slot])
+                                                .unwrap_or(ItemStack::EMPTY);
+
+                                            if held_now.item_id == item_id::BUCKET
+                                                || held_now.item_id == item_id::WATER_BUCKET
+                                                || held_now.item_id == item_id::LAVA_BUCKET
+                                            {
+                                                let yaw_r = f64::from(y_rot).to_radians();
+                                                let pitch_r = f64::from(x_rot).to_radians();
+                                                let look_dir = [
+                                                    -yaw_r.sin() * pitch_r.cos(),
+                                                    -pitch_r.sin(),
+                                                    yaw_r.cos() * pitch_r.cos(),
+                                                ];
+                                                let is_sneaking = state
+                                                    .world
+                                                    .mutate_player(entity_id, |p| p.sneaking)
+                                                    .unwrap_or(false);
+                                                let eye_h = if is_sneaking { 1.27 } else { 1.62 };
+                                                let eye = [player_pos[0], player_pos[1] + eye_h, player_pos[2]];
+                                                if let Some((hit_pos, adj_pos)) =
+                                                    server_world::fluids::raycast_fluid_or_block(
+                                                        eye,
+                                                        look_dir,
+                                                        5.0,
+                                                        &|qx, qy, qz| state.world.get_block(qx, qy, qz),
+                                                    )
+                                                {
+                                                    apply_bucket_interaction(
+                                                        conn,
+                                                        state,
+                                                        entity_id,
+                                                        username,
+                                                        uuid,
+                                                        game_mode,
+                                                        held_slot,
+                                                        held_now,
+                                                        hit_pos,
+                                                        adj_pos,
+                                                        is_sneaking,
+                                                    )
+                                                    .await?;
+                                                }
+                                            } else if held_now.item_id == item_id::POTION {
+                                                let pid = held_now.potion_id_opt().unwrap_or(0);
+                                                let applied = state.world.apply_potion_to_player(entity_id, pid, 1.0);
+                                                for (eff_id, amp, dur) in applied.effects {
+                                                    conn.send_packet(
+                                                        s2c::UPDATE_MOB_EFFECT,
+                                                        &encode_update_mob_effect(entity_id, eff_id, amp, dur),
+                                                    )
+                                                    .await?;
+                                                }
+                                                if let Some(vitals) = applied.vitals_changed {
+                                                    conn.send_packet(
+                                                        s2c::SET_HEALTH,
+                                                        &encode_set_health(
+                                                            vitals.health,
+                                                            vitals.food,
+                                                            vitals.saturation,
+                                                        ),
+                                                    )
+                                                    .await?;
+                                                }
+                                                if game_mode != GameMode::Creative
+                                                    && let Some(slot_after) = state.world.mutate_player(entity_id, |p| {
+                                                        p.inventory.main[held_slot] =
+                                                            ItemStack::new(item_id::GLASS_BOTTLE, 1);
+                                                        p.inventory.main[held_slot]
+                                                    })
+                                                {
+                                                    conn.send_packet(
+                                                        s2c::SET_PLAYER_INVENTORY,
+                                                        &encode_set_player_inventory_slot_full(
+                                                            held_slot,
+                                                            to_wire_item(&slot_after),
+                                                        ),
+                                                    )
+                                                    .await?;
+                                                }
+                                                crate::sounds::broadcast_drink_sound(state.world, entity_id);
+                                            } else if held_now.item_id == item_id::SPLASH_POTION
+                                                || held_now.item_id == item_id::LINGERING_POTION
+                                            {
+                                                let is_lingering = held_now.item_id == item_id::LINGERING_POTION;
+                                                let pid = held_now.potion_id_opt().unwrap_or(0);
+                                                let proj_id = state.next_entity_id.fetch_add(1, Ordering::Relaxed);
+                                                let eye = [player_pos[0], player_pos[1] + 1.62, player_pos[2]];
+                                                let proj = state.world.spawn_thrown_potion(
+                                                    proj_id,
+                                                    entity_id,
+                                                    eye,
+                                                    y_rot,
+                                                    x_rot,
+                                                    is_lingering,
+                                                    pid,
+                                                );
+                                                state.world.broadcast_chunk(
+            chunk_of_pos(proj.position),
+            s2c::ADD_ENTITY,
+            encode_add_entity(
+            proj.entity_id,
+                                                        proj.uuid,
+                                                        proj.protocol_entity_type(),
+                                                        proj.position,
+                                                        y_rot,
+                                                        x_rot,
+                                                    ),
+                                                );
+                                                state.world.broadcast_chunk(
+            chunk_of_pos(proj.position),
+            s2c::SET_ENTITY_DATA,
+            encode_thrown_potion_metadata(
+            proj.entity_id,
+                                                        held_now.item_id,
+                                                        pid,
+                                                    ),
+                                                );
+                                                crate::sounds::broadcast_potion_throw_sound(
+                                                    state.world,
+                                                    player_pos,
+                                                    is_lingering,
+                                                );
+                                                if game_mode != GameMode::Creative
+                                                    && let Some(slot_after) = state.world.mutate_player(entity_id, |p| {
+                                                        p.inventory.consume_slot(held_slot, 1)
+                                                            .unwrap_or(ItemStack::EMPTY)
+                                                    })
+                                                {
+                                                    conn.send_packet(
+                                                        s2c::SET_PLAYER_INVENTORY,
+                                                        &encode_set_player_inventory_slot_full(
+                                                            held_slot,
+                                                            to_wire_item(&slot_after),
+                                                        ),
+                                                    )
+                                                    .await?;
+                                                }
+                                            } else if held_now.item_id == item_id::WIND_CHARGE {
+                                                let wc_eid = state.next_entity_id.fetch_add(1, Ordering::Relaxed);
+                                                let eye = [player_pos[0], player_pos[1] + 1.5, player_pos[2]];
+                                                let wc = state.world.spawn_wind_charge(
+                                                    wc_eid, entity_id, eye, y_rot, x_rot, false,
+                                                );
+                                                state.world.broadcast_chunk(
+            chunk_of_pos(wc.position),
+            s2c::ADD_ENTITY,
+            encode_add_entity(
+            wc.entity_id,
+                                                        wc.uuid,
+                                                        wc.protocol_entity_type(),
+                                                        wc.position,
+                                                        y_rot,
+                                                        x_rot,
+                                                    ),
+                                                );
+                                                crate::sounds::broadcast_pos_sound(
+                                                    state.world,
+                                                    solara_data::generated_sounds::id::ENTITY_WIND_CHARGE_THROW,
+                                                    server_protocol::survival::SoundSource::Players,
+                                                    eye,
+                                                    0.8,
+                                                    1.0,
+                                                );
+                                                if game_mode != GameMode::Creative
+                                                    && let Some(slot_after) =
+                                                        state.world.mutate_player(entity_id, |p| {
+                                                            p.inventory
+                                                                .consume_slot(held_slot, 1)
+                                                                .unwrap_or(ItemStack::EMPTY)
+                                                        })
+                                                {
+                                                    conn.send_packet(
+                                                        s2c::SET_PLAYER_INVENTORY,
+                                                        &encode_set_player_inventory_slot_full(
+                                                            held_slot,
+                                                            to_wire_item(&slot_after),
+                                                        ),
+                                                    )
+                                                    .await?;
+                                                }
+                                            } else if held_now.item_id == item_id::OMINOUS_BOTTLE {
+                                                let _ = state.world.mutate_player(entity_id, |p| {
+                                                    p.effects.apply(
+                                                        solara_data::generated_effects::id::TRIAL_OMEN,
+                                                        0,
+                                                        18_000,
+                                                    );
+                                                });
+                                                crate::sounds::broadcast_pos_sound(
+                                                    state.world,
+                                                    solara_data::generated_sounds::id::ITEM_OMINOUS_BOTTLE_DISPOSE,
+                                                    server_protocol::survival::SoundSource::Players,
+                                                    player_pos,
+                                                    1.0,
+                                                    1.0,
+                                                );
+                                                if game_mode != GameMode::Creative
+                                                    && let Some(slot_after) =
+                                                        state.world.mutate_player(entity_id, |p| {
+                                                            p.inventory
+                                                                .consume_slot(held_slot, 1)
+                                                                .unwrap_or(ItemStack::EMPTY)
+                                                        })
+                                                {
+                                                    conn.send_packet(
+                                                        s2c::SET_PLAYER_INVENTORY,
+                                                        &encode_set_player_inventory_slot_full(
+                                                            held_slot,
+                                                            to_wire_item(&slot_after),
+                                                        ),
+                                                    )
+                                                    .await?;
+                                                }
+                                            } else if held_now.item_id == item_id::ENDER_PEARL {
+                                                let pearl_eid = state.next_entity_id.fetch_add(1, Ordering::Relaxed);
+                                                let eye = [player_pos[0], player_pos[1] + 1.5, player_pos[2]];
+                                                let pearl = state
+                                                    .world
+                                                    .spawn_ender_pearl(pearl_eid, entity_id, eye, y_rot, x_rot);
+                                                state.world.broadcast_chunk(
+            chunk_of_pos(pearl.position),
+            s2c::ADD_ENTITY,
+            encode_add_entity(
+            pearl.entity_id,
+                                                        pearl.uuid,
+                                                        server_projectile::WorldEnderPearl::PROTOCOL_ENTITY_TYPE,
+                                                        pearl.position,
+                                                        y_rot,
+                                                        x_rot,
+                                                    ),
+                                                );
+                                                if game_mode != GameMode::Creative
+                                                    && let Some(slot_after) = state.world.mutate_player(entity_id, |p| {
                                                         p.inventory
                                                             .consume_slot(held_slot, 1)
                                                             .unwrap_or(ItemStack::EMPTY)
                                                     })
-                                            {
-                                                conn.send_packet(
-                                                    s2c::SET_PLAYER_INVENTORY,
-                                                    &encode_set_player_inventory_slot_full(
-                                                        held_slot,
-                                                        to_wire_item(&slot_after),
-                                                    ),
-                                                )
-                                                .await?;
-                                            }
-                                        }
-                                    }
-                                    conn.send_packet(
-                                        s2c::BLOCK_CHANGED_ACK,
-                                        &encode_block_changed_ack(use_pkt.sequence),
-                                    )
-                                    .await?;
-                                    continue;
-                                } else if !is_sneaking && server_world::portal::is_respawn_anchor(clicked_state) {
-                                    let charges = server_world::portal::respawn_anchor_charges(clicked_state).unwrap_or(0);
-                                    let held_now = state
-                                        .world
-                                        .mutate_player(entity_id, |p| p.inventory.main[held_slot])
-                                        .unwrap_or(ItemStack::EMPTY);
-                                    let glowstone_id = item_id::GLOWSTONE;
-                                    if held_now.item_id == glowstone_id && charges < 4 {
-                                        let next_st = server_world::portal::with_respawn_anchor_charges(charges + 1);
-                                        if state.world.set_block(use_pkt.pos.0, use_pkt.pos.1, use_pkt.pos.2, next_st) {
-                                            state.world.broadcast_all(
-                                                s2c::BLOCK_UPDATE,
-                                                encode_block_update(use_pkt.pos.0, use_pkt.pos.1, use_pkt.pos.2, next_st),
-                                            );
-                                            if let Some(cpkt) = state.world.reencode_chunk_packet(ChunkPos {
-                                                x: use_pkt.pos.0.div_euclid(16),
-                                                z: use_pkt.pos.2.div_euclid(16),
-                                            }) {
-                                                state.world.broadcast_all(s2c::LEVEL_CHUNK_WITH_LIGHT, cpkt);
-                                            }
-                                            if game_mode == GameMode::Survival
-                                                && let Some(inv_after) = state.world.mutate_player(entity_id, |p| {
-                                                    let _ = p.inventory.consume_slot(held_slot, 1);
-                                                    p.inventory.clone()
-                                                })
-                                            {
-                                                sync_player_inventory(conn, &inv_after).await?;
-                                            }
-                                            send_chat(conn, &format!("[Respawn Anchor] Charged ({}/4).", charges + 1)).await?;
-                                        }
-                                    } else if charges > 0 {
-                                        if state.world.is_nether() {
-                                            state.world.mutate_player(entity_id, |p| {
-                                                p.anchor_spawn = Some([use_pkt.pos.0, use_pkt.pos.1, use_pkt.pos.2]);
-                                            });
-                                            send_chat(conn, "[Respawn Anchor] Nether respawn point set!").await?;
-                                        } else {
-                                            // Overworld/Annex explosion parity!
-                                            trigger_dimension_block_explosion(conn, state, entity_id, username, use_pkt.pos, "Respawn Anchor").await?;
-                                        }
-                                    } else {
-                                        send_chat(conn, "[Respawn Anchor] Right-click with Glowstone to charge.").await?;
-                                    }
-                                    conn.send_packet(
-                                        s2c::BLOCK_CHANGED_ACK,
-                                        &encode_block_changed_ack(use_pkt.sequence),
-                                    )
-                                    .await?;
-                                    continue;
-                                } else if !is_sneaking && server_world::placement::is_bed_name(clicked_bare)
-                                {
-                                    if state.world.is_nether() || state.world.is_end() {
-                                        trigger_dimension_block_explosion(conn, state, entity_id, username, use_pkt.pos, "Bed").await?;
-                                        conn.send_packet(
-                                            s2c::BLOCK_CHANGED_ACK,
-                                            &encode_block_changed_ack(use_pkt.sequence),
-                                        )
-                                        .await?;
-                                        continue;
-                                    }
-                                    let bed_pos = [
-                                        use_pkt.pos.0 as f64 + 0.5,
-                                        use_pkt.pos.1 as f64 + 1.0,
-                                        use_pkt.pos.2 as f64 + 0.5,
-                                    ];
-                                    state.world.mutate_player(entity_id, |p| {
-                                        p.bed_spawn = Some(bed_pos);
-                                    });
-                                    let (_, cur_day) = state.world.clock_snapshot();
-                                    if cur_day >= 12_500 {
-                                        let (gt, dt) = state.world.set_day_time(1_000);
-                                        state.world.set_raining(false);
-                                        state.world.broadcast_all(
-                                            s2c::SET_TIME,
-                                            encode_set_time_26_3(gt, dt, 1.0),
-                                        );
-                                        state
-                                            .world
-                                            .broadcast_all(s2c::GAME_EVENT, encode_game_event(2, 0.0));
-                                        send_chat(
-                                            conn,
-                                            "[Bed] Respawn point set & slept through the night until morning!",
-                                        )
-                                        .await?;
-                                    } else {
-                                        send_chat(conn, "[Bed] Respawn point set!").await?;
-                                    }
-                                    conn.send_packet(
-                                        s2c::BLOCK_CHANGED_ACK,
-                                        &encode_block_changed_ack(use_pkt.sequence),
-                                    )
-                                    .await?;
-                                    continue;
-                                } else if !is_sneaking
-                                    && let Some((nst, inst, note)) = state
-                                        .world
-                                        .tune_and_play_note_block(use_pkt.pos, clicked_state)
-                                {
-                                    state.world.broadcast_all(
-                                        s2c::BLOCK_UPDATE,
-                                        encode_block_update(
-                                            use_pkt.pos.0,
-                                            use_pkt.pos.1,
-                                            use_pkt.pos.2,
-                                            nst,
-                                        ),
-                                    );
-                                    crate::sounds::broadcast_note_block_sound(
-                                        state.world,
-                                        inst,
-                                        note,
-                                        use_pkt.pos,
-                                    );
-                                    conn.send_packet(
-                                        s2c::BLOCK_CHANGED_ACK,
-                                        &encode_block_changed_ack(use_pkt.sequence),
-                                    )
-                                    .await?;
-                                    continue;
-                                } else if !is_sneaking
-                                    && server_world::automation::is_jukebox(clicked_state)
-                                    && let Some((jst, inserted_disc, ejected_disc)) = {
-                                        let held_id = state
-                                            .world
-                                            .mutate_player(entity_id, |p| p.inventory.main[held_slot].item_id)
-                                            .unwrap_or(0);
-                                        state.world.interact_jukebox(use_pkt.pos, clicked_state, held_id)
-                                    }
-                                {
-                                    state.world.broadcast_all(
-                                        s2c::BLOCK_UPDATE,
-                                        encode_block_update(
-                                            use_pkt.pos.0,
-                                            use_pkt.pos.1,
-                                            use_pkt.pos.2,
-                                            jst,
-                                        ),
-                                    );
-                                    if let Some(disc_id) = inserted_disc {
-                                        if game_mode == GameMode::Survival
-                                            && let Some(inv_after) =
-                                                state.world.mutate_player(entity_id, |p| {
-                                                    let _ = p.inventory.consume_slot(held_slot, 1);
-                                                    p.inventory.clone()
-                                                })
-                                        {
-                                            sync_player_inventory(conn, &inv_after).await?;
-                                        }
-                                        crate::sounds::broadcast_music_disc_sound(
-                                            state.world,
-                                            disc_id,
-                                            use_pkt.pos,
-                                        );
-                                    }
-                                    if let Some(disc_stack) = ejected_disc {
-                                        let drop_eid =
-                                            state.next_entity_id.fetch_add(1, Ordering::Relaxed);
-                                        let drop = state.world.spawn_item_drop(
-                                            drop_eid,
-                                            disc_stack.item_id,
-                                            disc_stack.count,
-                                            [
-                                                use_pkt.pos.0 as f64 + 0.5,
-                                                use_pkt.pos.1 as f64 + 1.1,
-                                                use_pkt.pos.2 as f64 + 0.5,
-                                            ],
-                                        );
-                                        state.world.broadcast_all(
-                                            s2c::ADD_ENTITY,
-                                            encode_add_entity(
-                                                drop.entity_id,
-                                                drop.uuid,
-                                                server_entity::WorldItemDrop::PROTOCOL_ENTITY_TYPE,
-                                                drop.position,
-                                                0.0,
-                                                0.0,
-                                            ),
-                                        );
-                                    }
-                                    for (wpos, wst) in
-                                        state.world.notify_redstone_update(use_pkt.pos)
-                                    {
-                                        state.world.broadcast_all(
-                                            s2c::BLOCK_UPDATE,
-                                            encode_block_update(wpos.0, wpos.1, wpos.2, wst),
-                                        );
-                                    }
-                                    conn.send_packet(
-                                        s2c::BLOCK_CHANGED_ACK,
-                                        &encode_block_changed_ack(use_pkt.sequence),
-                                    )
-                                    .await?;
-                                    continue;
-                                } else if !is_sneaking
-                                    && generated_blocks::block_by_state_id(clicked_state)
-                                        .is_some_and(|b| b.name == "minecraft:vault")
-                                {
-                                    let held_id = state
-                                        .world
-                                        .mutate_player(entity_id, |p| {
-                                            p.inventory.main[held_slot].item_id
-                                        })
-                                        .unwrap_or(0);
-                                    if let Some(unlocked) = state
-                                        .world
-                                        .try_unlock_vault(use_pkt.pos, clicked_state, uuid, held_id)
-                                    {
-                                        let (vst, ominous, loot) =
-                                            (unlocked.new_state, unlocked.ominous, unlocked.loot);
-                                        state.world.broadcast_all(
-                                            s2c::BLOCK_UPDATE,
-                                            encode_block_update(
-                                                use_pkt.pos.0,
-                                                use_pkt.pos.1,
-                                                use_pkt.pos.2,
-                                                vst,
-                                            ),
-                                        );
-                                        crate::sounds::broadcast_pos_sound(
-                                            state.world,
-                                            solara_data::generated_sounds::id::BLOCK_VAULT_EJECT_ITEM,
-                                            server_protocol::survival::SoundSource::Blocks,
-                                            [
-                                                use_pkt.pos.0 as f64 + 0.5,
-                                                use_pkt.pos.1 as f64 + 0.5,
-                                                use_pkt.pos.2 as f64 + 0.5,
-                                            ],
-                                            1.0,
-                                            1.0,
-                                        );
-                                        for (item_id_val, cnt) in loot {
-                                            let drop_eid = state
-                                                .next_entity_id
-                                                .fetch_add(1, Ordering::Relaxed);
-                                            let drop = state.world.spawn_item_drop(
-                                                drop_eid,
-                                                item_id_val,
-                                                cnt,
-                                                [
-                                                    use_pkt.pos.0 as f64 + 0.5,
-                                                    use_pkt.pos.1 as f64 + 1.15,
-                                                    use_pkt.pos.2 as f64 + 0.5,
-                                                ],
-                                            );
-                                            state.world.broadcast_all(
-                                                s2c::ADD_ENTITY,
-                                                encode_add_entity(
-                                                    drop.entity_id,
-                                                    drop.uuid,
-                                                    WorldItemDrop::PROTOCOL_ENTITY_TYPE,
-                                                    drop.position,
-                                                    0.0,
-                                                    0.0,
-                                                ),
-                                            );
-                                        }
-                                        let adv = if ominous {
-                                            "minecraft:adventure/revaulting"
-                                        } else {
-                                            "minecraft:adventure/under_lock_and_key"
-                                        };
-                                        let _ = state.world.mutate_player(entity_id, |p| {
-                                            p.advancements.grant(adv)
-                                        });
-                                        if game_mode == GameMode::Survival
-                                            && let Some(inv_after) =
-                                                state.world.mutate_player(entity_id, |p| {
-                                                    let _ =
-                                                        p.inventory.consume_slot(held_slot, 1);
-                                                    p.inventory.clone()
-                                                })
-                                        {
-                                            sync_player_inventory(conn, &inv_after).await?;
-                                        }
-                                    }
-                                    conn.send_packet(
-                                        s2c::BLOCK_CHANGED_ACK,
-                                        &encode_block_changed_ack(use_pkt.sequence),
-                                    )
-                                    .await?;
-                                    continue;
-                                } else if !is_sneaking
-                                    && let Some(rs_edits) = state
-                                        .world
-                                        .toggle_redstone_block(use_pkt.pos, clicked_state)
-                                {
-                                    let powered = rs_edits.first().is_some_and(|&(_, st)| {
-                                        server_world::redstone::is_powered_prop(st)
-                                    });
-                                    crate::sounds::broadcast_redstone_click_sound(
-                                        state.world,
-                                        clicked_bare,
-                                        powered,
-                                        use_pkt.pos,
-                                    );
-                                    for (epos, est) in rs_edits {
-                                        state.world.broadcast_all(
-                                            s2c::BLOCK_UPDATE,
-                                            encode_block_update(epos.0, epos.1, epos.2, est),
-                                        );
-                                    }
-                                    conn.send_packet(
-                                        s2c::BLOCK_CHANGED_ACK,
-                                        &encode_block_changed_ack(use_pkt.sequence),
-                                    )
-                                    .await?;
-                                    continue;
-                                } else if !is_sneaking
-                                    && let Some(toggle_edits) =
-                                        server_world::placement::toggle_interactive_block(
-                                            use_pkt.pos,
-                                            clicked_state,
-                                            &|qx, qy, qz| state.world.get_block(qx, qy, qz),
-                                        )
-                                {
-                                    let mut door_sound_sent = false;
-                                    for (epos, est) in toggle_edits {
-                                        if state.world.set_block(epos.0, epos.1, epos.2, est) {
-                                            if !door_sound_sent {
-                                                door_sound_sent = true;
-                                                crate::sounds::broadcast_door_toggle_sound(
-                                                    state.world,
-                                                    clicked_bare,
-                                                    est,
-                                                    epos,
-                                                );
-                                            }
-                                            state.world.broadcast_all(
-                                                s2c::BLOCK_UPDATE,
-                                                encode_block_update(epos.0, epos.1, epos.2, est),
-                                            );
-                                        }
-                                    }
-                                    conn.send_packet(
-                                        s2c::BLOCK_CHANGED_ACK,
-                                        &encode_block_changed_ack(use_pkt.sequence),
-                                    )
-                                    .await?;
-                                    continue;
-                                }
-
-                                let held_stack = state
-                                    .world
-                                    .mutate_player(entity_id, |p| p.inventory.main[held_slot])
-                                    .unwrap_or(ItemStack::EMPTY);
-
-                                if matches!(
-                                    held_stack.item_id,
-                                    item_id::BUCKET | item_id::WATER_BUCKET | item_id::LAVA_BUCKET
-                                ) {
-                                    let off = server_world::placement::face_offset(use_pkt.direction);
-                                    let adj_pos = (
-                                        use_pkt.pos.0 + off.0,
-                                        use_pkt.pos.1 + off.1,
-                                        use_pkt.pos.2 + off.2,
-                                    );
-                                    apply_bucket_interaction(
-                                        conn,
-                                        state,
-                                        entity_id,
-                                        username,
-                                        uuid,
-                                        game_mode,
-                                        held_slot,
-                                        held_stack,
-                                        use_pkt.pos,
-                                        adj_pos,
-                                        is_sneaking,
-                                    )
-                                    .await?;
-                                    conn.send_packet(
-                                        s2c::BLOCK_CHANGED_ACK,
-                                        &encode_block_changed_ack(use_pkt.sequence),
-                                    )
-                                    .await?;
-                                    continue;
-                                } else if held_stack.item_id == item_id::ARMOR_STAND {
-                                    let off = server_world::placement::face_offset(use_pkt.direction);
-                                    let sp = [
-                                        (use_pkt.pos.0 + off.0) as f64 + 0.5,
-                                        (use_pkt.pos.1 + off.1) as f64,
-                                        (use_pkt.pos.2 + off.2) as f64 + 0.5,
-                                    ];
-                                    let stand = state.world.place_armor_stand(
-                                        sp,
-                                        player_yaw,
-                                        &state.next_entity_id,
-                                    );
-                                    state.world.broadcast_all(
-                                        s2c::ADD_ENTITY,
-                                        encode_add_entity(
-                                            stand.entity_id,
-                                            stand.uuid,
-                                            solara_data::generated_entities::id::ARMOR_STAND as i32,
-                                            stand.position,
-                                            stand.yaw_deg,
-                                            0.0,
-                                        ),
-                                    );
-                                    crate::sounds::broadcast_armor_stand_sound(
-                                        state.world,
-                                        0,
-                                        stand.position,
-                                    );
-                                    if game_mode == GameMode::Survival
-                                        && let Some(inv_after) =
-                                            state.world.mutate_player(entity_id, |p| {
-                                                let _ = p.inventory.consume_slot(held_slot, 1);
-                                                p.inventory.clone()
-                                            })
-                                    {
-                                        sync_player_inventory(conn, &inv_after).await?;
-                                    }
-                                    conn.send_packet(
-                                        s2c::BLOCK_CHANGED_ACK,
-                                        &encode_block_changed_ack(use_pkt.sequence),
-                                    )
-                                    .await?;
-                                    continue;
-                                } else if held_stack.item_id == item_id::GLASS_BOTTLE {
-                                    let off = server_world::placement::face_offset(use_pkt.direction);
-                                    let adj = (
-                                        use_pkt.pos.0 + off.0,
-                                        use_pkt.pos.1 + off.1,
-                                        use_pkt.pos.2 + off.2,
-                                    );
-                                    let hits_water = server_world::fluids::is_water_or_waterlogged(
-                                        state.world.get_block(use_pkt.pos.0, use_pkt.pos.1, use_pkt.pos.2),
-                                    ) || server_world::fluids::is_water_or_waterlogged(
-                                        state.world.get_block(adj.0, adj.1, adj.2),
-                                    );
-                                    if hits_water {
-                                        crate::sounds::broadcast_bottle_fill_sound(
-                                            state.world,
-                                            use_pkt.pos,
-                                        );
-                                        if let Some(inv_after) = state.world.mutate_player(entity_id, |p| {
-                                            let _ = p.inventory.consume_slot(held_slot, 1);
-                                            let water_bottle =
-                                                ItemStack::with_potion(item_id::POTION, 1, 0);
-                                            if p.inventory.main[held_slot].is_empty() {
-                                                p.inventory.main[held_slot] = water_bottle;
-                                            } else {
-                                                let _ = p.inventory.insert(water_bottle);
-                                            }
-                                            p.inventory.clone()
-                                        }) {
-                                            sync_player_inventory(conn, &inv_after).await?;
-                                        }
-                                        conn.send_packet(
-                                            s2c::BLOCK_CHANGED_ACK,
-                                            &encode_block_changed_ack(use_pkt.sequence),
-                                        )
-                                        .await?;
-                                        continue;
-                                    }
-                                } else if held_stack.item_id == item_id::FLINT_AND_STEEL {
-                                    if server_world::placement::bare_block_name(clicked_state) == "tnt"
-                                        && let Some(tnt) = state.world.prime_tnt(
-                                            use_pkt.pos,
-                                            server_world::physics_sim::DEFAULT_TNT_FUSE_TICKS,
-                                            &state.next_entity_id,
-                                        )
-                                    {
-                                        state.world.broadcast_all(
-                                            s2c::BLOCK_UPDATE,
-                                            encode_block_update(
-                                                use_pkt.pos.0,
-                                                use_pkt.pos.1,
-                                                use_pkt.pos.2,
-                                                generated_blocks::default_state::AIR,
-                                            ),
-                                        );
-                                        state.world.broadcast_all(
-                                            s2c::ADD_ENTITY,
-                                            encode_add_entity(
-                                                tnt.entity_id,
-                                                tnt.uuid,
-                                                solara_data::generated_entities::id::TNT as i32,
-                                                tnt.position,
-                                                0.0,
-                                                0.0,
-                                            ),
-                                        );
-                                        crate::sounds::broadcast_tnt_primed_sound(
-                                            state.world,
-                                            tnt.position,
-                                        );
-                                        if game_mode == GameMode::Survival
-                                            && let Some(Some((slot, st, _))) =
-                                                state.world.mutate_player(entity_id, |p| {
-                                                    p.inventory.damage_held_item(1)
-                                                })
-                                        {
-                                            conn.send_packet(
-                                                s2c::SET_PLAYER_INVENTORY,
-                                                &encode_set_player_inventory_slot_full(
-                                                    slot,
-                                                    to_wire_item(&st),
-                                                ),
-                                            )
-                                            .await?;
-                                        }
-                                        conn.send_packet(
-                                            s2c::BLOCK_CHANGED_ACK,
-                                            &encode_block_changed_ack(use_pkt.sequence),
-                                        )
-                                        .await?;
-                                        continue;
-                                    }
-                                    let off = server_world::placement::face_offset(use_pkt.direction);
-                                    let fire_pos = (
-                                        use_pkt.pos.0 + off.0,
-                                        use_pkt.pos.1 + off.1,
-                                        use_pkt.pos.2 + off.2,
-                                    );
-                                    if generated_blocks::is_air_state(
-                                        state.world.get_block(fire_pos.0, fire_pos.1, fire_pos.2),
-                                    ) && let Some((portal_axis, portal_cells)) =
-                                        server_world::portal::find_portal_frame_blocks(
-                                            [fire_pos.0, fire_pos.1, fire_pos.2],
-                                            |qx, qy, qz| state.world.get_block(qx, qy, qz),
-                                        )
-                                    {
-                                        let portal_st = server_world::portal::nether_portal_state(portal_axis);
-                                        let mut dirty_chunks = HashSet::new();
-                                        for [px, py, pz] in portal_cells {
-                                            if state.world.set_block(px, py, pz, portal_st) {
-                                                state.world.broadcast_all(
-                                                    s2c::BLOCK_UPDATE,
-                                                    encode_block_update(px, py, pz, portal_st),
-                                                );
-                                                dirty_chunks.insert(ChunkPos {
-                                                    x: px.div_euclid(16),
-                                                    z: pz.div_euclid(16),
-                                                });
-                                            }
-                                        }
-                                        for cpos in dirty_chunks {
-                                            if let Some(cpkt) = state.world.reencode_chunk_packet(cpos) {
-                                                state.world.broadcast_all(s2c::LEVEL_CHUNK_WITH_LIGHT, cpkt);
-                                            }
-                                        }
-                                        if game_mode == GameMode::Survival
-                                            && let Some(Some((slot, st, _))) =
-                                                state.world.mutate_player(entity_id, |p| {
-                                                    p.inventory.damage_held_item(1)
-                                                })
-                                        {
-                                            conn.send_packet(
-                                                s2c::SET_PLAYER_INVENTORY,
-                                                &encode_set_player_inventory_slot_full(
-                                                    slot,
-                                                    to_wire_item(&st),
-                                                ),
-                                            )
-                                            .await?;
-                                        }
-                                        send_chat(conn, "[Nether Portal] Portal ignited!").await?;
-                                    } else if generated_blocks::is_air_state(
-                                        state.world.get_block(fire_pos.0, fire_pos.1, fire_pos.2),
-                                    ) && let Some(fire_st) =
-                                        generated_blocks::default_state_by_name("fire")
-                                    {
-                                        let mut bev = BlockChangeEvent {
-                                            player_username: username.to_owned(),
-                                            player_uuid: uuid,
-                                            pos: fire_pos,
-                                            kind: BlockChangeKind::Place,
-                                            new_state_id: fire_st,
-                                            cancelled: false,
-                                        };
-                                        state.plugins.fire_block_change(&mut bev);
-                                        if !bev.cancelled
-                                            && state.world.set_block(
-                                                fire_pos.0,
-                                                fire_pos.1,
-                                                fire_pos.2,
-                                                fire_st,
-                                            )
-                                        {
-                                            state.world.broadcast_all(
-                                                s2c::BLOCK_UPDATE,
-                                                encode_block_update(
-                                                    fire_pos.0,
-                                                    fire_pos.1,
-                                                    fire_pos.2,
-                                                    fire_st,
-                                                ),
-                                            );
-                                            state.world.schedule_fluid_pos(
-                                                fire_pos,
-                                                server_world::fluids::FIRE_TICK_DELAY,
-                                            );
-                                            if let Some(cpkt) = state.world.reencode_chunk_packet(
-                                                ChunkPos {
-                                                    x: fire_pos.0.div_euclid(16),
-                                                    z: fire_pos.2.div_euclid(16),
-                                                },
-                                            ) {
-                                                state
-                                                    .world
-                                                    .broadcast_all(s2c::LEVEL_CHUNK_WITH_LIGHT, cpkt);
-                                            }
-                                            if game_mode == GameMode::Survival
-                                                && let Some(Some((slot, st, _))) =
-                                                    state.world.mutate_player(entity_id, |p| {
-                                                        p.inventory.damage_held_item(1)
-                                                    })
-                                            {
-                                                conn.send_packet(
-                                                    s2c::SET_PLAYER_INVENTORY,
-                                                    &encode_set_player_inventory_slot_full(
-                                                        slot,
-                                                        to_wire_item(&st),
-                                                    ),
-                                                )
-                                                .await?;
-                                            }
-                                        }
-                                    }
-                                    conn.send_packet(
-                                        s2c::BLOCK_CHANGED_ACK,
-                                        &encode_block_changed_ack(use_pkt.sequence),
-                                    )
-                                    .await?;
-                                    continue;
-                                }
-
-                                // Farming: Hoe Tilling (dirt / grass_block / dirt_path -> farmland)
-                                if held_stack.tool_category_and_tier().0 == ToolCategory::Hoe
-                                    && let Some(farmland_st) = server_world::farming::try_till_with_hoe(
-                                        use_pkt.pos,
-                                        |qx, qy, qz| state.world.get_block(qx, qy, qz),
-                                    )
-                                {
-                                    if state.world.set_block(
-                                        use_pkt.pos.0,
-                                        use_pkt.pos.1,
-                                        use_pkt.pos.2,
-                                        farmland_st,
-                                    ) {
-                                        crate::sounds::broadcast_hoe_till_sound(
-                                            state.world,
-                                            use_pkt.pos,
-                                        );
-                                        state.world.broadcast_all(
-                                            s2c::BLOCK_UPDATE,
-                                            encode_block_update(
-                                                use_pkt.pos.0,
-                                                use_pkt.pos.1,
-                                                use_pkt.pos.2,
-                                                farmland_st,
-                                            ),
-                                        );
-                                        if game_mode == GameMode::Survival {
-                                            let roll = (state.world.clock_snapshot().0 as u8)
-                                                .wrapping_add(use_pkt.pos.0 as u8);
-                                            if let Some(Some((slot, st, _))) =
-                                                state.world.mutate_player(entity_id, |p| {
-                                                    p.inventory.damage_held_item_with_roll(1, roll)
-                                                })
-                                            {
-                                                conn.send_packet(
-                                                    s2c::SET_PLAYER_INVENTORY,
-                                                    &encode_set_player_inventory_slot_full(
-                                                        slot,
-                                                        to_wire_item(&st),
-                                                    ),
-                                                )
-                                                .await?;
-                                            }
-                                        }
-                                    }
-                                    conn.send_packet(
-                                        s2c::BLOCK_CHANGED_ACK,
-                                        &encode_block_changed_ack(use_pkt.sequence),
-                                    )
-                                    .await?;
-                                    continue;
-                                }
-
-                                // Farming: Bone Meal crop growth acceleration
-                                if held_stack.item_id == item_id::BONE_MEAL {
-                                    let rng = (state.world.clock_snapshot().0 as u64)
-                                        ^ (use_pkt.pos.0 as u64).wrapping_mul(31)
-                                        ^ (use_pkt.pos.2 as u64).wrapping_mul(17);
-                                    if let Some(grown_st) =
-                                        server_world::farming::apply_bone_meal_to_crop(clicked_state, rng)
-                                    {
-                                        if state.world.set_block(
-                                            use_pkt.pos.0,
-                                            use_pkt.pos.1,
-                                            use_pkt.pos.2,
-                                            grown_st,
-                                        ) {
-                                            crate::sounds::broadcast_bone_meal_sound(
-                                                state.world,
-                                                use_pkt.pos,
-                                            );
-                                            state.world.broadcast_all(
-                                                s2c::BLOCK_UPDATE,
-                                                encode_block_update(
-                                                    use_pkt.pos.0,
-                                                    use_pkt.pos.1,
-                                                    use_pkt.pos.2,
-                                                    grown_st,
-                                                ),
-                                            );
-                                            state.world.broadcast_all(
-                                                s2c::LEVEL_EVENT,
-                                                encode_level_event(1505, use_pkt.pos, 15, false),
-                                            );
-                                            if game_mode == GameMode::Survival
-                                                && let Some(Some(after)) =
-                                                    state.world.mutate_player(entity_id, |p| {
-                                                        p.inventory.consume_slot(held_slot, 1)
-                                                    })
-                                            {
-                                                conn.send_packet(
-                                                    s2c::SET_PLAYER_INVENTORY,
-                                                    &encode_set_player_inventory_slot_full(
-                                                        held_slot,
-                                                        to_wire_item(&after),
-                                                    ),
-                                                )
-                                                .await?;
-                                            }
-                                        }
-                                        conn.send_packet(
-                                            s2c::BLOCK_CHANGED_ACK,
-                                            &encode_block_changed_ack(use_pkt.sequence),
-                                        )
-                                        .await?;
-                                        continue;
-                                    }
-                                }
-
-                                // Farming: Planting crop seeds (wheat_seeds / carrot / potato / beetroot_seeds) on farmland
-                                if let Some((plant_pos, crop_st)) = server_world::farming::try_plant_crop(
-                                    held_stack.item_id,
-                                    use_pkt.pos,
-                                    use_pkt.direction,
-                                    |qx, qy, qz| state.world.get_block(qx, qy, qz),
-                                ) {
-                                    if state.world.set_block(
-                                        plant_pos.0,
-                                        plant_pos.1,
-                                        plant_pos.2,
-                                        crop_st,
-                                    ) {
-                                        crate::sounds::broadcast_crop_plant_sound(
-                                            state.world,
-                                            plant_pos,
-                                        );
-                                        state.world.broadcast_all(
-                                            s2c::BLOCK_UPDATE,
-                                            encode_block_update(
-                                                plant_pos.0,
-                                                plant_pos.1,
-                                                plant_pos.2,
-                                                crop_st,
-                                            ),
-                                        );
-                                        if game_mode == GameMode::Survival
-                                            && let Some(Some(after)) =
-                                                state.world.mutate_player(entity_id, |p| {
-                                                    p.inventory.consume_slot(held_slot, 1)
-                                                })
-                                        {
-                                            conn.send_packet(
-                                                s2c::SET_PLAYER_INVENTORY,
-                                                &encode_set_player_inventory_slot_full(
-                                                    held_slot,
-                                                    to_wire_item(&after),
-                                                ),
-                                            )
-                                            .await?;
-                                        }
-                                    }
-                                    conn.send_packet(
-                                        s2c::BLOCK_CHANGED_ACK,
-                                        &encode_block_changed_ack(use_pkt.sequence),
-                                    )
-                                    .await?;
-                                    continue;
-                                }
-
-                                if held_stack.item_id == item_id::FISHING_ROD {
-                                    handle_fishing_rod_use(
-                                        conn,
-                                        state,
-                                        entity_id,
-                                        player_pos,
-                                        player_yaw,
-                                        player_pitch,
-                                        game_mode,
-                                        held_slot,
-                                    )
-                                    .await?;
-                                    conn.send_packet(
-                                        s2c::BLOCK_CHANGED_ACK,
-                                        &encode_block_changed_ack(use_pkt.sequence),
-                                    )
-                                    .await?;
-                                    continue;
-                                }
-
-                                if let Some(vkind) = VehicleKind::from_item_id(held_stack.item_id) {
-                                    let clicked_st = state.world.get_block(
-                                        use_pkt.pos.0,
-                                        use_pkt.pos.1,
-                                        use_pkt.pos.2,
-                                    );
-                                    let on_rail = vkind.is_minecart()
-                                        && generated_blocks::block_by_state_id(clicked_st)
-                                            .map(|b| {
-                                                server_world::placement::is_rail_name(
-                                                    b.name.strip_prefix("minecraft:").unwrap_or(b.name),
-                                                )
-                                            })
-                                            .unwrap_or(false);
-                                    let vpos = if on_rail {
-                                        [
-                                            f64::from(use_pkt.pos.0) + 0.5,
-                                            f64::from(use_pkt.pos.1) + 0.0625,
-                                            f64::from(use_pkt.pos.2) + 0.5,
-                                        ]
-                                    } else {
-                                        let (dx, dy, dz) = match use_pkt.direction {
-                                            0 => (0, -1, 0),
-                                            1 => (0, 1, 0),
-                                            2 => (0, 0, -1),
-                                            3 => (0, 0, 1),
-                                            4 => (-1, 0, 0),
-                                            _ => (1, 0, 0),
-                                        };
-                                        [
-                                            f64::from(use_pkt.pos.0 + dx) + 0.5,
-                                            f64::from(use_pkt.pos.1 + dy) + 0.05,
-                                            f64::from(use_pkt.pos.2 + dz) + 0.5,
-                                        ]
-                                    };
-                                    let vid = state.next_entity_id.fetch_add(1, Ordering::Relaxed);
-                                    let veh = state.world.spawn_vehicle(
-                                        vid,
-                                        vkind,
-                                        vpos,
-                                        player_yaw.rem_euclid(360.0),
-                                    );
-                                    state.world.broadcast_all(
-                                        s2c::ADD_ENTITY,
-                                        encode_add_entity(
-                                            veh.entity_id,
-                                            veh.uuid,
-                                            veh.kind.protocol_entity_type(),
-                                            veh.position,
-                                            veh.yaw_deg,
-                                            0.0,
-                                        ),
-                                    );
-                                    if game_mode == GameMode::Survival
-                                        && let Some(Some(after)) =
-                                            state.world.mutate_player(entity_id, |p| {
-                                                p.inventory.consume_slot(held_slot, 1)
-                                            })
-                                    {
-                                        conn.send_packet(
-                                            s2c::SET_PLAYER_INVENTORY,
-                                            &encode_set_player_inventory_slot_full(
-                                                held_slot,
-                                                to_wire_item(&after),
-                                            ),
-                                        )
-                                        .await?;
-                                    }
-                                    conn.send_packet(
-                                        s2c::BLOCK_CHANGED_ACK,
-                                        &encode_block_changed_ack(use_pkt.sequence),
-                                    )
-                                    .await?;
-                                    continue;
-                                }
-
-                                let place_item_key: Option<&str> = held_stack
-                                    .key()
-                                    .filter(|&k| {
-                                        generated_blocks::block_by_name(k).is_some()
-                                            || matches!(
-                                                k.strip_prefix("minecraft:").unwrap_or(k),
-                                                "torch" | "soul_torch" | "redstone_torch"
-                                            )
-                                    })
-                                    .or_else(|| {
-                                        (game_mode == GameMode::Creative).then(|| {
-                                            generated_blocks::block_by_state_id(HOTBAR_BLOCKS[held_slot])
-                                                .map(|b| b.name)
-                                                .unwrap_or("minecraft:stone")
-                                        })
-                                    });
-
-                                if let Some(item_key) = place_item_key {
-                                    if let Some(edits) = server_world::placement::resolve_block_placement(
-                                        server_world::placement::PlacementRequest {
-                                            item_key,
-                                            clicked_pos: use_pkt.pos,
-                                            face_direction: use_pkt.direction,
-                                            cursor: use_pkt.cursor,
-                                            player_yaw_deg: player_yaw,
-                                            player_pitch_deg: player_pitch,
-                                            sneaking: is_sneaking,
-                                        },
-                                        &|qx, qy, qz| state.world.get_block(qx, qy, qz),
-                                    )
-                                        && let Some(&(primary_pos, primary_state)) = edits.first()
-                                    {
-                                        let mut bev = BlockChangeEvent {
-                                            player_username: username.to_owned(),
-                                            player_uuid: uuid,
-                                            pos: primary_pos,
-                                            kind: BlockChangeKind::Place,
-                                            new_state_id: primary_state,
-                                            cancelled: false,
-                                        };
-                                        state.plugins.fire_block_change(&mut bev);
-                                        if !bev.cancelled {
-                                            let mut applied_any = false;
-                                            let mut relight_chunks = HashSet::new();
-                                            for (epos, est) in edits {
-                                                if state.world.set_block(epos.0, epos.1, epos.2, est) {
-                                                    if !applied_any {
-                                                        crate::sounds::broadcast_block_place_sound(
-                                                            state.world,
-                                                            est,
-                                                            epos,
-                                                        );
-                                                    }
-                                                    applied_any = true;
-                                                    let place_upd =
-                                                        encode_block_update(epos.0, epos.1, epos.2, est);
+                                                {
                                                     conn.send_packet(
-                                                        s2c::BLOCK_UPDATE,
-                                                        &place_upd,
+                                                        s2c::SET_PLAYER_INVENTORY,
+                                                        &encode_set_player_inventory_slot_full(
+                                                            held_slot,
+                                                            to_wire_item(&slot_after),
+                                                        ),
                                                     )
                                                     .await?;
-                                                    state.world.broadcast_others(
-                                                        entity_id,
-                                                        s2c::BLOCK_UPDATE,
-                                                        place_upd,
-                                                    );
-                                                    state.world.schedule_fluid_and_neighbors(epos);
-                                                    state.world.queue_gravity_around(epos);
-                                                    for (wpos, wst) in
-                                                        state.world.notify_redstone_update(epos)
+                                                }
+                                            } else if held_now.item_id == item_id::FIREWORK_ROCKET {
+                                                let wearing_elytra = state
+                                                    .world
+                                                    .mutate_player(entity_id, |p| {
+                                                        p.inventory.armor[1].item_id == item_id::ELYTRA
+                                                    })
+                                                    .unwrap_or(false);
+                                                if wearing_elytra {
+                                                    let yaw_r = f64::from(y_rot).to_radians();
+                                                    let pitch_r = f64::from(x_rot).to_radians();
+                                                    let boost = 14.0;
+                                                    let next_pos = [
+                                                        player_pos[0] - yaw_r.sin() * pitch_r.cos() * boost,
+                                                        (player_pos[1] - pitch_r.sin() * boost).clamp(0.0, 320.0),
+                                                        player_pos[2] + yaw_r.cos() * pitch_r.cos() * boost,
+                                                    ];
+                                                    player_pos = next_pos;
+                                                    state.world.mutate_player(entity_id, |p| {
+                                                        p.position = next_pos;
+                                                        p.is_gliding = true;
+                                                        if let Some(t) = p.advancements.grant("minecraft:end/elytra") {
+                                                            let _ = t;
+                                                        }
+                                                    });
+                                                    next_tp_id += 1;
+                                                    conn.send_packet(
+                                                        s2c::PLAYER_POSITION,
+                                                        &encode_player_position(next_tp_id, next_pos, y_rot, x_rot),
+                                                    )
+                                                    .await?;
+                                                    if game_mode != GameMode::Creative
+                                                        && let Some(slot_after) =
+                                                            state.world.mutate_player(entity_id, |p| {
+                                                                p.inventory
+                                                                    .consume_slot(held_slot, 1)
+                                                                    .unwrap_or(ItemStack::EMPTY)
+                                                            })
                                                     {
-                                                        state.world.broadcast_all(
-                                                            s2c::BLOCK_UPDATE,
-                                                            encode_block_update(
-                                                                wpos.0, wpos.1, wpos.2, wst,
+                                                        conn.send_packet(
+                                                            s2c::SET_PLAYER_INVENTORY,
+                                                            &encode_set_player_inventory_slot_full(
+                                                                held_slot,
+                                                                to_wire_item(&slot_after),
+                                                            ),
+                                                        )
+                                                        .await?;
+                                                    }
+                                                }
+                                            } else if held_now.item_id == item_id::CHORUS_FRUIT {
+                                                let t = state.world.clock_snapshot().0;
+                                                let off_x = ((t.wrapping_mul(31) & 15) as f64) - 7.5;
+                                                let off_z = ((t.wrapping_mul(17) & 15) as f64) - 7.5;
+                                                let next_pos = [
+                                                    player_pos[0] + off_x,
+                                                    player_pos[1],
+                                                    player_pos[2] + off_z,
+                                                ];
+                                                player_pos = next_pos;
+                                                state.world.mutate_player(entity_id, |p| {
+                                                    p.position = next_pos;
+                                                    let _ = p.vitals.eat_food(4, 2.4);
+                                                });
+                                                next_tp_id += 1;
+                                                conn.send_packet(
+                                                    s2c::PLAYER_POSITION,
+                                                    &encode_player_position(next_tp_id, next_pos, y_rot, x_rot),
+                                                )
+                                                .await?;
+                                                if game_mode != GameMode::Creative
+                                                    && let Some(slot_after) =
+                                                        state.world.mutate_player(entity_id, |p| {
+                                                            p.inventory
+                                                                .consume_slot(held_slot, 1)
+                                                                .unwrap_or(ItemStack::EMPTY)
+                                                        })
+                                                {
+                                                    conn.send_packet(
+                                                        s2c::SET_PLAYER_INVENTORY,
+                                                        &encode_set_player_inventory_slot_full(
+                                                            held_slot,
+                                                            to_wire_item(&slot_after),
+                                                        ),
+                                                    )
+                                                    .await?;
+                                                }
+                                            } else if held_now.item_id == item_id::ENDER_EYE {
+                                                let eye_eid = state.next_entity_id.fetch_add(1, Ordering::Relaxed);
+                                                let origin = [player_pos[0], player_pos[1] + 1.4, player_pos[2]];
+                                                let survives = (state.world.clock_snapshot().0 % 5) != 0;
+                                                let eye = state.world.spawn_eye_of_ender(eye_eid, origin, survives);
+                                                state.world.broadcast_chunk(
+            chunk_of_pos(eye.position),
+            s2c::ADD_ENTITY,
+            encode_add_entity(
+            eye.entity_id,
+                                                        eye.uuid,
+                                                        server_projectile::WorldEyeOfEnder::PROTOCOL_ENTITY_TYPE,
+                                                        eye.position,
+                                                        y_rot,
+                                                        x_rot,
+                                                    ),
+                                                );
+                                                if game_mode != GameMode::Creative
+                                                    && let Some(slot_after) = state.world.mutate_player(entity_id, |p| {
+                                                        p.inventory
+                                                            .consume_slot(held_slot, 1)
+                                                            .unwrap_or(ItemStack::EMPTY)
+                                                    })
+                                                {
+                                                    conn.send_packet(
+                                                        s2c::SET_PLAYER_INVENTORY,
+                                                        &encode_set_player_inventory_slot_full(
+                                                            held_slot,
+                                                            to_wire_item(&slot_after),
+                                                        ),
+                                                    )
+                                                    .await?;
+                                                }
+                                            } else if held_now.item_id == item_id::BOW {
+                                                let power_lvl = held_now.enchantment_level(ench_id::POWER);
+                                                let roll = (state.world.clock_snapshot().0 as u8)
+                                                    .wrapping_add(entity_id as u8);
+                                                let shot = if game_mode == GameMode::Creative {
+                                                    let tipped = state
+                                                        .world
+                                                        .mutate_player(entity_id, |p| {
+                                                            p.inventory
+                                                                .main
+                                                                .iter()
+                                                                .find(|s| s.item_id == item_id::TIPPED_ARROW)
+                                                                .and_then(|s| s.potion_id_opt())
+                                                        })
+                                                        .flatten();
+                                                    Some((None, tipped))
+                                                } else {
+                                                    state
+                                                        .world
+                                                        .mutate_player(entity_id, |p| {
+                                                            let ammo_slot = p
+                                                                .inventory
+                                                                .main
+                                                                .iter()
+                                                                .position(|s| {
+                                                                    !s.is_empty()
+                                                                        && (s.item_id == item_id::ARROW
+                                                                            || s.item_id == item_id::TIPPED_ARROW)
+                                                                });
+                                                            if let Some(a_idx) = ammo_slot {
+                                                                let tipped_pid = if p.inventory.main[a_idx].item_id
+                                                                    == item_id::TIPPED_ARROW
+                                                                {
+                                                                    p.inventory.main[a_idx].potion_id_opt()
+                                                                } else {
+                                                                    None
+                                                                };
+                                                                p.inventory.consume_slot(a_idx, 1);
+                                                                let _ = p
+                                                                    .inventory
+                                                                    .damage_held_item_with_roll(1, roll);
+                                                                Some((Some(p.inventory.clone()), tipped_pid))
+                                                            } else {
+                                                                None
+                                                            }
+                                                        })
+                                                        .flatten()
+                                                };
+                                                if let Some((maybe_inv, tipped_pid)) = shot {
+                                                    crate::sounds::broadcast_bow_shoot_sound(state.world, entity_id);
+                                                    let arrow_id =
+                                                        state.next_entity_id.fetch_add(1, Ordering::Relaxed);
+                                                    let eye = [player_pos[0], player_pos[1] + 1.62, player_pos[2]];
+                                                    let arrow = state.world.spawn_arrow_with_potion(
+                                                        arrow_id,
+                                                        entity_id,
+                                                        eye,
+                                                        y_rot,
+                                                        x_rot,
+                                                        power_lvl,
+                                                        tipped_pid,
+                                                    );
+                                                    state.world.broadcast_chunk(
+            chunk_of_pos(arrow.position),
+            s2c::ADD_ENTITY,
+            encode_add_entity(
+            arrow.entity_id,
+                                                            arrow.uuid,
+                                                            WorldArrow::PROTOCOL_ENTITY_TYPE,
+                                                            arrow.position,
+                                                            arrow.yaw_deg,
+                                                            arrow.pitch_deg,
+                                                        ),
+                                                    );
+                                                    if let Some(pid) = tipped_pid {
+                                                        state.world.broadcast_chunk(
+            chunk_of_pos(arrow.position),
+            s2c::SET_ENTITY_DATA,
+            encode_tipped_arrow_metadata(
+            arrow.entity_id,
+                                                                potion_color(pid),
                                                             ),
                                                         );
                                                     }
-                                                    if server_world::lighting::block_emission(est) > 0 {
-                                                        relight_chunks.insert(ChunkPos {
-                                                            x: epos.0.div_euclid(16),
-                                                            z: epos.2.div_euclid(16),
-                                                        });
+                                                    if let Some(inv_after) = maybe_inv {
+                                                        sync_player_inventory(conn, &inv_after).await?;
                                                     }
-                                                    let placed_name =
-                                                        generated_blocks::block_by_state_id(est)
-                                                            .map(|b| b.name)
-                                                            .unwrap_or("");
-                                                    if matches!(
-                                                        placed_name,
-                                                        "minecraft:wither_skeleton_skull"
-                                                            | "minecraft:wither_skeleton_wall_skull"
-                                                    ) {
-                                                        let weid = state
-                                                            .next_entity_id
-                                                            .fetch_add(1, Ordering::Relaxed);
-                                                        if let Some((wither, cleared)) =
-                                                            state.world.try_summon_wither(epos, weid)
-                                                        {
-                                                            let air = generated_blocks::default_state::AIR;
-                                                            for &(cx, cy, cz) in &cleared {
-                                                                state.world.broadcast_all(
+                                                }
+                                            } else if held_now.armor_slot_and_defense().is_some() {
+                                                if let Some(Some((armor_idx, inv_after, total_def))) =
+                                                    state.world.mutate_player(entity_id, |p| {
+                                                        let piece = p.inventory.main[held_slot];
+                                                        let (a_idx, displaced) = p.inventory.equip_armor(piece)?;
+                                                        p.inventory.main[held_slot] = displaced;
+                                                        let def = p.inventory.total_armor_points();
+                                                        Some((a_idx, p.inventory.clone(), def))
+                                                    })
+                                                {
+                                                    sync_player_inventory(conn, &inv_after).await?;
+                                                    send_chat(
+                                                        conn,
+                                                        &format!(
+                                                            "[Armor] Equipped {} (slot #{armor_idx}, Defense: {total_def}/20).",
+                                                            held_now
+                                                                .key()
+                                                                .unwrap_or("armor")
+                                                                .trim_start_matches("minecraft:")
+                                                        ),
+                                                    )
+                                                    .await?;
+                                                }
+                                            } else if held_now.item_id == item_id::FISHING_ROD {
+                                                handle_fishing_rod_use(
+                                                    conn,
+                                                    state,
+                                                    entity_id,
+                                                    player_pos,
+                                                    y_rot,
+                                                    x_rot,
+                                                    game_mode,
+                                                    held_slot,
+                                                )
+                                                .await?;
+                                            } else if let Some(Some((vitals, updated_slot, gapple))) =
+                                                state.world.mutate_player(entity_id, |p| {
+                                                    let held = p.inventory.main[held_slot];
+                                                    let (pts, sat) = held.food_nutrition()?;
+                                                    let is_gapple = held.item_id == item_id::GOLDEN_APPLE;
+                                                    if is_gapple || p.vitals.eat_food(pts, sat) {
+                                                        if is_gapple {
+                                                            p.vitals.food = (p.vitals.food + pts).clamp(0, 20);
+                                                            p.vitals.saturation =
+                                                                (p.vitals.saturation + sat).min(20.0);
+                                                            p.effects.apply(effect_id::REGENERATION, 1, 100);
+                                                            p.effects.apply(effect_id::RESISTANCE, 0, 1200);
+                                                        }
+                                                        let slot_after = p.inventory.consume_slot(held_slot, 1)?;
+                                                        Some((p.vitals, slot_after, is_gapple))
+                                                    } else {
+                                                        None
+                                                    }
+                                                })
+                                            {
+                                                crate::sounds::broadcast_eat_sound(state.world, entity_id);
+                                                conn.send_packet(
+                                                    s2c::SET_HEALTH,
+                                                    &encode_set_health(vitals.health, vitals.food, vitals.saturation),
+                                                )
+                                                .await?;
+                                                conn.send_packet(
+                                                    s2c::SET_PLAYER_INVENTORY,
+                                                    &encode_set_player_inventory_slot_full(
+                                                        held_slot,
+                                                        to_wire_item(&updated_slot),
+                                                    ),
+                                                )
+                                                .await?;
+                                                if gapple {
+                                                    conn.send_packet(
+                                                        s2c::UPDATE_MOB_EFFECT,
+                                                        &encode_update_mob_effect(
+                                                            entity_id,
+                                                            effect_id::REGENERATION,
+                                                            1,
+                                                            100,
+                                                        ),
+                                                    )
+                                                    .await?;
+                                                    conn.send_packet(
+                                                        s2c::UPDATE_MOB_EFFECT,
+                                                        &encode_update_mob_effect(
+                                                            entity_id,
+                                                            effect_id::RESISTANCE,
+                                                            0,
+                                                            1200,
+                                                        ),
+                                                    )
+                                                    .await?;
+                                                }
+                                            }
+                                        }
+                                        conn.send_packet(s2c::BLOCK_CHANGED_ACK, &encode_block_changed_ack(seq))
+                                            .await?;
+                                    }
+                                    c2s::PLAYER_ACTION => {
+                                        let mut r = PacketReader::new(&payload);
+                                        let act = PlayerActionC2s::decode(&mut r)?;
+                                        let (bx, by, bz) = act.pos;
+                                        let air = generated_blocks::default_state::AIR;
+                                        let old_state = state.world.get_block(bx, by, bz);
+                                        if matches!(
+                                            act.action,
+                                            PlayerActionC2s::START_DESTROY_BLOCK
+                                                | PlayerActionC2s::STOP_DESTROY_BLOCK
+                                        ) {
+                                            let is_dead = state
+                                                .world
+                                                .mutate_player(entity_id, |p| p.vitals.is_dead())
+                                                .unwrap_or(true);
+                                            if is_dead
+                                                || game_mode == GameMode::Spectator
+                                                || !is_block_within_reach(
+                                                    player_pos,
+                                                    (bx, by, bz),
+                                                    MAX_INTERACT_REACH,
+                                                )
+                                            {
+                                                conn.send_packet(
+                                                    s2c::BLOCK_UPDATE,
+                                                    &encode_block_update(bx, by, bz, old_state),
+                                                )
+                                                .await?;
+                                                conn.send_packet(
+                                                    s2c::BLOCK_CHANGED_ACK,
+                                                    &encode_block_changed_ack(act.sequence),
+                                                )
+                                                .await?;
+                                                continue;
+                                            }
+                                        }
+
+                                        let (
+                                            held_tool,
+                                            held_tier,
+                                            tool_speed,
+                                            player_on_ground,
+                                            held_is_sword,
+                                            efficiency_lvl,
+                                            fortune_lvl,
+                                            silk_touch,
+                                        ) = state
+                                            .world
+                                            .mutate_player(entity_id, |p| {
+                                                let held = p.inventory.main[held_slot];
+                                                let (cat, tier) = held.tool_category_and_tier();
+                                                (
+                                                    to_harvest_tool(cat),
+                                                    to_harvest_tier(tier),
+                                                    held.tool_mining_speed(),
+                                                    p.on_ground,
+                                                    cat == ToolCategory::Sword,
+                                                    held.enchantment_level(ench_id::EFFICIENCY),
+                                                    held.enchantment_level(ench_id::FORTUNE),
+                                                    held.enchantment_level(ench_id::SILK_TOUCH) > 0,
+                                                )
+                                            })
+                                            .unwrap_or((
+                                                HarvestTool::None,
+                                                HarvestTier::None,
+                                                1.0,
+                                                true,
+                                                false,
+                                                0,
+                                                0,
+                                                false,
+                                            ));
+
+                                        let in_water = state.world.get_block(
+                                            player_pos[0].floor() as i32,
+                                            (player_pos[1] + 1.2).floor() as i32,
+                                            player_pos[2].floor() as i32,
+                                        ) == generated_blocks::default_state::WATER;
+                                        let effect_mining_mul = state
+                                            .world
+                                            .mutate_player(entity_id, |p| p.effects.mining_speed_multiplier(in_water))
+                                            .unwrap_or(1.0);
+                                        let effective_tool_speed = tool_speed * effect_mining_mul;
+
+                                        if act.action == PlayerActionC2s::ABORT_DESTROY_BLOCK {
+                                            state.world.mutate_player(entity_id, |p| {
+                                                p.active_mining = None;
+                                            });
+                                            state.world.broadcast_others(
+                                                entity_id,
+                                                s2c::BLOCK_DESTRUCTION,
+                                                encode_block_destruction(entity_id, (bx, by, bz), 255),
+                                            );
+                                        } else {
+                                            let hardness = block_hardness(old_state);
+                                            let expected_ticks = expected_break_ticks_enchanted(
+                                                old_state,
+                                                held_tool,
+                                                held_tier,
+                                                effective_tool_speed,
+                                                efficiency_lvl,
+                                                player_on_ground,
+                                                in_water,
+                                            );
+
+                                            let mut execute_break = false;
+                                            if act.action == PlayerActionC2s::START_DESTROY_BLOCK {
+                                                if game_mode == GameMode::Creative || hardness == Some(0.0) {
+                                                    execute_break = true;
+                                                } else if let Some(exp) = expected_ticks {
+                                                    state.world.mutate_player(entity_id, |p| {
+                                                        p.active_mining = Some(ActiveMining {
+                                                            pos: (bx, by, bz),
+                                                            started_at: Instant::now(),
+                                                            elapsed_ticks: 0,
+                                                            expected_ticks: exp,
+                                                            last_stage: Some(0),
+                                                        });
+                                                    });
+                                                    state.world.broadcast_others(
+                                                        entity_id,
+                                                        s2c::BLOCK_DESTRUCTION,
+                                                        encode_block_destruction(entity_id, (bx, by, bz), 0),
+                                                    );
+                                                } else {
+                                                    // Unbreakable block in Survival (e.g. bedrock): resync client
+                                                    conn.send_packet(
+                                                        s2c::BLOCK_UPDATE,
+                                                        &encode_block_update(bx, by, bz, old_state),
+                                                    )
+                                                    .await?;
+                                                }
+                                            } else if act.action == PlayerActionC2s::STOP_DESTROY_BLOCK {
+                                                state.world.broadcast_others(
+                                                    entity_id,
+                                                    s2c::BLOCK_DESTRUCTION,
+                                                    encode_block_destruction(entity_id, (bx, by, bz), 255),
+                                                );
+                                                let prev_mining = state
+                                                    .world
+                                                    .mutate_player(entity_id, |p| p.active_mining.take())
+                                                    .flatten();
+
+                                                if game_mode == GameMode::Creative {
+                                                    execute_break = true;
+                                                } else if hardness.is_none() {
+                                                    conn.send_packet(
+                                                        s2c::BLOCK_UPDATE,
+                                                        &encode_block_update(bx, by, bz, old_state),
+                                                    )
+                                                    .await?;
+                                                } else {
+                                                    let req_ticks = prev_mining
+                                                        .filter(|m| m.pos == (bx, by, bz))
+                                                        .map(|m| m.expected_ticks)
+                                                        .or(expected_ticks)
+                                                        .unwrap_or(0);
+                                                    let min_ms = (u128::from(req_ticks) * 50 * 60) / 100;
+                                                    let elapsed_ms = prev_mining
+                                                        .filter(|m| m.pos == (bx, by, bz))
+                                                        .map(|m| m.started_at.elapsed().as_millis())
+                                                        .unwrap_or(0);
+                                                    if req_ticks >= 6 && elapsed_ms < min_ms {
+                                                        // Reject impossibly fast break & restore original block on client!
+                                                        conn.send_packet(
+                                                            s2c::BLOCK_UPDATE,
+                                                            &encode_block_update(bx, by, bz, old_state),
+                                                        )
+                                                        .await?;
+                                                    } else {
+                                                        execute_break = true;
+                                                    }
+                                                }
+                                            }
+
+                                            if execute_break {
+                                                let post_break_state = if server_world::fluids::is_waterlogged(old_state) {
+                                                    server_world::fluids::fluid_state_id(
+                                                        server_world::fluids::FluidKind::Water,
+                                                        0,
+                                                    )
+                                                } else {
+                                                    air
+                                                };
+                                                let mut bev = BlockChangeEvent {
+                                                    player_username: username.to_owned(),
+                                                    player_uuid: uuid,
+                                                    pos: (bx, by, bz),
+                                                    kind: BlockChangeKind::Break,
+                                                    new_state_id: post_break_state,
+                                                    cancelled: false,
+                                                };
+                                                state.plugins.fire_block_change(&mut bev);
+                                                if !bev.cancelled
+                                                    && old_state != air
+                                                    && state.world.set_block(bx, by, bz, post_break_state)
+                                                {
+                                                    crate::sounds::broadcast_block_break_sound(
+                                                        state.world,
+                                                        old_state,
+                                                        (bx, by, bz),
+                                                    );
+                                                    let break_update =
+                                                        encode_block_update(bx, by, bz, post_break_state);
+                                                    conn.send_packet(s2c::BLOCK_UPDATE, &break_update)
+                                                        .await?;
+                                                    state.world.broadcast_others(
+                                                        entity_id,
+                                                        s2c::BLOCK_UPDATE,
+                                                        break_update,
+                                                    );
+                                                    state.world.schedule_fluid_and_neighbors((bx, by, bz));
+                                                    state.world.queue_gravity_around((bx, by, bz));
+                                                    for (wpos, wst) in
+                                                        state.world.notify_redstone_update((bx, by, bz))
+                                                    {
+                                                        state.world.broadcast_block_chunk(
+            wpos.0,
+            wpos.2,
+            s2c::BLOCK_UPDATE,
+            encode_block_update(
+            wpos.0,
+            wpos.1,
+            wpos.2, wst),
+                                                        );
+                                                    }
+                                                    // Cascade-clear connected Nether Portal interior when obsidian or portal breaks.
+                                                    if server_world::portal::is_obsidian(old_state)
+                                                        || server_world::portal::is_nether_portal(old_state)
+                                                    {
+                                                        let portal_cells =
+                                                            server_world::portal::collect_connected_portal_blocks(
+                                                                [bx, by, bz],
+                                                                |qx, qy, qz| state.world.get_block(qx, qy, qz),
+                                                            );
+                                                        for [px, py, pz] in portal_cells {
+                                                            if state.world.set_block(px, py, pz, air) {
+                                                                state.world.broadcast_block_chunk(
+                                                                    px,
+                                                                    pz,
                                                                     s2c::BLOCK_UPDATE,
-                                                                    encode_block_update(cx, cy, cz, air),
+                                                                    encode_block_update(px, py, pz, air),
                                                                 );
                                                             }
-                                                            state.world.broadcast_all(
-                                                                s2c::ADD_ENTITY,
-                                                                encode_add_entity(
-                                                                    wither.entity_id,
-                                                                    wither.uuid,
-                                                                    wither.kind.protocol_entity_type(),
-                                                                    wither.position,
-                                                                    wither.yaw_deg,
-                                                                    0.0,
-                                                                ),
+                                                        }
+                                                    }
+                                                    let mut changed_break = vec![(bx, by, bz)];
+                                                    if let Some((partner_pos, partner_next)) =
+                                                        server_world::placement::structural_break_followup(
+                                                            (bx, by, bz),
+                                                            old_state,
+                                                            &|qx, qy, qz| state.world.get_block(qx, qy, qz),
+                                                        )
+                                                        && state.world.set_block(
+                                                            partner_pos.0,
+                                                            partner_pos.1,
+                                                            partner_pos.2,
+                                                            partner_next,
+                                                        )
+                                                    {
+                                                        state.world.broadcast_block_chunk(
+            partner_pos.0,
+            partner_pos.2,
+            s2c::BLOCK_UPDATE,
+            encode_block_update(
+            partner_pos.0,
+            partner_pos.1,
+            partner_pos.2,
+                                                                partner_next,
+                                                            ),
+                                                        );
+                                                        changed_break.push(partner_pos);
+                                                    }
+                                                    for (np, nst) in server_world::placement::compute_neighbor_updates(
+                                                        &changed_break,
+                                                        &|qx, qy, qz| state.world.get_block(qx, qy, qz),
+                                                    ) {
+                                                        if state.world.set_block(np.0, np.1, np.2, nst) {
+                                                            state.world.broadcast_block_chunk(
+                                                                np.0,
+                                                                np.2,
+                                                                s2c::BLOCK_UPDATE,
+                                                                encode_block_update(np.0, np.1, np.2, nst),
                                                             );
-                                                            state.world.broadcast_all(
-                                                                s2c::BOSS_EVENT,
-                                                                encode_boss_event_add(
-                                                                    wither.uuid,
-                                                                    "Wither",
-                                                                    1.0,
-                                                                    BossBarColor::Purple,
-                                                                    BossBarOverlay::Progress,
-                                                                    BOSS_FLAG_DARKEN_SCREEN
-                                                                        | BOSS_FLAG_CREATE_FOG,
+                                                        }
+                                                    }
+                                                    state.world.broadcast_block_chunk(
+                                                        bx,
+                                                        bz,
+                                                        s2c::LEVEL_EVENT,
+                                                        encode_level_event(
+                                                            2001,
+                                                            (bx, by, bz),
+                                                            old_state as i32,
+                                                            false,
+                                                        ),
+                                                    );
+                                                    let break_cpos = ChunkPos {
+                                                        x: bx.div_euclid(16),
+                                                        z: bz.div_euclid(16),
+                                                    };
+                                                    if server_world::lighting::block_emission(old_state) > 0
+                                                        && let Some(cpkt) =
+                                                            state.world.reencode_chunk_packet(break_cpos)
+                                                    {
+                                                        state.world.broadcast_chunk(
+                                                            break_cpos,
+                                                            s2c::LEVEL_CHUNK_WITH_LIGHT,
+                                                            cpkt,
+                                                        );
+                                                    }
+                                                    // Drop any items stored inside broken Chest or Furnace block entities!
+                                                    for stored in
+                                                        state.world.drain_broken_block_entity((bx, by, bz))
+                                                    {
+                                                        let drop_eid =
+                                                            state.next_entity_id.fetch_add(1, Ordering::Relaxed);
+                                                        let drop = state.world.spawn_item_drop(
+                                                            drop_eid,
+                                                            stored.item_id,
+                                                            stored.count,
+                                                            [bx as f64 + 0.5, by as f64 + 0.35, bz as f64 + 0.5],
+                                                        );
+                                                        state.world.broadcast_chunk(
+            chunk_of_pos(drop.position),
+            s2c::ADD_ENTITY,
+            encode_add_entity(
+            drop.entity_id,
+                                                                drop.uuid,
+                                                                WorldItemDrop::PROTOCOL_ENTITY_TYPE,
+                                                                drop.position,
+                                                                0.0,
+                                                                0.0,
+                                                            ),
+                                                        );
+                                                    }
+                                                    if game_mode == GameMode::Survival {
+                                                        // Harvest tier gating: diamond_ore without Iron+ pickaxe drops nothing!
+                                                        if can_harvest_block(old_state, held_tool, held_tier)
+                                                            && let Some(br) =
+                                                                generated_blocks::block_by_state_id(old_state)
+                                                        {
+                                                            let loot_block_name = match br.name {
+                                                                "minecraft:wall_torch" => "minecraft:torch",
+                                                                "minecraft:soul_wall_torch" => {
+                                                                    "minecraft:soul_torch"
+                                                                }
+                                                                "minecraft:redstone_wall_torch" => {
+                                                                    "minecraft:redstone_torch"
+                                                                }
+                                                                other => other,
+                                                            };
+                                                            let is_double_slab =
+                                                                server_world::placement::is_slab_name(
+                                                                    server_world::placement::bare_block_name(
+                                                                        old_state,
+                                                                    ),
+                                                                ) && generated_blocks::state_property(
+                                                                    old_state, "type",
+                                                                ) == Some("double");
+                                                            let loot_seed = (bx as u64).wrapping_mul(31)
+                                                                ^ (by as u64).wrapping_mul(17)
+                                                                ^ (bz as u64)
+                                                                ^ (state.world.clock_snapshot().0 as u64);
+
+                                                            // 1. Crop drops (age-aware + Fortune!)
+                                                            if let Some(crop_drops) =
+                                                                server_world::farming::crop_harvest_drops(
+                                                                    old_state,
+                                                                    fortune_lvl,
+                                                                    loot_seed,
+                                                                )
+                                                            {
+                                                                for (c_item, c_cnt) in crop_drops {
+                                                                    let drop_eid = state
+                                                                        .next_entity_id
+                                                                        .fetch_add(1, Ordering::Relaxed);
+                                                                    let drop = state.world.spawn_item_drop(
+                                                                        drop_eid,
+                                                                        c_item,
+                                                                        c_cnt,
+                                                                        [
+                                                                            bx as f64 + 0.5,
+                                                                            by as f64 + 0.25,
+                                                                            bz as f64 + 0.5,
+                                                                        ],
+                                                                    );
+                                                                    state.world.broadcast_chunk(
+            chunk_of_pos(drop.position),
+            s2c::ADD_ENTITY,
+            encode_add_entity(
+            drop.entity_id,
+                                                                            drop.uuid,
+                                                                            WorldItemDrop::PROTOCOL_ENTITY_TYPE,
+                                                                            drop.position,
+                                                                            0.0,
+                                                                            0.0,
+                                                                        ),
+                                                                    );
+                                                                }
+                                                            } else {
+                                                                let dp_drops =
+                                                                    server_inventory::datapack::active_datapack()
+                                                                        .and_then(|dp| {
+                                                                            dp.evaluate_block_drops(
+                                                                                loot_block_name,
+                                                                                None,
+                                                                                silk_touch,
+                                                                                fortune_lvl,
+                                                                                loot_seed,
+                                                                            )
+                                                                        });
+                                                                let (drop_item, mut drop_cnt) = if silk_touch
+                                                                    && let Some(self_item) =
+                                                                        solara_data::generated_items::by_key(
+                                                                            loot_block_name,
+                                                                        )
+                                                                {
+                                                                    (self_item.id, 1u8)
+                                                                } else if let Some(mut list) = dp_drops
+                                                                    && !list.is_empty()
+                                                                {
+                                                                    let first = list.remove(0);
+                                                                    (first.item_id, first.count)
+                                                                } else if let Some((id, base_c)) =
+                                                                    block_survival_drop(loot_block_name)
+                                                                {
+                                                                    let boosted =
+                                                                        server_world::farming::apply_fortune_ore_count(
+                                                                            base_c,
+                                                                            loot_block_name,
+                                                                            fortune_lvl,
+                                                                            loot_seed,
+                                                                        );
+                                                                    (id, boosted)
+                                                                } else {
+                                                                    (0, 0)
+                                                                };
+                                                                if is_double_slab && drop_cnt == 1 {
+                                                                    drop_cnt = 2;
+                                                                }
+                                                                if drop_item > 0 && drop_cnt > 0 {
+                                                                    let drop_eid = state
+                                                                        .next_entity_id
+                                                                        .fetch_add(1, Ordering::Relaxed);
+                                                                    let drop = state.world.spawn_item_drop(
+                                                                        drop_eid,
+                                                                        drop_item,
+                                                                        drop_cnt,
+                                                                        [
+                                                                            bx as f64 + 0.5,
+                                                                            by as f64 + 0.25,
+                                                                            bz as f64 + 0.5,
+                                                                        ],
+                                                                    );
+                                                                    state.world.broadcast_chunk(
+            chunk_of_pos(drop.position),
+            s2c::ADD_ENTITY,
+            encode_add_entity(
+            drop.entity_id,
+                                                                            drop.uuid,
+                                                                            WorldItemDrop::PROTOCOL_ENTITY_TYPE,
+                                                                            drop.position,
+                                                                            0.0,
+                                                                            0.0,
+                                                                        ),
+                                                                    );
+                                                                    let xp_val = server_world::farming::ore_mining_xp(
+                                                                        br.name,
+                                                                        silk_touch,
+                                                                    );
+                                                                    if xp_val > 0 {
+                                                                        spawn_and_broadcast_xp_orb(
+                                                                            state,
+                                                                            [
+                                                                                bx as f64 + 0.5,
+                                                                                by as f64 + 0.5,
+                                                                                bz as f64 + 0.5,
+                                                                            ],
+                                                                            xp_val,
+                                                                        );
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+
+                                                        // Decrement tool durability (respecting Unbreaking) & apply mining exhaustion!
+                                                        let wear = if hardness.unwrap_or(0.0) > 0.0 {
+                                                            if held_is_sword { 2u16 } else { 1u16 }
+                                                        } else {
+                                                            0u16
+                                                        };
+                                                        let unb_roll = ((bx ^ by ^ bz) as u8)
+                                                            .wrapping_add(state.world.clock_snapshot().0 as u8);
+                                                        let (dur_update, hunger_sync) = state
+                                                            .world
+                                                            .mutate_player(entity_id, |p| {
+                                                                let d = (wear > 0)
+                                                                    .then(|| {
+                                                                        p.inventory.damage_held_item_with_roll(
+                                                                            wear, unb_roll,
+                                                                        )
+                                                                    })
+                                                                    .flatten();
+                                                                let h = p
+                                                                    .vitals
+                                                                    .add_exhaustion(0.005)
+                                                                    .then_some(p.vitals);
+                                                                (d, h)
+                                                            })
+                                                            .unwrap_or((None, None));
+                                                        if let Some((d_slot, d_st, _broke)) = dur_update {
+                                                            conn.send_packet(
+                                                                s2c::SET_PLAYER_INVENTORY,
+                                                                &encode_set_player_inventory_slot_full(
+                                                                    d_slot,
+                                                                    to_wire_item(&d_st),
                                                                 ),
-                                                            );
+                                                            )
+                                                            .await?;
+                                                        }
+                                                        if let Some(v) = hunger_sync {
+                                                            conn.send_packet(
+                                                                s2c::SET_HEALTH,
+                                                                &encode_set_health(v.health, v.food, v.saturation),
+                                                            )
+                                                            .await?;
                                                         }
                                                     }
                                                 }
                                             }
-                                            for cpos in relight_chunks {
-                                                if let Some(cpkt) =
-                                                    state.world.reencode_chunk_packet(cpos)
+                                        }
+                                        conn.send_packet(
+                                            s2c::BLOCK_CHANGED_ACK,
+                                            &encode_block_changed_ack(act.sequence),
+                                        )
+                                        .await?;
+                                    }
+                                    c2s::USE_ITEM_ON => {
+                                        let mut r = PacketReader::new(&payload);
+                                        let use_pkt = UseItemOnC2s::decode(&mut r)?;
+                                        let is_dead = state
+                                            .world
+                                            .mutate_player(entity_id, |p| p.vitals.is_dead())
+                                            .unwrap_or(true);
+                                        if is_dead
+                                            || game_mode == GameMode::Spectator
+                                            || !is_valid_cursor(use_pkt.cursor)
+                                            || !is_block_within_reach(
+                                                player_pos,
+                                                use_pkt.pos,
+                                                MAX_INTERACT_REACH,
+                                            )
+                                        {
+                                            conn.send_packet(
+                                                s2c::BLOCK_CHANGED_ACK,
+                                                &encode_block_changed_ack(use_pkt.sequence),
+                                            )
+                                            .await?;
+                                            continue;
+                                        }
+                                        if use_pkt.hand == 0 {
+                                            let clicked_state =
+                                                state.world.get_block(use_pkt.pos.0, use_pkt.pos.1, use_pkt.pos.2);
+                                            let clicked_name = generated_blocks::block_by_state_id(clicked_state)
+                                                .map(|b| b.name)
+                                                .unwrap_or("");
+                                            let clicked_bare = server_world::placement::bare_block_name(clicked_state);
+                                            let is_sneaking = state
+                                                .world
+                                                .mutate_player(entity_id, |p| p.sneaking)
+                                                .unwrap_or(false);
+                                            let open_menu = if !is_sneaking {
+                                                match clicked_name {
+                                                    "minecraft:crafting_table" => Some(MenuKind::Crafting),
+                                                    "minecraft:chest" | "minecraft:trapped_chest" => {
+                                                        Some(MenuKind::Chest)
+                                                    }
+                                                    "minecraft:ender_chest" => Some(MenuKind::EnderChest),
+                                                    name if name.ends_with("shulker_box") => {
+                                                        Some(MenuKind::ShulkerBox)
+                                                    }
+                                                    "minecraft:furnace" => Some(MenuKind::Furnace),
+                                                    "minecraft:smoker" => Some(MenuKind::Smoker),
+                                                    "minecraft:blast_furnace" => Some(MenuKind::BlastFurnace),
+                                                    "minecraft:brewing_stand" => Some(MenuKind::BrewingStand),
+                                                    "minecraft:enchanting_table" => Some(MenuKind::Enchantment),
+                                                    "minecraft:anvil"
+                                                    | "minecraft:chipped_anvil"
+                                                    | "minecraft:damaged_anvil" => Some(MenuKind::Anvil),
+                                                    "minecraft:grindstone" => Some(MenuKind::Grindstone),
+                                                    "minecraft:smithing_table" => Some(MenuKind::Smithing),
+                                                    "minecraft:beacon" => Some(MenuKind::Beacon),
+                                                    "minecraft:dispenser" | "minecraft:dropper" => {
+                                                        Some(MenuKind::Generic3x3)
+                                                    }
+                                                    "minecraft:crafter" => Some(MenuKind::Crafter),
+                                                    "minecraft:hopper" => Some(MenuKind::Hopper),
+                                                    _ => None,
+                                                }
+                                            } else {
+                                                None
+                                            };
+                                            if let Some(menu) = open_menu {
+                                                if let Some(snap) =
+                                                    state.world.open_container_window(entity_id, menu, use_pkt.pos)
+                                                    && let Some(menu_proto_id) = snap.menu.menu_protocol_id()
                                                 {
+                                                    if matches!(snap.menu, MenuKind::Chest | MenuKind::DoubleChest)
+                                                    {
+                                                        crate::sounds::broadcast_chest_open_sound(
+                                                            state.world,
+                                                            use_pkt.pos,
+                                                        );
+                                                    }
+                                                    conn.send_packet(
+                                                        s2c::OPEN_SCREEN,
+                                                        &encode_open_screen(
+                                                            snap.container_id,
+                                                            menu_proto_id,
+                                                            snap.menu.default_title(),
+                                                        ),
+                                                    )
+                                                    .await?;
+                                                    let wire_slots: Vec<WireItemStack<'_>> =
+                                                        snap.slots.iter().map(to_wire_item).collect();
+                                                    conn.send_packet(
+                                                        s2c::CONTAINER_SET_CONTENT,
+                                                        &encode_container_set_content_full(
+                                                            snap.container_id,
+                                                            snap.state_id,
+                                                            &wire_slots,
+                                                            WireItemStack::EMPTY,
+                                                        ),
+                                                    )
+                                                    .await?;
+                                                    if let Some(vals) = snap.furnace_data {
+                                                        for (prop_id, val) in vals.into_iter().enumerate() {
+                                                            conn.send_packet(
+                                                                s2c::CONTAINER_SET_DATA,
+                                                                &encode_container_set_data(
+                                                                    snap.container_id,
+                                                                    prop_id as i16,
+                                                                    val,
+                                                                ),
+                                                            )
+                                                            .await?;
+                                                        }
+                                                    }
+                                                    for (prop_id, val) in snap.extra_data {
+                                                        conn.send_packet(
+                                                            s2c::CONTAINER_SET_DATA,
+                                                            &encode_container_set_data(
+                                                                snap.container_id,
+                                                                prop_id,
+                                                                val,
+                                                            ),
+                                                        )
+                                                        .await?;
+                                                    }
+                                                }
+                                                conn.send_packet(
+                                                    s2c::BLOCK_CHANGED_ACK,
+                                                    &encode_block_changed_ack(use_pkt.sequence),
+                                                )
+                                                .await?;
+                                                continue;
+                                            } else if !is_sneaking
+                                                && matches!(clicked_bare, "obsidian" | "bedrock")
+                                                && state.world.is_end()
+                                                && state
+                                                    .world
+                                                    .mutate_player(entity_id, |p| p.inventory.main[held_slot].item_id)
+                                                    == Some(item_id::END_CRYSTAL)
+                                            {
+                                                let cpos = [
+                                                    use_pkt.pos.0 as f64 + 0.5,
+                                                    use_pkt.pos.1 as f64 + 1.0,
+                                                    use_pkt.pos.2 as f64 + 0.5,
+                                                ];
+                                                let ceid = state.next_entity_id.fetch_add(1, Ordering::Relaxed);
+                                                if let Some(c) = state.world.spawn_end_crystal(ceid, cpos) {
+                                                    state.world.broadcast_chunk(
+            chunk_of_pos(c.position),
+            s2c::ADD_ENTITY,
+            encode_add_entity(
+            c.entity_id,
+                                                            c.uuid,
+                                                            server_entity::EndCrystal::PROTOCOL_ENTITY_TYPE,
+                                                            c.position,
+                                                            0.0,
+                                                            0.0,
+                                                        ),
+                                                    );
+                                                    if game_mode != GameMode::Creative
+                                                        && let Some(slot_after) =
+                                                            state.world.mutate_player(entity_id, |p| {
+                                                                p.inventory
+                                                                    .consume_slot(held_slot, 1)
+                                                                    .unwrap_or(ItemStack::EMPTY)
+                                                            })
+                                                    {
+                                                        conn.send_packet(
+                                                            s2c::SET_PLAYER_INVENTORY,
+                                                            &encode_set_player_inventory_slot_full(
+                                                                held_slot,
+                                                                to_wire_item(&slot_after),
+                                                            ),
+                                                        )
+                                                        .await?;
+                                                    }
+                                                }
+                                                conn.send_packet(
+                                                    s2c::BLOCK_CHANGED_ACK,
+                                                    &encode_block_changed_ack(use_pkt.sequence),
+                                                )
+                                                .await?;
+                                                continue;
+                                            } else if !is_sneaking
+                                                && server_world::portal::is_end_portal_frame(clicked_state)
+                                            {
+                                                let held_now = state
+                                                    .world
+                                                    .mutate_player(entity_id, |p| p.inventory.main[held_slot])
+                                                    .unwrap_or(ItemStack::EMPTY);
+                                                if held_now.item_id == item_id::ENDER_EYE
+                                                    && server_world::portal::end_portal_frame_has_eye(clicked_state)
+                                                        == Some(false)
+                                                {
+                                                    let filled = server_world::portal::with_end_portal_frame_eye(
+                                                        clicked_state,
+                                                        true,
+                                                    );
+                                                    if state.world.set_block(
+                                                        use_pkt.pos.0,
+                                                        use_pkt.pos.1,
+                                                        use_pkt.pos.2,
+                                                        filled,
+                                                    ) {
+                                                        state.world.broadcast_block_chunk(
+            use_pkt.pos.0,
+            use_pkt.pos.2,
+            s2c::BLOCK_UPDATE,
+            encode_block_update(
+            use_pkt.pos.0,
+            use_pkt.pos.1,
+            use_pkt.pos.2,
+                                                                filled,
+                                                            ),
+                                                        );
+                                                        if let Some(interior) =
+                                                            server_world::portal::find_end_portal_interior(
+                                                                [use_pkt.pos.0, use_pkt.pos.1, use_pkt.pos.2],
+                                                                |x, y, z| state.world.get_block(x, y, z),
+                                                            )
+                                                        {
+                                                            let end_portal_st =
+                                                                generated_blocks::default_state_by_name(
+                                                                    "minecraft:end_portal",
+                                                                )
+                                                                .unwrap_or(0);
+                                                            for [px, py, pz] in interior {
+                                                                state.world.set_block(px, py, pz, end_portal_st);
+                                                                state.world.broadcast_block_chunk(
+            px,
+            pz,
+            s2c::BLOCK_UPDATE,
+            encode_block_update(px, py, pz, end_portal_st),
+                                                                );
+                                                            }
+                                                            send_chat(
+                                                                conn,
+                                                                "[End Portal] All 12 eyes placed — The End portal is open!",
+                                                            )
+                                                            .await?;
+                                                        }
+                                                        if game_mode != GameMode::Creative
+                                                            && let Some(slot_after) =
+                                                                state.world.mutate_player(entity_id, |p| {
+                                                                    p.inventory
+                                                                        .consume_slot(held_slot, 1)
+                                                                        .unwrap_or(ItemStack::EMPTY)
+                                                                })
+                                                        {
+                                                            conn.send_packet(
+                                                                s2c::SET_PLAYER_INVENTORY,
+                                                                &encode_set_player_inventory_slot_full(
+                                                                    held_slot,
+                                                                    to_wire_item(&slot_after),
+                                                                ),
+                                                            )
+                                                            .await?;
+                                                        }
+                                                    }
+                                                }
+                                                conn.send_packet(
+                                                    s2c::BLOCK_CHANGED_ACK,
+                                                    &encode_block_changed_ack(use_pkt.sequence),
+                                                )
+                                                .await?;
+                                                continue;
+                                            } else if !is_sneaking && server_world::portal::is_respawn_anchor(clicked_state) {
+                                                let charges = server_world::portal::respawn_anchor_charges(clicked_state).unwrap_or(0);
+                                                let held_now = state
+                                                    .world
+                                                    .mutate_player(entity_id, |p| p.inventory.main[held_slot])
+                                                    .unwrap_or(ItemStack::EMPTY);
+                                                let glowstone_id = item_id::GLOWSTONE;
+                                                if held_now.item_id == glowstone_id && charges < 4 {
+                                                    let next_st = server_world::portal::with_respawn_anchor_charges(charges + 1);
+                                                    if state.world.set_block(use_pkt.pos.0, use_pkt.pos.1, use_pkt.pos.2, next_st) {
+                                                        let anchor_cpos = ChunkPos {
+                                                            x: use_pkt.pos.0.div_euclid(16),
+                                                            z: use_pkt.pos.2.div_euclid(16),
+                                                        };
+                                                        state.world.broadcast_chunk(
+                                                            anchor_cpos,
+                                                            s2c::BLOCK_UPDATE,
+                                                            encode_block_update(use_pkt.pos.0, use_pkt.pos.1, use_pkt.pos.2, next_st),
+                                                        );
+                                                        if let Some(cpkt) = state.world.reencode_chunk_packet(anchor_cpos) {
+                                                            state.world.broadcast_chunk(anchor_cpos, s2c::LEVEL_CHUNK_WITH_LIGHT, cpkt);
+                                                        }
+                                                        if game_mode == GameMode::Survival
+                                                            && let Some(inv_after) = state.world.mutate_player(entity_id, |p| {
+                                                                let _ = p.inventory.consume_slot(held_slot, 1);
+                                                                p.inventory.clone()
+                                                            })
+                                                        {
+                                                            sync_player_inventory(conn, &inv_after).await?;
+                                                        }
+                                                        send_chat(conn, &format!("[Respawn Anchor] Charged ({}/4).", charges + 1)).await?;
+                                                    }
+                                                } else if charges > 0 {
+                                                    if state.world.is_nether() {
+                                                        state.world.mutate_player(entity_id, |p| {
+                                                            p.anchor_spawn = Some([use_pkt.pos.0, use_pkt.pos.1, use_pkt.pos.2]);
+                                                        });
+                                                        send_chat(conn, "[Respawn Anchor] Nether respawn point set!").await?;
+                                                    } else {
+                                                        // Overworld/Annex explosion parity!
+                                                        trigger_dimension_block_explosion(conn, state, entity_id, username, use_pkt.pos, "Respawn Anchor").await?;
+                                                    }
+                                                } else {
+                                                    send_chat(conn, "[Respawn Anchor] Right-click with Glowstone to charge.").await?;
+                                                }
+                                                conn.send_packet(
+                                                    s2c::BLOCK_CHANGED_ACK,
+                                                    &encode_block_changed_ack(use_pkt.sequence),
+                                                )
+                                                .await?;
+                                                continue;
+                                            } else if !is_sneaking && server_world::placement::is_bed_name(clicked_bare)
+                                            {
+                                                if state.world.is_nether() || state.world.is_end() {
+                                                    trigger_dimension_block_explosion(conn, state, entity_id, username, use_pkt.pos, "Bed").await?;
+                                                    conn.send_packet(
+                                                        s2c::BLOCK_CHANGED_ACK,
+                                                        &encode_block_changed_ack(use_pkt.sequence),
+                                                    )
+                                                    .await?;
+                                                    continue;
+                                                }
+                                                let bed_pos = [
+                                                    use_pkt.pos.0 as f64 + 0.5,
+                                                    use_pkt.pos.1 as f64 + 1.0,
+                                                    use_pkt.pos.2 as f64 + 0.5,
+                                                ];
+                                                state.world.mutate_player(entity_id, |p| {
+                                                    p.bed_spawn = Some(bed_pos);
+                                                });
+                                                let (_, cur_day) = state.world.clock_snapshot();
+                                                if cur_day >= 12_500 {
+                                                    let (gt, dt) = state.world.set_day_time(1_000);
+                                                    state.world.set_raining(false);
+                                                    state.world.broadcast_all(
+                                                        s2c::SET_TIME,
+                                                        encode_set_time_26_3(gt, dt, 1.0),
+                                                    );
                                                     state
                                                         .world
-                                                        .broadcast_all(s2c::LEVEL_CHUNK_WITH_LIGHT, cpkt);
+                                                        .broadcast_all(s2c::GAME_EVENT, encode_game_event(2, 0.0));
+                                                    send_chat(
+                                                        conn,
+                                                        "[Bed] Respawn point set & slept through the night until morning!",
+                                                    )
+                                                    .await?;
+                                                } else {
+                                                    send_chat(conn, "[Bed] Respawn point set!").await?;
+                                                }
+                                                conn.send_packet(
+                                                    s2c::BLOCK_CHANGED_ACK,
+                                                    &encode_block_changed_ack(use_pkt.sequence),
+                                                )
+                                                .await?;
+                                                continue;
+                                            } else if !is_sneaking
+                                                && let Some((nst, inst, note)) = state
+                                                    .world
+                                                    .tune_and_play_note_block(use_pkt.pos, clicked_state)
+                                            {
+                                                state.world.broadcast_block_chunk(
+            use_pkt.pos.0,
+            use_pkt.pos.2,
+            s2c::BLOCK_UPDATE,
+            encode_block_update(
+            use_pkt.pos.0,
+            use_pkt.pos.1,
+            use_pkt.pos.2,
+                                                        nst,
+                                                    ),
+                                                );
+                                                crate::sounds::broadcast_note_block_sound(
+                                                    state.world,
+                                                    inst,
+                                                    note,
+                                                    use_pkt.pos,
+                                                );
+                                                conn.send_packet(
+                                                    s2c::BLOCK_CHANGED_ACK,
+                                                    &encode_block_changed_ack(use_pkt.sequence),
+                                                )
+                                                .await?;
+                                                continue;
+                                            } else if !is_sneaking
+                                                && server_world::automation::is_jukebox(clicked_state)
+                                                && let Some((jst, inserted_disc, ejected_disc)) = {
+                                                    let held_id = state
+                                                        .world
+                                                        .mutate_player(entity_id, |p| p.inventory.main[held_slot].item_id)
+                                                        .unwrap_or(0);
+                                                    state.world.interact_jukebox(use_pkt.pos, clicked_state, held_id)
+                                                }
+                                            {
+                                                state.world.broadcast_block_chunk(
+            use_pkt.pos.0,
+            use_pkt.pos.2,
+            s2c::BLOCK_UPDATE,
+            encode_block_update(
+            use_pkt.pos.0,
+            use_pkt.pos.1,
+            use_pkt.pos.2,
+                                                        jst,
+                                                    ),
+                                                );
+                                                if let Some(disc_id) = inserted_disc {
+                                                    if game_mode == GameMode::Survival
+                                                        && let Some(inv_after) =
+                                                            state.world.mutate_player(entity_id, |p| {
+                                                                let _ = p.inventory.consume_slot(held_slot, 1);
+                                                                p.inventory.clone()
+                                                            })
+                                                    {
+                                                        sync_player_inventory(conn, &inv_after).await?;
+                                                    }
+                                                    crate::sounds::broadcast_music_disc_sound(
+                                                        state.world,
+                                                        disc_id,
+                                                        use_pkt.pos,
+                                                    );
+                                                }
+                                                if let Some(disc_stack) = ejected_disc {
+                                                    let drop_eid =
+                                                        state.next_entity_id.fetch_add(1, Ordering::Relaxed);
+                                                    let drop = state.world.spawn_item_drop(
+                                                        drop_eid,
+                                                        disc_stack.item_id,
+                                                        disc_stack.count,
+                                                        [
+                                                            use_pkt.pos.0 as f64 + 0.5,
+                                                            use_pkt.pos.1 as f64 + 1.1,
+                                                            use_pkt.pos.2 as f64 + 0.5,
+                                                        ],
+                                                    );
+                                                    state.world.broadcast_chunk(
+            chunk_of_pos(drop.position),
+            s2c::ADD_ENTITY,
+            encode_add_entity(
+            drop.entity_id,
+                                                            drop.uuid,
+                                                            server_entity::WorldItemDrop::PROTOCOL_ENTITY_TYPE,
+                                                            drop.position,
+                                                            0.0,
+                                                            0.0,
+                                                        ),
+                                                    );
+                                                }
+                                                for (wpos, wst) in
+                                                    state.world.notify_redstone_update(use_pkt.pos)
+                                                {
+                                                    state.world.broadcast_block_chunk(
+            wpos.0,
+            wpos.2,
+            s2c::BLOCK_UPDATE,
+            encode_block_update(
+            wpos.0,
+            wpos.1,
+            wpos.2, wst),
+                                                    );
+                                                }
+                                                conn.send_packet(
+                                                    s2c::BLOCK_CHANGED_ACK,
+                                                    &encode_block_changed_ack(use_pkt.sequence),
+                                                )
+                                                .await?;
+                                                continue;
+                                            } else if !is_sneaking
+                                                && generated_blocks::block_by_state_id(clicked_state)
+                                                    .is_some_and(|b| b.name == "minecraft:vault")
+                                            {
+                                                let held_id = state
+                                                    .world
+                                                    .mutate_player(entity_id, |p| {
+                                                        p.inventory.main[held_slot].item_id
+                                                    })
+                                                    .unwrap_or(0);
+                                                if let Some(unlocked) = state
+                                                    .world
+                                                    .try_unlock_vault(use_pkt.pos, clicked_state, uuid, held_id)
+                                                {
+                                                    let (vst, ominous, loot) =
+                                                        (unlocked.new_state, unlocked.ominous, unlocked.loot);
+                                                    state.world.broadcast_block_chunk(
+            use_pkt.pos.0,
+            use_pkt.pos.2,
+            s2c::BLOCK_UPDATE,
+            encode_block_update(
+            use_pkt.pos.0,
+            use_pkt.pos.1,
+            use_pkt.pos.2,
+                                                            vst,
+                                                        ),
+                                                    );
+                                                    crate::sounds::broadcast_pos_sound(
+                                                        state.world,
+                                                        solara_data::generated_sounds::id::BLOCK_VAULT_EJECT_ITEM,
+                                                        server_protocol::survival::SoundSource::Blocks,
+                                                        [
+                                                            use_pkt.pos.0 as f64 + 0.5,
+                                                            use_pkt.pos.1 as f64 + 0.5,
+                                                            use_pkt.pos.2 as f64 + 0.5,
+                                                        ],
+                                                        1.0,
+                                                        1.0,
+                                                    );
+                                                    for (item_id_val, cnt) in loot {
+                                                        let drop_eid = state
+                                                            .next_entity_id
+                                                            .fetch_add(1, Ordering::Relaxed);
+                                                        let drop = state.world.spawn_item_drop(
+                                                            drop_eid,
+                                                            item_id_val,
+                                                            cnt,
+                                                            [
+                                                                use_pkt.pos.0 as f64 + 0.5,
+                                                                use_pkt.pos.1 as f64 + 1.15,
+                                                                use_pkt.pos.2 as f64 + 0.5,
+                                                            ],
+                                                        );
+                                                        state.world.broadcast_chunk(
+            chunk_of_pos(drop.position),
+            s2c::ADD_ENTITY,
+            encode_add_entity(
+            drop.entity_id,
+                                                                drop.uuid,
+                                                                WorldItemDrop::PROTOCOL_ENTITY_TYPE,
+                                                                drop.position,
+                                                                0.0,
+                                                                0.0,
+                                                            ),
+                                                        );
+                                                    }
+                                                    let adv = if ominous {
+                                                        "minecraft:adventure/revaulting"
+                                                    } else {
+                                                        "minecraft:adventure/under_lock_and_key"
+                                                    };
+                                                    let _ = state.world.mutate_player(entity_id, |p| {
+                                                        p.advancements.grant(adv)
+                                                    });
+                                                    if game_mode == GameMode::Survival
+                                                        && let Some(inv_after) =
+                                                            state.world.mutate_player(entity_id, |p| {
+                                                                let _ =
+                                                                    p.inventory.consume_slot(held_slot, 1);
+                                                                p.inventory.clone()
+                                                            })
+                                                    {
+                                                        sync_player_inventory(conn, &inv_after).await?;
+                                                    }
+                                                }
+                                                conn.send_packet(
+                                                    s2c::BLOCK_CHANGED_ACK,
+                                                    &encode_block_changed_ack(use_pkt.sequence),
+                                                )
+                                                .await?;
+                                                continue;
+                                            } else if !is_sneaking
+                                                && let Some(rs_edits) = state
+                                                    .world
+                                                    .toggle_redstone_block(use_pkt.pos, clicked_state)
+                                            {
+                                                let powered = rs_edits.first().is_some_and(|&(_, st)| {
+                                                    server_world::redstone::is_powered_prop(st)
+                                                });
+                                                crate::sounds::broadcast_redstone_click_sound(
+                                                    state.world,
+                                                    clicked_bare,
+                                                    powered,
+                                                    use_pkt.pos,
+                                                );
+                                                for (epos, est) in rs_edits {
+                                                    state.world.broadcast_block_chunk(
+            epos.0,
+            epos.2,
+            s2c::BLOCK_UPDATE,
+            encode_block_update(
+            epos.0,
+            epos.1,
+            epos.2, est),
+                                                    );
+                                                }
+                                                conn.send_packet(
+                                                    s2c::BLOCK_CHANGED_ACK,
+                                                    &encode_block_changed_ack(use_pkt.sequence),
+                                                )
+                                                .await?;
+                                                continue;
+                                            } else if !is_sneaking
+                                                && let Some(toggle_edits) =
+                                                    server_world::placement::toggle_interactive_block(
+                                                        use_pkt.pos,
+                                                        clicked_state,
+                                                        &|qx, qy, qz| state.world.get_block(qx, qy, qz),
+                                                    )
+                                            {
+                                                let mut door_sound_sent = false;
+                                                for (epos, est) in toggle_edits {
+                                                    if state.world.set_block(epos.0, epos.1, epos.2, est) {
+                                                        if !door_sound_sent {
+                                                            door_sound_sent = true;
+                                                            crate::sounds::broadcast_door_toggle_sound(
+                                                                state.world,
+                                                                clicked_bare,
+                                                                est,
+                                                                epos,
+                                                            );
+                                                        }
+                                                        state.world.broadcast_block_chunk(
+            epos.0,
+            epos.2,
+            s2c::BLOCK_UPDATE,
+            encode_block_update(
+            epos.0,
+            epos.1,
+            epos.2, est),
+                                                        );
+                                                    }
+                                                }
+                                                conn.send_packet(
+                                                    s2c::BLOCK_CHANGED_ACK,
+                                                    &encode_block_changed_ack(use_pkt.sequence),
+                                                )
+                                                .await?;
+                                                continue;
+                                            }
+
+                                            let held_stack = state
+                                                .world
+                                                .mutate_player(entity_id, |p| p.inventory.main[held_slot])
+                                                .unwrap_or(ItemStack::EMPTY);
+
+                                            if matches!(
+                                                held_stack.item_id,
+                                                item_id::BUCKET | item_id::WATER_BUCKET | item_id::LAVA_BUCKET
+                                            ) {
+                                                let off = server_world::placement::face_offset(use_pkt.direction);
+                                                let adj_pos = (
+                                                    use_pkt.pos.0 + off.0,
+                                                    use_pkt.pos.1 + off.1,
+                                                    use_pkt.pos.2 + off.2,
+                                                );
+                                                apply_bucket_interaction(
+                                                    conn,
+                                                    state,
+                                                    entity_id,
+                                                    username,
+                                                    uuid,
+                                                    game_mode,
+                                                    held_slot,
+                                                    held_stack,
+                                                    use_pkt.pos,
+                                                    adj_pos,
+                                                    is_sneaking,
+                                                )
+                                                .await?;
+                                                conn.send_packet(
+                                                    s2c::BLOCK_CHANGED_ACK,
+                                                    &encode_block_changed_ack(use_pkt.sequence),
+                                                )
+                                                .await?;
+                                                continue;
+                                            } else if held_stack.item_id == item_id::ARMOR_STAND {
+                                                let off = server_world::placement::face_offset(use_pkt.direction);
+                                                let sp = [
+                                                    (use_pkt.pos.0 + off.0) as f64 + 0.5,
+                                                    (use_pkt.pos.1 + off.1) as f64,
+                                                    (use_pkt.pos.2 + off.2) as f64 + 0.5,
+                                                ];
+                                                let stand = state.world.place_armor_stand(
+                                                    sp,
+                                                    player_yaw,
+                                                    &state.next_entity_id,
+                                                );
+                                                state.world.broadcast_chunk(
+            chunk_of_pos(stand.position),
+            s2c::ADD_ENTITY,
+            encode_add_entity(
+            stand.entity_id,
+                                                        stand.uuid,
+                                                        solara_data::generated_entities::id::ARMOR_STAND as i32,
+                                                        stand.position,
+                                                        stand.yaw_deg,
+                                                        0.0,
+                                                    ),
+                                                );
+                                                crate::sounds::broadcast_armor_stand_sound(
+                                                    state.world,
+                                                    0,
+                                                    stand.position,
+                                                );
+                                                if game_mode == GameMode::Survival
+                                                    && let Some(inv_after) =
+                                                        state.world.mutate_player(entity_id, |p| {
+                                                            let _ = p.inventory.consume_slot(held_slot, 1);
+                                                            p.inventory.clone()
+                                                        })
+                                                {
+                                                    sync_player_inventory(conn, &inv_after).await?;
+                                                }
+                                                conn.send_packet(
+                                                    s2c::BLOCK_CHANGED_ACK,
+                                                    &encode_block_changed_ack(use_pkt.sequence),
+                                                )
+                                                .await?;
+                                                continue;
+                                            } else if held_stack.item_id == item_id::GLASS_BOTTLE {
+                                                let off = server_world::placement::face_offset(use_pkt.direction);
+                                                let adj = (
+                                                    use_pkt.pos.0 + off.0,
+                                                    use_pkt.pos.1 + off.1,
+                                                    use_pkt.pos.2 + off.2,
+                                                );
+                                                let hits_water = server_world::fluids::is_water_or_waterlogged(
+                                                    state.world.get_block(use_pkt.pos.0, use_pkt.pos.1, use_pkt.pos.2),
+                                                ) || server_world::fluids::is_water_or_waterlogged(
+                                                    state.world.get_block(adj.0, adj.1, adj.2),
+                                                );
+                                                if hits_water {
+                                                    crate::sounds::broadcast_bottle_fill_sound(
+                                                        state.world,
+                                                        use_pkt.pos,
+                                                    );
+                                                    if let Some(inv_after) = state.world.mutate_player(entity_id, |p| {
+                                                        let _ = p.inventory.consume_slot(held_slot, 1);
+                                                        let water_bottle =
+                                                            ItemStack::with_potion(item_id::POTION, 1, 0);
+                                                        if p.inventory.main[held_slot].is_empty() {
+                                                            p.inventory.main[held_slot] = water_bottle;
+                                                        } else {
+                                                            let _ = p.inventory.insert(water_bottle);
+                                                        }
+                                                        p.inventory.clone()
+                                                    }) {
+                                                        sync_player_inventory(conn, &inv_after).await?;
+                                                    }
+                                                    conn.send_packet(
+                                                        s2c::BLOCK_CHANGED_ACK,
+                                                        &encode_block_changed_ack(use_pkt.sequence),
+                                                    )
+                                                    .await?;
+                                                    continue;
+                                                }
+                                            } else if held_stack.item_id == item_id::FLINT_AND_STEEL {
+                                                if server_world::placement::bare_block_name(clicked_state) == "tnt"
+                                                    && let Some(tnt) = state.world.prime_tnt(
+                                                        use_pkt.pos,
+                                                        server_world::physics_sim::DEFAULT_TNT_FUSE_TICKS,
+                                                        &state.next_entity_id,
+                                                    )
+                                                {
+                                                    state.world.broadcast_block_chunk(
+            use_pkt.pos.0,
+            use_pkt.pos.2,
+            s2c::BLOCK_UPDATE,
+            encode_block_update(
+            use_pkt.pos.0,
+            use_pkt.pos.1,
+            use_pkt.pos.2,
+                                                            generated_blocks::default_state::AIR,
+                                                        ),
+                                                    );
+                                                    state.world.broadcast_chunk(
+            chunk_of_pos(tnt.position),
+            s2c::ADD_ENTITY,
+            encode_add_entity(
+            tnt.entity_id,
+                                                            tnt.uuid,
+                                                            solara_data::generated_entities::id::TNT as i32,
+                                                            tnt.position,
+                                                            0.0,
+                                                            0.0,
+                                                        ),
+                                                    );
+                                                    crate::sounds::broadcast_tnt_primed_sound(
+                                                        state.world,
+                                                        tnt.position,
+                                                    );
+                                                    if game_mode == GameMode::Survival
+                                                        && let Some(Some((slot, st, _))) =
+                                                            state.world.mutate_player(entity_id, |p| {
+                                                                p.inventory.damage_held_item(1)
+                                                            })
+                                                    {
+                                                        conn.send_packet(
+                                                            s2c::SET_PLAYER_INVENTORY,
+                                                            &encode_set_player_inventory_slot_full(
+                                                                slot,
+                                                                to_wire_item(&st),
+                                                            ),
+                                                        )
+                                                        .await?;
+                                                    }
+                                                    conn.send_packet(
+                                                        s2c::BLOCK_CHANGED_ACK,
+                                                        &encode_block_changed_ack(use_pkt.sequence),
+                                                    )
+                                                    .await?;
+                                                    continue;
+                                                }
+                                                let off = server_world::placement::face_offset(use_pkt.direction);
+                                                let fire_pos = (
+                                                    use_pkt.pos.0 + off.0,
+                                                    use_pkt.pos.1 + off.1,
+                                                    use_pkt.pos.2 + off.2,
+                                                );
+                                                if generated_blocks::is_air_state(
+                                                    state.world.get_block(fire_pos.0, fire_pos.1, fire_pos.2),
+                                                ) && let Some((portal_axis, portal_cells)) =
+                                                    server_world::portal::find_portal_frame_blocks(
+                                                        [fire_pos.0, fire_pos.1, fire_pos.2],
+                                                        |qx, qy, qz| state.world.get_block(qx, qy, qz),
+                                                    )
+                                                {
+                                                    let portal_st = server_world::portal::nether_portal_state(portal_axis);
+                                                    let mut dirty_chunks = HashSet::new();
+                                                    for [px, py, pz] in portal_cells {
+                                                        if state.world.set_block(px, py, pz, portal_st) {
+                                                            state.world.broadcast_block_chunk(
+                                                                px,
+                                                                pz,
+                                                                s2c::BLOCK_UPDATE,
+                                                                encode_block_update(px, py, pz, portal_st),
+                                                            );
+                                                            dirty_chunks.insert(ChunkPos {
+                                                                x: px.div_euclid(16),
+                                                                z: pz.div_euclid(16),
+                                                            });
+                                                        }
+                                                    }
+                                                    for cpos in dirty_chunks {
+                                                        if let Some(cpkt) = state.world.reencode_chunk_packet(cpos) {
+                                                            state.world.broadcast_chunk(cpos, s2c::LEVEL_CHUNK_WITH_LIGHT, cpkt);
+                                                        }
+                                                    }
+                                                    if game_mode == GameMode::Survival
+                                                        && let Some(Some((slot, st, _))) =
+                                                            state.world.mutate_player(entity_id, |p| {
+                                                                p.inventory.damage_held_item(1)
+                                                            })
+                                                    {
+                                                        conn.send_packet(
+                                                            s2c::SET_PLAYER_INVENTORY,
+                                                            &encode_set_player_inventory_slot_full(
+                                                                slot,
+                                                                to_wire_item(&st),
+                                                            ),
+                                                        )
+                                                        .await?;
+                                                    }
+                                                    send_chat(conn, "[Nether Portal] Portal ignited!").await?;
+                                                } else if generated_blocks::is_air_state(
+                                                    state.world.get_block(fire_pos.0, fire_pos.1, fire_pos.2),
+                                                ) && let Some(fire_st) =
+                                                    generated_blocks::default_state_by_name("fire")
+                                                {
+                                                    let mut bev = BlockChangeEvent {
+                                                        player_username: username.to_owned(),
+                                                        player_uuid: uuid,
+                                                        pos: fire_pos,
+                                                        kind: BlockChangeKind::Place,
+                                                        new_state_id: fire_st,
+                                                        cancelled: false,
+                                                    };
+                                                    state.plugins.fire_block_change(&mut bev);
+                                                    if !bev.cancelled
+                                                        && state.world.set_block(
+                                                            fire_pos.0,
+                                                            fire_pos.1,
+                                                            fire_pos.2,
+                                                            fire_st,
+                                                        )
+                                                    {
+                                                        state.world.broadcast_block_chunk(
+            fire_pos.0,
+            fire_pos.2,
+            s2c::BLOCK_UPDATE,
+            encode_block_update(
+            fire_pos.0,
+            fire_pos.1,
+            fire_pos.2,
+                                                                fire_st,
+                                                            ),
+                                                        );
+                                                        state.world.schedule_fluid_pos(
+                                                            fire_pos,
+                                                            server_world::fluids::FIRE_TICK_DELAY,
+                                                        );
+                                                        let fire_cpos = ChunkPos {
+                                                            x: fire_pos.0.div_euclid(16),
+                                                            z: fire_pos.2.div_euclid(16),
+                                                        };
+                                                        if let Some(cpkt) =
+                                                            state.world.reencode_chunk_packet(fire_cpos)
+                                                        {
+                                                            state.world.broadcast_chunk(
+                                                                fire_cpos,
+                                                                s2c::LEVEL_CHUNK_WITH_LIGHT,
+                                                                cpkt,
+                                                            );
+                                                        }
+                                                        if game_mode == GameMode::Survival
+                                                            && let Some(Some((slot, st, _))) =
+                                                                state.world.mutate_player(entity_id, |p| {
+                                                                    p.inventory.damage_held_item(1)
+                                                                })
+                                                        {
+                                                            conn.send_packet(
+                                                                s2c::SET_PLAYER_INVENTORY,
+                                                                &encode_set_player_inventory_slot_full(
+                                                                    slot,
+                                                                    to_wire_item(&st),
+                                                                ),
+                                                            )
+                                                            .await?;
+                                                        }
+                                                    }
+                                                }
+                                                conn.send_packet(
+                                                    s2c::BLOCK_CHANGED_ACK,
+                                                    &encode_block_changed_ack(use_pkt.sequence),
+                                                )
+                                                .await?;
+                                                continue;
+                                            }
+
+                                            // Farming: Hoe Tilling (dirt / grass_block / dirt_path -> farmland)
+                                            if held_stack.tool_category_and_tier().0 == ToolCategory::Hoe
+                                                && let Some(farmland_st) = server_world::farming::try_till_with_hoe(
+                                                    use_pkt.pos,
+                                                    |qx, qy, qz| state.world.get_block(qx, qy, qz),
+                                                )
+                                            {
+                                                if state.world.set_block(
+                                                    use_pkt.pos.0,
+                                                    use_pkt.pos.1,
+                                                    use_pkt.pos.2,
+                                                    farmland_st,
+                                                ) {
+                                                    crate::sounds::broadcast_hoe_till_sound(
+                                                        state.world,
+                                                        use_pkt.pos,
+                                                    );
+                                                    state.world.broadcast_block_chunk(
+            use_pkt.pos.0,
+            use_pkt.pos.2,
+            s2c::BLOCK_UPDATE,
+            encode_block_update(
+            use_pkt.pos.0,
+            use_pkt.pos.1,
+            use_pkt.pos.2,
+                                                            farmland_st,
+                                                        ),
+                                                    );
+                                                    if game_mode == GameMode::Survival {
+                                                        let roll = (state.world.clock_snapshot().0 as u8)
+                                                            .wrapping_add(use_pkt.pos.0 as u8);
+                                                        if let Some(Some((slot, st, _))) =
+                                                            state.world.mutate_player(entity_id, |p| {
+                                                                p.inventory.damage_held_item_with_roll(1, roll)
+                                                            })
+                                                        {
+                                                            conn.send_packet(
+                                                                s2c::SET_PLAYER_INVENTORY,
+                                                                &encode_set_player_inventory_slot_full(
+                                                                    slot,
+                                                                    to_wire_item(&st),
+                                                                ),
+                                                            )
+                                                            .await?;
+                                                        }
+                                                    }
+                                                }
+                                                conn.send_packet(
+                                                    s2c::BLOCK_CHANGED_ACK,
+                                                    &encode_block_changed_ack(use_pkt.sequence),
+                                                )
+                                                .await?;
+                                                continue;
+                                            }
+
+                                            // Farming: Bone Meal crop growth acceleration
+                                            if held_stack.item_id == item_id::BONE_MEAL {
+                                                let rng = (state.world.clock_snapshot().0 as u64)
+                                                    ^ (use_pkt.pos.0 as u64).wrapping_mul(31)
+                                                    ^ (use_pkt.pos.2 as u64).wrapping_mul(17);
+                                                if let Some(grown_st) =
+                                                    server_world::farming::apply_bone_meal_to_crop(clicked_state, rng)
+                                                {
+                                                    if state.world.set_block(
+                                                        use_pkt.pos.0,
+                                                        use_pkt.pos.1,
+                                                        use_pkt.pos.2,
+                                                        grown_st,
+                                                    ) {
+                                                        crate::sounds::broadcast_bone_meal_sound(
+                                                            state.world,
+                                                            use_pkt.pos,
+                                                        );
+                                                        state.world.broadcast_block_chunk(
+            use_pkt.pos.0,
+            use_pkt.pos.2,
+            s2c::BLOCK_UPDATE,
+            encode_block_update(
+            use_pkt.pos.0,
+            use_pkt.pos.1,
+            use_pkt.pos.2,
+                                                                grown_st,
+                                                            ),
+                                                        );
+                                                        state.world.broadcast_block_chunk(
+                                                            use_pkt.pos.0,
+                                                            use_pkt.pos.2,
+                                                            s2c::LEVEL_EVENT,
+                                                            encode_level_event(1505, use_pkt.pos, 15, false),
+                                                        );
+                                                        if game_mode == GameMode::Survival
+                                                            && let Some(Some(after)) =
+                                                                state.world.mutate_player(entity_id, |p| {
+                                                                    p.inventory.consume_slot(held_slot, 1)
+                                                                })
+                                                        {
+                                                            conn.send_packet(
+                                                                s2c::SET_PLAYER_INVENTORY,
+                                                                &encode_set_player_inventory_slot_full(
+                                                                    held_slot,
+                                                                    to_wire_item(&after),
+                                                                ),
+                                                            )
+                                                            .await?;
+                                                        }
+                                                    }
+                                                    conn.send_packet(
+                                                        s2c::BLOCK_CHANGED_ACK,
+                                                        &encode_block_changed_ack(use_pkt.sequence),
+                                                    )
+                                                    .await?;
+                                                    continue;
                                                 }
                                             }
-                                            if applied_any
-                                                && game_mode == GameMode::Survival
-                                                && let Some(Some(after)) =
+
+                                            // Farming: Planting crop seeds (wheat_seeds / carrot / potato / beetroot_seeds) on farmland
+                                            if let Some((plant_pos, crop_st)) = server_world::farming::try_plant_crop(
+                                                held_stack.item_id,
+                                                use_pkt.pos,
+                                                use_pkt.direction,
+                                                |qx, qy, qz| state.world.get_block(qx, qy, qz),
+                                            ) {
+                                                if state.world.set_block(
+                                                    plant_pos.0,
+                                                    plant_pos.1,
+                                                    plant_pos.2,
+                                                    crop_st,
+                                                ) {
+                                                    crate::sounds::broadcast_crop_plant_sound(
+                                                        state.world,
+                                                        plant_pos,
+                                                    );
+                                                    state.world.broadcast_block_chunk(
+            plant_pos.0,
+            plant_pos.2,
+            s2c::BLOCK_UPDATE,
+            encode_block_update(
+            plant_pos.0,
+            plant_pos.1,
+            plant_pos.2,
+                                                            crop_st,
+                                                        ),
+                                                    );
+                                                    if game_mode == GameMode::Survival
+                                                        && let Some(Some(after)) =
+                                                            state.world.mutate_player(entity_id, |p| {
+                                                                p.inventory.consume_slot(held_slot, 1)
+                                                            })
+                                                    {
+                                                        conn.send_packet(
+                                                            s2c::SET_PLAYER_INVENTORY,
+                                                            &encode_set_player_inventory_slot_full(
+                                                                held_slot,
+                                                                to_wire_item(&after),
+                                                            ),
+                                                        )
+                                                        .await?;
+                                                    }
+                                                }
+                                                conn.send_packet(
+                                                    s2c::BLOCK_CHANGED_ACK,
+                                                    &encode_block_changed_ack(use_pkt.sequence),
+                                                )
+                                                .await?;
+                                                continue;
+                                            }
+
+                                            if held_stack.item_id == item_id::FISHING_ROD {
+                                                handle_fishing_rod_use(
+                                                    conn,
+                                                    state,
+                                                    entity_id,
+                                                    player_pos,
+                                                    player_yaw,
+                                                    player_pitch,
+                                                    game_mode,
+                                                    held_slot,
+                                                )
+                                                .await?;
+                                                conn.send_packet(
+                                                    s2c::BLOCK_CHANGED_ACK,
+                                                    &encode_block_changed_ack(use_pkt.sequence),
+                                                )
+                                                .await?;
+                                                continue;
+                                            }
+
+                                            if let Some(vkind) = VehicleKind::from_item_id(held_stack.item_id) {
+                                                let clicked_st = state.world.get_block(
+                                                    use_pkt.pos.0,
+                                                    use_pkt.pos.1,
+                                                    use_pkt.pos.2,
+                                                );
+                                                let on_rail = vkind.is_minecart()
+                                                    && generated_blocks::block_by_state_id(clicked_st)
+                                                        .map(|b| {
+                                                            server_world::placement::is_rail_name(
+                                                                b.name.strip_prefix("minecraft:").unwrap_or(b.name),
+                                                            )
+                                                        })
+                                                        .unwrap_or(false);
+                                                let vpos = if on_rail {
+                                                    [
+                                                        f64::from(use_pkt.pos.0) + 0.5,
+                                                        f64::from(use_pkt.pos.1) + 0.0625,
+                                                        f64::from(use_pkt.pos.2) + 0.5,
+                                                    ]
+                                                } else {
+                                                    let (dx, dy, dz) = match use_pkt.direction {
+                                                        0 => (0, -1, 0),
+                                                        1 => (0, 1, 0),
+                                                        2 => (0, 0, -1),
+                                                        3 => (0, 0, 1),
+                                                        4 => (-1, 0, 0),
+                                                        _ => (1, 0, 0),
+                                                    };
+                                                    [
+                                                        f64::from(use_pkt.pos.0 + dx) + 0.5,
+                                                        f64::from(use_pkt.pos.1 + dy) + 0.05,
+                                                        f64::from(use_pkt.pos.2 + dz) + 0.5,
+                                                    ]
+                                                };
+                                                let vid = state.next_entity_id.fetch_add(1, Ordering::Relaxed);
+                                                let veh = state.world.spawn_vehicle(
+                                                    vid,
+                                                    vkind,
+                                                    vpos,
+                                                    player_yaw.rem_euclid(360.0),
+                                                );
+                                                state.world.broadcast_chunk(
+            chunk_of_pos(veh.position),
+            s2c::ADD_ENTITY,
+            encode_add_entity(
+            veh.entity_id,
+                                                        veh.uuid,
+                                                        veh.kind.protocol_entity_type(),
+                                                        veh.position,
+                                                        veh.yaw_deg,
+                                                        0.0,
+                                                    ),
+                                                );
+                                                if game_mode == GameMode::Survival
+                                                    && let Some(Some(after)) =
+                                                        state.world.mutate_player(entity_id, |p| {
+                                                            p.inventory.consume_slot(held_slot, 1)
+                                                        })
+                                                {
+                                                    conn.send_packet(
+                                                        s2c::SET_PLAYER_INVENTORY,
+                                                        &encode_set_player_inventory_slot_full(
+                                                            held_slot,
+                                                            to_wire_item(&after),
+                                                        ),
+                                                    )
+                                                    .await?;
+                                                }
+                                                conn.send_packet(
+                                                    s2c::BLOCK_CHANGED_ACK,
+                                                    &encode_block_changed_ack(use_pkt.sequence),
+                                                )
+                                                .await?;
+                                                continue;
+                                            }
+
+                                            let place_item_key: Option<&str> = held_stack.key().filter(|&k| {
+                                                generated_blocks::block_by_name(k).is_some()
+                                                    || matches!(
+                                                        k.strip_prefix("minecraft:").unwrap_or(k),
+                                                        "torch" | "soul_torch" | "redstone_torch"
+                                                    )
+                                            });
+
+                                            if let Some(item_key) = place_item_key {
+                                                if let Some(edits) = server_world::placement::resolve_block_placement(
+                                                    server_world::placement::PlacementRequest {
+                                                        item_key,
+                                                        clicked_pos: use_pkt.pos,
+                                                        face_direction: use_pkt.direction,
+                                                        cursor: use_pkt.cursor,
+                                                        player_yaw_deg: player_yaw,
+                                                        player_pitch_deg: player_pitch,
+                                                        sneaking: is_sneaking,
+                                                    },
+                                                    &|qx, qy, qz| state.world.get_block(qx, qy, qz),
+                                                )
+                                                    && let Some(&(primary_pos, primary_state)) = edits.first()
+                                                {
+                                                    let mut bev = BlockChangeEvent {
+                                                        player_username: username.to_owned(),
+                                                        player_uuid: uuid,
+                                                        pos: primary_pos,
+                                                        kind: BlockChangeKind::Place,
+                                                        new_state_id: primary_state,
+                                                        cancelled: false,
+                                                    };
+                                                    state.plugins.fire_block_change(&mut bev);
+                                                    if !bev.cancelled {
+                                                        let mut applied_any = false;
+                                                        let mut relight_chunks = HashSet::new();
+                                                        for (epos, est) in edits {
+                                                            if state.world.set_block(epos.0, epos.1, epos.2, est) {
+                                                                if !applied_any {
+                                                                    crate::sounds::broadcast_block_place_sound(
+                                                                        state.world,
+                                                                        est,
+                                                                        epos,
+                                                                    );
+                                                                }
+                                                                applied_any = true;
+                                                                let place_upd =
+                                                                    encode_block_update(epos.0, epos.1, epos.2, est);
+                                                                conn.send_packet(
+                                                                    s2c::BLOCK_UPDATE,
+                                                                    &place_upd,
+                                                                )
+                                                                .await?;
+                                                                state.world.broadcast_others(
+                                                                    entity_id,
+                                                                    s2c::BLOCK_UPDATE,
+                                                                    place_upd,
+                                                                );
+                                                                state.world.schedule_fluid_and_neighbors(epos);
+                                                                state.world.queue_gravity_around(epos);
+                                                                for (wpos, wst) in
+                                                                    state.world.notify_redstone_update(epos)
+                                                                {
+                                                                    state.world.broadcast_block_chunk(
+            wpos.0,
+            wpos.2,
+            s2c::BLOCK_UPDATE,
+            encode_block_update(
+            wpos.0,
+            wpos.1,
+            wpos.2, wst,
+                                                                        ),
+                                                                    );
+                                                                }
+                                                                if server_world::lighting::block_emission(est) > 0 {
+                                                                    relight_chunks.insert(ChunkPos {
+                                                                        x: epos.0.div_euclid(16),
+                                                                        z: epos.2.div_euclid(16),
+                                                                    });
+                                                                }
+                                                                let placed_name =
+                                                                    generated_blocks::block_by_state_id(est)
+                                                                        .map(|b| b.name)
+                                                                        .unwrap_or("");
+                                                                if matches!(
+                                                                    placed_name,
+                                                                    "minecraft:wither_skeleton_skull"
+                                                                        | "minecraft:wither_skeleton_wall_skull"
+                                                                ) {
+                                                                    let weid = state
+                                                                        .next_entity_id
+                                                                        .fetch_add(1, Ordering::Relaxed);
+                                                                    if let Some((wither, cleared)) =
+                                                                        state.world.try_summon_wither(epos, weid)
+                                                                    {
+                                                                        let air = generated_blocks::default_state::AIR;
+                                                                        for &(cx, cy, cz) in &cleared {
+                                                                            state.world.broadcast_block_chunk(
+                                                                                cx,
+                                                                                cz,
+                                                                                s2c::BLOCK_UPDATE,
+                                                                                encode_block_update(cx, cy, cz, air),
+                                                                            );
+                                                                        }
+                                                                        state.world.broadcast_chunk(
+            chunk_of_pos(wither.position),
+            s2c::ADD_ENTITY,
+            encode_add_entity(
+            wither.entity_id,
+                                                                                wither.uuid,
+                                                                                wither.kind.protocol_entity_type(),
+                                                                                wither.position,
+                                                                                wither.yaw_deg,
+                                                                                0.0,
+                                                                            ),
+                                                                        );
+                                                                        state.world.broadcast_all(
+                                                                            s2c::BOSS_EVENT,
+                                                                            encode_boss_event_add(
+                                                                                wither.uuid,
+                                                                                "Wither",
+                                                                                1.0,
+                                                                                BossBarColor::Purple,
+                                                                                BossBarOverlay::Progress,
+                                                                                BOSS_FLAG_DARKEN_SCREEN
+                                                                                    | BOSS_FLAG_CREATE_FOG,
+                                                                            ),
+                                                                        );
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                        for cpos in relight_chunks {
+                                                            if let Some(cpkt) =
+                                                                state.world.reencode_chunk_packet(cpos)
+                                                            {
+                                                                state.world.broadcast_chunk(
+                                                                    cpos,
+                                                                    s2c::LEVEL_CHUNK_WITH_LIGHT,
+                                                                    cpkt,
+                                                                );
+                                                            }
+                                                        }
+                                                        if applied_any
+                                                            && game_mode == GameMode::Survival
+                                                            && let Some(Some(after)) =
+                                                                state.world.mutate_player(entity_id, |p| {
+                                                                    p.inventory.consume_slot(held_slot, 1)
+                                                                })
+                                                        {
+                                                            conn.send_packet(
+                                                                s2c::SET_PLAYER_INVENTORY,
+                                                                &encode_set_player_inventory_slot_full(
+                                                                    held_slot,
+                                                                    to_wire_item(&after),
+                                                                ),
+                                                            )
+                                                            .await?;
+                                                        }
+                                                    }
+                                                }
+                                            } else if let Some((pts, sat)) = held_stack.food_nutrition()
+                                                && let Some(Some((vitals, after))) =
                                                     state.world.mutate_player(entity_id, |p| {
-                                                        p.inventory.consume_slot(held_slot, 1)
+                                                        if p.vitals.eat_food(pts, sat) {
+                                                            let s = p.inventory.consume_slot(held_slot, 1)?;
+                                                            Some((p.vitals, s))
+                                                        } else {
+                                                            None
+                                                        }
                                                     })
                                             {
+                                                crate::sounds::broadcast_eat_sound(state.world, entity_id);
+                                                conn.send_packet(
+                                                    s2c::SET_HEALTH,
+                                                    &encode_set_health(
+                                                        vitals.health,
+                                                        vitals.food,
+                                                        vitals.saturation,
+                                                    ),
+                                                )
+                                                .await?;
                                                 conn.send_packet(
                                                     s2c::SET_PLAYER_INVENTORY,
                                                     &encode_set_player_inventory_slot_full(
@@ -5617,1007 +5948,1020 @@ async fn handle_play(
                                                 .await?;
                                             }
                                         }
-                                    }
-                                } else if let Some((pts, sat)) = held_stack.food_nutrition()
-                                    && let Some(Some((vitals, after))) =
-                                        state.world.mutate_player(entity_id, |p| {
-                                            if p.vitals.eat_food(pts, sat) {
-                                                let s = p.inventory.consume_slot(held_slot, 1)?;
-                                                Some((p.vitals, s))
-                                            } else {
-                                                None
-                                            }
-                                        })
-                                {
-                                    crate::sounds::broadcast_eat_sound(state.world, entity_id);
-                                    conn.send_packet(
-                                        s2c::SET_HEALTH,
-                                        &encode_set_health(
-                                            vitals.health,
-                                            vitals.food,
-                                            vitals.saturation,
-                                        ),
-                                    )
-                                    .await?;
-                                    conn.send_packet(
-                                        s2c::SET_PLAYER_INVENTORY,
-                                        &encode_set_player_inventory_slot_full(
-                                            held_slot,
-                                            to_wire_item(&after),
-                                        ),
-                                    )
-                                    .await?;
-                                }
-                            }
-                            conn.send_packet(
-                                s2c::BLOCK_CHANGED_ACK,
-                                &encode_block_changed_ack(use_pkt.sequence),
-                            )
-                            .await?;
-                        }
-                        c2s::CONTAINER_CLICK => {
-                            let mut r = PacketReader::new(&payload);
-                            let click = decode_container_click(&mut r)?;
-                            if let Some(mode) = ClickMode::from_i32(click.mode) {
-                                if let Some((res, equip_upd)) = state.world.apply_mount_click(
-                                    entity_id,
-                                    click.container_id,
-                                    click.slot_num,
-                                    click.button_num,
-                                    mode,
-                                ) {
-                                    let wire_slots: Vec<WireItemStack<'_>> =
-                                        res.slots.iter().map(to_wire_item).collect();
-                                    conn.send_packet(
-                                        s2c::CONTAINER_SET_CONTENT,
-                                        &encode_container_set_content_full(
-                                            click.container_id,
-                                            res.state_id,
-                                            &wire_slots,
-                                            to_wire_item(&res.carried),
-                                        ),
-                                    )
-                                    .await?;
-                                    if let Some((meid, saddle, armor)) = equip_upd {
-                                        let s_item = if saddle {
-                                            ItemStack::new(item_id::SADDLE, 1)
-                                        } else {
-                                            ItemStack::EMPTY
-                                        };
-                                        let a_item = if armor > 0 {
-                                            ItemStack::new(armor, 1)
-                                        } else {
-                                            ItemStack::EMPTY
-                                        };
-                                        state.world.broadcast_all(
-                                            s2c::SET_EQUIPMENT,
-                                            encode_set_equipment(
-                                                meid,
-                                                &[
-                                                    (7, to_wire_item(&s_item)),
-                                                    (6, to_wire_item(&a_item)),
-                                                ],
-                                            ),
-                                        );
-                                        if saddle {
-                                            crate::sounds::broadcast_horse_saddle_sound(
-                                                state.world,
-                                                meid,
-                                            );
-                                        }
-                                        if armor > 0 {
-                                            crate::sounds::broadcast_horse_armor_sound(
-                                                state.world,
-                                                meid,
-                                            );
-                                        }
-                                    }
-                                } else if let Some(res) = state.world.apply_player_container_click(
-                                    entity_id,
-                                    click.container_id,
-                                    click.slot_num,
-                                    click.button_num,
-                                    mode,
-                                )
-                            {
-                                let wire_slots: Vec<WireItemStack<'_>> =
-                                    res.slots.iter().map(to_wire_item).collect();
-                                conn.send_packet(
-                                    s2c::CONTAINER_SET_CONTENT,
-                                    &encode_container_set_content_full(
-                                        click.container_id,
-                                        res.state_id,
-                                        &wire_slots,
-                                        to_wire_item(&res.carried),
-                                    ),
-                                )
-                                .await?;
-                                if let Some(bpos) =
-                                    state.world.open_container_block_pos(entity_id)
-                                {
-                                    for (wpos, wst) in state.world.notify_redstone_update(bpos) {
-                                        state.world.broadcast_all(
-                                            s2c::BLOCK_UPDATE,
-                                            encode_block_update(wpos.0, wpos.1, wpos.2, wst),
-                                        );
-                                    }
-                                }
-                                for (prop_id, val) in res.extra_data {
-                                    conn.send_packet(
-                                        s2c::CONTAINER_SET_DATA,
-                                        &encode_container_set_data(click.container_id, prop_id, val),
-                                    )
-                                    .await?;
-                                }
-                                if let Some(v) = res.xp_vitals {
-                                    conn.send_packet(
-                                        s2c::SET_EXPERIENCE,
-                                        &encode_set_experience(v.xp_progress, v.xp_level, v.total_xp),
-                                    )
-                                    .await?;
-                                }
-                                if let Some((orb_pos, xp_val)) = res.spawn_xp_orb {
-                                    spawn_and_broadcast_xp_orb(state, orb_pos, xp_val);
-                                }
-                                if let Some(gpos) = res.grindstone_used {
-                                    crate::sounds::broadcast_grindstone_sound(state.world, gpos);
-                                }
-                                if let Some((apos, maybe_degraded)) = res.anvil_used {
-                                    if let Some(next_st) = maybe_degraded {
-                                        state.world.set_block(apos.0, apos.1, apos.2, next_st);
-                                        state.world.broadcast_all(
-                                            s2c::BLOCK_UPDATE,
-                                            encode_block_update(apos.0, apos.1, apos.2, next_st),
-                                        );
-                                        if next_st == generated_blocks::default_state::AIR {
-                                            crate::sounds::broadcast_anvil_destroy_sound(
-                                                state.world,
-                                                apos,
-                                            );
-                                            conn.send_packet(
-                                                s2c::CONTAINER_CLOSE,
-                                                &encode_container_close(click.container_id),
-                                            )
-                                            .await?;
-                                            let (_, maybe_inv) =
-                                                state.world.close_player_container(entity_id);
-                                            if let Some(inv_after) = maybe_inv {
-                                                sync_player_inventory(conn, &inv_after).await?;
-                                            }
-                                        } else {
-                                            crate::sounds::broadcast_anvil_use_sound(
-                                                state.world,
-                                                apos,
-                                            );
-                                        }
-                                    } else {
-                                        crate::sounds::broadcast_anvil_use_sound(state.world, apos);
-                                    }
-                                }
-                                for dropped in res.drops {
-                                    if !dropped.is_empty() {
-                                        let drop_eid =
-                                            state.next_entity_id.fetch_add(1, Ordering::Relaxed);
-                                        let yaw_r = player_yaw.to_radians() as f64;
-                                        let dpos = [
-                                            player_pos[0] - yaw_r.sin() * 1.4,
-                                            player_pos[1] + 1.2,
-                                            player_pos[2] + yaw_r.cos() * 1.4,
-                                        ];
-                                        let drop = state.world.spawn_item_drop(
-                                            drop_eid,
-                                            dropped.item_id,
-                                            dropped.count,
-                                            dpos,
-                                        );
-                                        state.world.broadcast_all(
-                                            s2c::ADD_ENTITY,
-                                            encode_add_entity(
-                                                drop.entity_id,
-                                                drop.uuid,
-                                                WorldItemDrop::PROTOCOL_ENTITY_TYPE,
-                                                drop.position,
-                                                0.0,
-                                                0.0,
-                                            ),
-                                        );
-                                    }
-                                }
-                                }
-                            }
-                        }
-                        c2s::CONTAINER_BUTTON_CLICK => {
-                            let mut r = PacketReader::new(&payload);
-                            let (cid, button_id) = decode_container_button_click(&mut r)?;
-                            if let Some(res) =
-                                state
-                                    .world
-                                    .apply_enchant_button_click(entity_id, cid, button_id)
-                            {
-                                crate::sounds::broadcast_enchant_sound(state.world, res.table_pos);
-                                let wire_slots: Vec<WireItemStack<'_>> =
-                                    res.slots.iter().map(to_wire_item).collect();
-                                conn.send_packet(
-                                    s2c::CONTAINER_SET_CONTENT,
-                                    &encode_container_set_content_full(
-                                        res.container_id,
-                                        res.state_id,
-                                        &wire_slots,
-                                        to_wire_item(&res.carried),
-                                    ),
-                                )
-                                .await?;
-                                if let Some(bpos) =
-                                    state.world.open_container_block_pos(entity_id)
-                                {
-                                    for (wpos, wst) in state.world.notify_redstone_update(bpos) {
-                                        state.world.broadcast_all(
-                                            s2c::BLOCK_UPDATE,
-                                            encode_block_update(wpos.0, wpos.1, wpos.2, wst),
-                                        );
-                                    }
-                                }
-                                for (prop_id, val) in res.extra_data {
-                                    conn.send_packet(
-                                        s2c::CONTAINER_SET_DATA,
-                                        &encode_container_set_data(res.container_id, prop_id, val),
-                                    )
-                                    .await?;
-                                }
-                                conn.send_packet(
-                                    s2c::SET_EXPERIENCE,
-                                    &encode_set_experience(
-                                        res.vitals.xp_progress,
-                                        res.vitals.xp_level,
-                                        res.vitals.total_xp,
-                                    ),
-                                )
-                                .await?;
-                            }
-                        }
-                        c2s::SELECT_TRADE => {
-                            let mut r = PacketReader::new(&payload);
-                            let idx = decode_select_trade(&mut r)? as usize;
-                            if let Some((cid, state_id, slots, adv_opt)) =
-                                state.world.apply_player_select_trade(entity_id, idx)
-                            {
-                                let wire_slots: Vec<WireItemStack<'_>> =
-                                    slots.iter().map(to_wire_item).collect();
-                                conn.send_packet(
-                                    s2c::CONTAINER_SET_CONTENT,
-                                    &encode_container_set_content_full(
-                                        cid,
-                                        state_id,
-                                        &wire_slots,
-                                        WireItemStack::EMPTY,
-                                    ),
-                                )
-                                .await?;
-                                if let Some((mcid, offers, lvl, xp, is_wand)) =
-                                    state.world.current_merchant_offers(entity_id)
-                                {
-                                    conn.send_packet(
-                                        s2c::MERCHANT_OFFERS,
-                                        &encode_merchant_offers(
-                                            mcid, &offers, lvl, xp, !is_wand, !is_wand,
-                                        ),
-                                    )
-                                    .await?;
-                                }
-                                if let Some((adv_key, leveled)) = adv_opt {
-                                    if adv_key == "minecraft:adventure/trade" {
                                         conn.send_packet(
-                                            s2c::SYSTEM_CHAT,
-                                            &encode_system_chat(
-                                                "Advancement Made: [What a Deal!]",
-                                                false,
-                                            ),
+                                            s2c::BLOCK_CHANGED_ACK,
+                                            &encode_block_changed_ack(use_pkt.sequence),
                                         )
                                         .await?;
                                     }
-                                    if leveled {
-                                        conn.send_packet(
-                                            s2c::SYSTEM_CHAT,
-                                            &encode_system_chat("Villager leveled up!", false),
-                                        )
-                                        .await?;
-                                    }
-                                }
-                            }
-                        }
-                        c2s::SET_BEACON => {
-                            let mut r = PacketReader::new(&payload);
-                            let (primary, secondary) = decode_set_beacon(&mut r)?;
-                            if let Some((cid, state_id, data, payment_after)) = state
-                                .world
-                                .apply_player_set_beacon(entity_id, primary, secondary)
-                            {
-                                conn.send_packet(
-                                    s2c::CONTAINER_SET_SLOT,
-                                    &encode_container_set_slot_full(
-                                        cid,
-                                        state_id,
-                                        0,
-                                        to_wire_item(&payment_after),
-                                    ),
-                                )
-                                .await?;
-                                for (prop_id, val) in data.into_iter().enumerate() {
-                                    conn.send_packet(
-                                        s2c::CONTAINER_SET_DATA,
-                                        &encode_container_set_data(cid, prop_id as i16, val),
-                                    )
-                                    .await?;
-                                }
-                            }
-                        }
-                        c2s::RENAME_ITEM => {
-                            let mut r = PacketReader::new(&payload);
-                            let new_name = decode_rename_item(&mut r)?;
-                            if let Some(res) = state.world.apply_anvil_rename(entity_id, &new_name) {
-                                conn.send_packet(
-                                    s2c::CONTAINER_SET_SLOT,
-                                    &encode_container_set_slot_full(
-                                        res.container_id,
-                                        res.state_id,
-                                        2,
-                                        to_wire_item(&res.output_slot),
-                                    ),
-                                )
-                                .await?;
-                                conn.send_packet(
-                                    s2c::CONTAINER_SET_DATA,
-                                    &encode_container_set_data(res.container_id, 0, res.cost),
-                                )
-                                .await?;
-                            }
-                        }
-                        c2s::INTERACT => {
-                            let mut r = PacketReader::new(&payload);
-                            let (target_eid, hand, secondary) = decode_interact_entity(&mut r)?;
-                            if hand == 0 {
-                                let held_now = state
-                                    .world
-                                    .mutate_player(entity_id, |p| p.inventory.main[held_slot])
-                                    .unwrap_or(ItemStack::EMPTY);
-                                if let Some((prev, armor, mainhand)) =
-                                    state.world.interact_armor_stand(target_eid, held_now)
-                                {
-                                    if let Some(inv_after) =
-                                        state.world.mutate_player(entity_id, |p| {
-                                            if !held_now.is_empty() {
-                                                let _ = p.inventory.consume_slot(held_slot, 1);
-                                            }
-                                            if !prev.is_empty() {
-                                                let _ = p.inventory.insert(prev);
-                                            }
-                                            p.inventory.clone()
-                                        })
-                                    {
-                                        sync_player_inventory(conn, &inv_after).await?;
-                                    }
-                                    state.world.broadcast_all(
-                                        s2c::SET_EQUIPMENT,
-                                        encode_set_equipment(
-                                            target_eid,
-                                            &[
-                                                (0, to_wire_item(&mainhand)),
-                                                (2, to_wire_item(&armor[0])),
-                                                (3, to_wire_item(&armor[1])),
-                                                (4, to_wire_item(&armor[2])),
-                                                (5, to_wire_item(&armor[3])),
-                                            ],
-                                        ),
-                                    );
-                                    continue;
-                                }
-                                let rng = (state.world.clock_snapshot().0 as u64)
-                                    ^ (target_eid as u64).wrapping_mul(37);
-                                if let Some(res) =
-                                    state
-                                        .world
-                                        .interact_mob(entity_id, target_eid, secondary, rng)
-                                {
-                                    match res {
-                                        MobInteractOutcome::ShearedSheep {
-                                            mob_id,
-                                            mob_pos,
-                                            wool_count,
-                                            drop_item_id,
-                                            updated_held,
-                                        } => {
-                                            crate::sounds::broadcast_sheep_shear_sound(
-                                                state.world,
-                                                mob_id,
-                                            );
-                                            state.world.broadcast_all(
-                                                s2c::SET_ENTITY_DATA,
-                                                encode_entity_metadata_ageable(
-                                                    mob_id,
-                                                    false,
-                                                    Some(true),
-                                                ),
-                                            );
-                                            let drop_eid =
-                                                state.next_entity_id.fetch_add(1, Ordering::Relaxed);
-                                            let drop = state.world.spawn_item_drop(
-                                                drop_eid,
-                                                drop_item_id,
-                                                wool_count,
-                                                [mob_pos[0], mob_pos[1] + 0.5, mob_pos[2]],
-                                            );
-                                            state.world.broadcast_all(
-                                                s2c::ADD_ENTITY,
-                                                encode_add_entity(
-                                                    drop.entity_id,
-                                                    drop.uuid,
-                                                    WorldItemDrop::PROTOCOL_ENTITY_TYPE,
-                                                    drop.position,
-                                                    0.0,
-                                                    0.0,
-                                                ),
-                                            );
-                                            if let Some((slot, st)) = updated_held {
-                                                conn.send_packet(
-                                                    s2c::SET_PLAYER_INVENTORY,
-                                                    &encode_set_player_inventory_slot_full(
-                                                        slot,
-                                                        to_wire_item(&st),
-                                                    ),
-                                                )
-                                                .await?;
-                                            }
-                                        }
-                                        MobInteractOutcome::EnteredLove {
-                                            mob_id,
-                                            updated_held: (slot, st),
-                                        } => {
-                                            state.world.broadcast_all(
-                                                s2c::ENTITY_EVENT,
-                                                encode_entity_event(mob_id, 18), // Love hearts
-                                            );
-                                            conn.send_packet(
-                                                s2c::SET_PLAYER_INVENTORY,
-                                                &encode_set_player_inventory_slot_full(
-                                                    slot,
-                                                    to_wire_item(&st),
-                                                ),
-                                            )
-                                            .await?;
-                                        }
-                                        MobInteractOutcome::FedBaby {
-                                            mob_id,
-                                            grew_up,
-                                            sheared_opt,
-                                            updated_held: (slot, st),
-                                        } => {
-                                            if grew_up {
-                                                state.world.broadcast_all(
-                                                    s2c::SET_ENTITY_DATA,
-                                                    encode_entity_metadata_ageable(
-                                                        mob_id,
-                                                        false,
-                                                        sheared_opt,
-                                                    ),
-                                                );
-                                            }
-                                            conn.send_packet(
-                                                s2c::SET_PLAYER_INVENTORY,
-                                                &encode_set_player_inventory_slot_full(
-                                                    slot,
-                                                    to_wire_item(&st),
-                                                ),
-                                            )
-                                            .await?;
-                                        }
-                                        MobInteractOutcome::TamedEquine {
-                                            mob_id,
-                                            kind,
-                                            variant,
-                                            tamed,
-                                            has_chest,
-                                            updated_held,
-                                        } => {
-                                            state.world.broadcast_all(
-                                                s2c::ENTITY_EVENT,
-                                                encode_entity_event(mob_id, if tamed { 7 } else { 6 }),
-                                            );
-                                            if tamed {
-                                                state.world.broadcast_all(
-                                                    s2c::SET_ENTITY_DATA,
-                                                    encode_horse_metadata(
-                                                        mob_id,
-                                                        false,
-                                                        true,
-                                                        (kind == MobKind::Horse).then_some(variant),
-                                                        has_chest,
-                                                    ),
-                                                );
-                                            }
-                                            if let Some((slot, st)) = updated_held {
-                                                conn.send_packet(
-                                                    s2c::SET_PLAYER_INVENTORY,
-                                                    &encode_set_player_inventory_slot_full(
-                                                        slot,
-                                                        to_wire_item(&st),
-                                                    ),
-                                                )
-                                                .await?;
-                                            }
-                                        }
-                                        MobInteractOutcome::EquippedMount {
-                                            mob_id,
-                                            kind,
-                                            variant,
-                                            tamed,
-                                            has_chest,
-                                            saddle,
-                                            armor_item,
-                                            updated_held: (slot, st),
-                                        } => {
-                                            conn.send_packet(
-                                                s2c::SET_PLAYER_INVENTORY,
-                                                &encode_set_player_inventory_slot_full(
-                                                    slot,
-                                                    to_wire_item(&st),
-                                                ),
-                                            )
-                                            .await?;
-                                            state.world.broadcast_all(
-                                                s2c::SET_ENTITY_DATA,
-                                                encode_horse_metadata(
-                                                    mob_id,
-                                                    false,
-                                                    tamed,
-                                                    (kind == MobKind::Horse).then_some(variant),
-                                                    has_chest,
-                                                ),
-                                            );
-                                            let s_item = if saddle {
-                                                ItemStack::new(item_id::SADDLE, 1)
-                                            } else {
-                                                ItemStack::EMPTY
-                                            };
-                                            let a_item = if armor_item > 0 {
-                                                ItemStack::new(armor_item, 1)
-                                            } else {
-                                                ItemStack::EMPTY
-                                            };
-                                            state.world.broadcast_all(
-                                                s2c::SET_EQUIPMENT,
-                                                encode_set_equipment(
-                                                    mob_id,
-                                                    &[
-                                                        (7, to_wire_item(&s_item)),
-                                                        (6, to_wire_item(&a_item)),
-                                                    ],
-                                                ),
-                                            );
-                                            if saddle {
-                                                crate::sounds::broadcast_horse_saddle_sound(
-                                                    state.world,
-                                                    mob_id,
-                                                );
-                                            }
-                                            if armor_item > 0 {
-                                                crate::sounds::broadcast_horse_armor_sound(
-                                                    state.world,
-                                                    mob_id,
-                                                );
-                                            }
-                                        }
-                                        MobInteractOutcome::MountedEntity {
-                                            vehicle_id,
-                                            passengers,
-                                            pos,
-                                            yaw: _,
-                                        } => {
-                                            player_pos = [pos[0], pos[1] + 0.35, pos[2]];
-                                            state.world.broadcast_all(
-                                                s2c::SET_PASSENGERS,
-                                                encode_set_passengers(vehicle_id, &passengers),
-                                            );
-                                        }
-                                        MobInteractOutcome::OpenMountInventory { mount_eid } => {
-                                            if let Some(snap) =
-                                                state.world.open_mount_screen(entity_id, mount_eid)
-                                            {
-                                                conn.send_packet(
-                                                    s2c::MOUNT_SCREEN_OPEN,
-                                                    &encode_mount_screen_open(
-                                                        snap.container_id,
-                                                        snap.columns,
-                                                        snap.entity_id,
-                                                    ),
-                                                )
-                                                .await?;
-                                                let wire: Vec<WireItemStack<'_>> =
-                                                    snap.slots.iter().map(to_wire_item).collect();
+                                    c2s::CONTAINER_CLICK => {
+                                        let mut r = PacketReader::new(&payload);
+                                        let click = decode_container_click(&mut r)?;
+                                        if let Some(mode) = ClickMode::from_i32(click.mode) {
+                                            if let Some((res, equip_upd)) = state.world.apply_mount_click(
+                                                entity_id,
+                                                click.container_id,
+                                                click.slot_num,
+                                                click.button_num,
+                                                mode,
+                                            ) {
+                                                let wire_slots: Vec<WireItemStack<'_>> =
+                                                    res.slots.iter().map(to_wire_item).collect();
                                                 conn.send_packet(
                                                     s2c::CONTAINER_SET_CONTENT,
                                                     &encode_container_set_content_full(
-                                                        snap.container_id,
-                                                        snap.state_id,
-                                                        &wire,
-                                                        to_wire_item(&ItemStack::EMPTY),
+                                                        click.container_id,
+                                                        res.state_id,
+                                                        &wire_slots,
+                                                        to_wire_item(&res.carried),
                                                     ),
                                                 )
                                                 .await?;
-                                            }
-                                        }
-                                        MobInteractOutcome::StartedBarter {
-                                            mob_id: _,
-                                            updated_held,
-                                        } => {
-                                            if let Some((slot, st)) = updated_held {
-                                                conn.send_packet(
-                                                    s2c::SET_PLAYER_INVENTORY,
-                                                    &encode_set_player_inventory_slot_full(
-                                                        slot,
-                                                        to_wire_item(&st),
-                                                    ),
-                                                )
-                                                .await?;
-                                            }
-                                        }
-                                        MobInteractOutcome::OpenMerchant {
-                                            container_id,
-                                            state_id,
-                                            title,
-                                            offers,
-                                            level,
-                                            xp,
-                                            is_wandering,
-                                            slots,
-                                        } => {
+                                                if let Some((meid, saddle, armor)) = equip_upd {
+                                                    let s_item = if saddle {
+                                                        ItemStack::new(item_id::SADDLE, 1)
+                                                    } else {
+                                                        ItemStack::EMPTY
+                                                    };
+                                                    let a_item = if armor > 0 {
+                                                        ItemStack::new(armor, 1)
+                                                    } else {
+                                                        ItemStack::EMPTY
+                                                    };
+                                                    state.world.broadcast_entity_chunk(
+            meid,
+            None,
+            s2c::SET_EQUIPMENT,
+            encode_set_equipment(
+            meid,
+                                                            &[
+                                                                (7, to_wire_item(&s_item)),
+                                                                (6, to_wire_item(&a_item)),
+                                                            ],
+                                                        ),
+                                                    );
+                                                    if saddle {
+                                                        crate::sounds::broadcast_horse_saddle_sound(
+                                                            state.world,
+                                                            meid,
+                                                        );
+                                                    }
+                                                    if armor > 0 {
+                                                        crate::sounds::broadcast_horse_armor_sound(
+                                                            state.world,
+                                                            meid,
+                                                        );
+                                                    }
+                                                }
+                                            } else if let Some(res) = state.world.apply_player_container_click(
+                                                entity_id,
+                                                click.container_id,
+                                                click.slot_num,
+                                                click.button_num,
+                                                mode,
+                                            )
+                                        {
+                                            let wire_slots: Vec<WireItemStack<'_>> =
+                                                res.slots.iter().map(to_wire_item).collect();
                                             conn.send_packet(
-                                                s2c::OPEN_SCREEN,
-                                                &encode_open_screen(
-                                                    container_id,
-                                                    solara_data::MENU_MERCHANT_ID,
-                                                    &title,
+                                                s2c::CONTAINER_SET_CONTENT,
+                                                &encode_container_set_content_full(
+                                                    click.container_id,
+                                                    res.state_id,
+                                                    &wire_slots,
+                                                    to_wire_item(&res.carried),
                                                 ),
                                             )
                                             .await?;
+                                            if let Some(bpos) =
+                                                state.world.open_container_block_pos(entity_id)
+                                            {
+                                                for (wpos, wst) in state.world.notify_redstone_update(bpos) {
+                                                    state.world.broadcast_block_chunk(
+            wpos.0,
+            wpos.2,
+            s2c::BLOCK_UPDATE,
+            encode_block_update(
+            wpos.0,
+            wpos.1,
+            wpos.2, wst),
+                                                    );
+                                                }
+                                            }
+                                            for (prop_id, val) in res.extra_data {
+                                                conn.send_packet(
+                                                    s2c::CONTAINER_SET_DATA,
+                                                    &encode_container_set_data(click.container_id, prop_id, val),
+                                                )
+                                                .await?;
+                                            }
+                                            if let Some(v) = res.xp_vitals {
+                                                conn.send_packet(
+                                                    s2c::SET_EXPERIENCE,
+                                                    &encode_set_experience(v.xp_progress, v.xp_level, v.total_xp),
+                                                )
+                                                .await?;
+                                            }
+                                            if let Some((orb_pos, xp_val)) = res.spawn_xp_orb {
+                                                spawn_and_broadcast_xp_orb(state, orb_pos, xp_val);
+                                            }
+                                            if let Some(gpos) = res.grindstone_used {
+                                                crate::sounds::broadcast_grindstone_sound(state.world, gpos);
+                                            }
+                                            if let Some((apos, maybe_degraded)) = res.anvil_used {
+                                                if let Some(next_st) = maybe_degraded {
+                                                    state.world.set_block(apos.0, apos.1, apos.2, next_st);
+                                                    state.world.broadcast_block_chunk(
+            apos.0,
+            apos.2,
+            s2c::BLOCK_UPDATE,
+            encode_block_update(
+            apos.0,
+            apos.1,
+            apos.2, next_st),
+                                                    );
+                                                    if next_st == generated_blocks::default_state::AIR {
+                                                        crate::sounds::broadcast_anvil_destroy_sound(
+                                                            state.world,
+                                                            apos,
+                                                        );
+                                                        conn.send_packet(
+                                                            s2c::CONTAINER_CLOSE,
+                                                            &encode_container_close(click.container_id),
+                                                        )
+                                                        .await?;
+                                                        let (_, maybe_inv) =
+                                                            state.world.close_player_container(entity_id);
+                                                        if let Some(inv_after) = maybe_inv {
+                                                            sync_player_inventory(conn, &inv_after).await?;
+                                                        }
+                                                    } else {
+                                                        crate::sounds::broadcast_anvil_use_sound(
+                                                            state.world,
+                                                            apos,
+                                                        );
+                                                    }
+                                                } else {
+                                                    crate::sounds::broadcast_anvil_use_sound(state.world, apos);
+                                                }
+                                            }
+                                            for dropped in res.drops {
+                                                if !dropped.is_empty() {
+                                                    let drop_eid =
+                                                        state.next_entity_id.fetch_add(1, Ordering::Relaxed);
+                                                    let yaw_r = player_yaw.to_radians() as f64;
+                                                    let dpos = [
+                                                        player_pos[0] - yaw_r.sin() * 1.4,
+                                                        player_pos[1] + 1.2,
+                                                        player_pos[2] + yaw_r.cos() * 1.4,
+                                                    ];
+                                                    let drop = state.world.spawn_item_drop(
+                                                        drop_eid,
+                                                        dropped.item_id,
+                                                        dropped.count,
+                                                        dpos,
+                                                    );
+                                                    state.world.broadcast_chunk(
+            chunk_of_pos(drop.position),
+            s2c::ADD_ENTITY,
+            encode_add_entity(
+            drop.entity_id,
+                                                            drop.uuid,
+                                                            WorldItemDrop::PROTOCOL_ENTITY_TYPE,
+                                                            drop.position,
+                                                            0.0,
+                                                            0.0,
+                                                        ),
+                                                    );
+                                                }
+                                            }
+                                            }
+                                        }
+                                    }
+                                    c2s::CONTAINER_BUTTON_CLICK => {
+                                        let mut r = PacketReader::new(&payload);
+                                        let (cid, button_id) = decode_container_button_click(&mut r)?;
+                                        if let Some(res) =
+                                            state
+                                                .world
+                                                .apply_enchant_button_click(entity_id, cid, button_id)
+                                        {
+                                            crate::sounds::broadcast_enchant_sound(state.world, res.table_pos);
+                                            let wire_slots: Vec<WireItemStack<'_>> =
+                                                res.slots.iter().map(to_wire_item).collect();
+                                            conn.send_packet(
+                                                s2c::CONTAINER_SET_CONTENT,
+                                                &encode_container_set_content_full(
+                                                    res.container_id,
+                                                    res.state_id,
+                                                    &wire_slots,
+                                                    to_wire_item(&res.carried),
+                                                ),
+                                            )
+                                            .await?;
+                                            if let Some(bpos) =
+                                                state.world.open_container_block_pos(entity_id)
+                                            {
+                                                for (wpos, wst) in state.world.notify_redstone_update(bpos) {
+                                                    state.world.broadcast_block_chunk(
+            wpos.0,
+            wpos.2,
+            s2c::BLOCK_UPDATE,
+            encode_block_update(
+            wpos.0,
+            wpos.1,
+            wpos.2, wst),
+                                                    );
+                                                }
+                                            }
+                                            for (prop_id, val) in res.extra_data {
+                                                conn.send_packet(
+                                                    s2c::CONTAINER_SET_DATA,
+                                                    &encode_container_set_data(res.container_id, prop_id, val),
+                                                )
+                                                .await?;
+                                            }
+                                            conn.send_packet(
+                                                s2c::SET_EXPERIENCE,
+                                                &encode_set_experience(
+                                                    res.vitals.xp_progress,
+                                                    res.vitals.xp_level,
+                                                    res.vitals.total_xp,
+                                                ),
+                                            )
+                                            .await?;
+                                        }
+                                    }
+                                    c2s::SELECT_TRADE => {
+                                        let mut r = PacketReader::new(&payload);
+                                        let idx = decode_select_trade(&mut r)? as usize;
+                                        if let Some((cid, state_id, slots, adv_opt)) =
+                                            state.world.apply_player_select_trade(entity_id, idx)
+                                        {
                                             let wire_slots: Vec<WireItemStack<'_>> =
                                                 slots.iter().map(to_wire_item).collect();
                                             conn.send_packet(
                                                 s2c::CONTAINER_SET_CONTENT,
                                                 &encode_container_set_content_full(
-                                                    container_id,
+                                                    cid,
                                                     state_id,
                                                     &wire_slots,
                                                     WireItemStack::EMPTY,
                                                 ),
                                             )
                                             .await?;
+                                            if let Some((mcid, offers, lvl, xp, is_wand)) =
+                                                state.world.current_merchant_offers(entity_id)
+                                            {
+                                                conn.send_packet(
+                                                    s2c::MERCHANT_OFFERS,
+                                                    &encode_merchant_offers(
+                                                        mcid, &offers, lvl, xp, !is_wand, !is_wand,
+                                                    ),
+                                                )
+                                                .await?;
+                                            }
+                                            if let Some((adv_key, leveled)) = adv_opt {
+                                                if adv_key == "minecraft:adventure/trade" {
+                                                    conn.send_packet(
+                                                        s2c::SYSTEM_CHAT,
+                                                        &encode_system_chat(
+                                                            "Advancement Made: [What a Deal!]",
+                                                            false,
+                                                        ),
+                                                    )
+                                                    .await?;
+                                                }
+                                                if leveled {
+                                                    conn.send_packet(
+                                                        s2c::SYSTEM_CHAT,
+                                                        &encode_system_chat("Villager leveled up!", false),
+                                                    )
+                                                    .await?;
+                                                }
+                                            }
+                                        }
+                                    }
+                                    c2s::SET_BEACON => {
+                                        let mut r = PacketReader::new(&payload);
+                                        let (primary, secondary) = decode_set_beacon(&mut r)?;
+                                        if let Some((cid, state_id, data, payment_after)) = state
+                                            .world
+                                            .apply_player_set_beacon(entity_id, primary, secondary)
+                                        {
                                             conn.send_packet(
-                                                s2c::MERCHANT_OFFERS,
-                                                &encode_merchant_offers(
-                                                    container_id,
-                                                    &offers,
-                                                    level,
-                                                    xp,
-                                                    !is_wandering,
-                                                    !is_wandering,
+                                                s2c::CONTAINER_SET_SLOT,
+                                                &encode_container_set_slot_full(
+                                                    cid,
+                                                    state_id,
+                                                    0,
+                                                    to_wire_item(&payment_after),
                                                 ),
                                             )
                                             .await?;
-                                        }
-                                        MobInteractOutcome::LeashedMob {
-                                            mob_id,
-                                            holder_eid,
-                                            updated_held,
-                                        } => {
-                                            state.world.broadcast_all(
-                                                s2c::SET_ENTITY_LINK,
-                                                encode_set_entity_link(mob_id, holder_eid),
-                                            );
-                                            if let Some((slot, st)) = updated_held {
+                                            for (prop_id, val) in data.into_iter().enumerate() {
                                                 conn.send_packet(
-                                                    s2c::SET_PLAYER_INVENTORY,
-                                                    &encode_set_player_inventory_slot_full(
-                                                        slot,
-                                                        to_wire_item(&st),
-                                                    ),
+                                                    s2c::CONTAINER_SET_DATA,
+                                                    &encode_container_set_data(cid, prop_id as i16, val),
                                                 )
                                                 .await?;
                                             }
                                         }
                                     }
-                                }
-                            }
-                        }
-                        c2s::CONTAINER_CLOSE => {
-                            let mut r = PacketReader::new(&payload);
-                            let _cid = decode_container_close(&mut r)?;
-                            let (overflow, maybe_inv) = state.world.close_player_container(entity_id);
-                            if let Some(inv_after) = maybe_inv {
-                                sync_player_inventory(conn, &inv_after).await?;
-                            }
-                            for dropped in overflow {
-                                if !dropped.is_empty() {
-                                    let drop_eid = state.next_entity_id.fetch_add(1, Ordering::Relaxed);
-                                    let drop = state.world.spawn_item_drop(
-                                        drop_eid,
-                                        dropped.item_id,
-                                        dropped.count,
-                                        [player_pos[0], player_pos[1] + 1.0, player_pos[2]],
-                                    );
-                                    state.world.broadcast_all(
-                                        s2c::ADD_ENTITY,
-                                        encode_add_entity(
-                                            drop.entity_id,
-                                            drop.uuid,
-                                            WorldItemDrop::PROTOCOL_ENTITY_TYPE,
-                                            drop.position,
-                                            0.0,
-                                            0.0,
-                                        ),
-                                    );
-                                }
-                            }
-                        }
-                        c2s::PLACE_RECIPE => {
-                            let mut r = PacketReader::new(&payload);
-                            let (cid, recipe_id, use_max) = decode_place_recipe(&mut r)?;
-                            if let Some((snap, inv_after)) =
-                                state
-                                    .world
-                                    .apply_place_recipe(entity_id, cid, recipe_id, use_max)
-                            {
-                                let wire_slots: Vec<WireItemStack<'_>> =
-                                    snap.slots.iter().map(to_wire_item).collect();
-                                conn.send_packet(
-                                    s2c::CONTAINER_SET_CONTENT,
-                                    &encode_container_set_content_full(
-                                        snap.container_id,
-                                        snap.state_id,
-                                        &wire_slots,
-                                        WireItemStack::EMPTY,
-                                    ),
-                                )
-                                .await?;
-                                sync_player_inventory(conn, &inv_after).await?;
-                            } else if let Some(display) = recipe_display_by_id(recipe_id) {
-                                conn.send_packet(
-                                    s2c::PLACE_GHOST_RECIPE,
-                                    &encode_place_ghost_recipe(cid, &display),
-                                )
-                                .await?;
-                            }
-                        }
-                        c2s::RECIPE_BOOK_CHANGE_SETTINGS => {
-                            let mut r = PacketReader::new(&payload);
-                            let _ = decode_recipe_book_change_settings(&mut r)?;
-                        }
-                        c2s::RECIPE_BOOK_SEEN_RECIPE => {
-                            let mut r = PacketReader::new(&payload);
-                            let _ = decode_recipe_book_seen_recipe(&mut r)?;
-                        }
-                        c2s::CHAT => {
-                            let mut r = PacketReader::new(&payload);
-                            let msg = decode_chat_message(&mut r)?;
-                            if !msg.trim().is_empty() {
-                                let mut cev = ChatEvent {
-                                    sender_username: username.to_owned(),
-                                    sender_uuid: uuid,
-                                    message: msg,
-                                    cancelled: false,
-                                };
-                                state.plugins.fire_chat(&mut cev);
-                                if !cev.cancelled {
-                                    info!(%username, message = %cev.message, "chat");
-                                    state.world.broadcast_all(
-                                        s2c::SYSTEM_CHAT,
-                                        encode_system_chat(
-                                            &format!("<{username}> {}", cev.message),
-                                            false,
-                                        ),
-                                    );
-                                }
-                            }
-                        }
-                        c2s::CHAT_COMMAND => {
-                            let mut r = PacketReader::new(&payload);
-                            let cmd = decode_chat_command(&mut r)?;
-                            info!(%username, command = %cmd, "command");
-                            let mut words = cmd.split_whitespace();
-                            if words.next() == Some("world") {
-                                if !state.acl.is_op(username) {
-                                    send_chat(conn, "Operator access required.").await?;
-                                    continue;
-                                }
-                                let target = match (words.next(), words.next()) {
-                                    (Some("base" | "overworld"), None) => PRIMARY,
-                                    (Some("nether" | "the_nether"), None) => NETHER,
-                                    (Some("end" | "the_end"), None) => END,
-                                    (Some("annex"), None) if state.annex.is_some() => ANNEX,
-                                    _ => {
-                                        let msg = if state.annex.is_some() {
-                                            "Use /world base, /world nether, /world end, or /world annex"
-                                        } else {
-                                            "Use /world base, /world nether, or /world end"
-                                        };
-                                        send_chat(conn, msg).await?;
-                                        continue;
+                                    c2s::RENAME_ITEM => {
+                                        let mut r = PacketReader::new(&payload);
+                                        let new_name = decode_rename_item(&mut r)?;
+                                        if let Some(res) = state.world.apply_anvil_rename(entity_id, &new_name) {
+                                            conn.send_packet(
+                                                s2c::CONTAINER_SET_SLOT,
+                                                &encode_container_set_slot_full(
+                                                    res.container_id,
+                                                    res.state_id,
+                                                    2,
+                                                    to_wire_item(&res.output_slot),
+                                                ),
+                                            )
+                                            .await?;
+                                            conn.send_packet(
+                                                s2c::CONTAINER_SET_DATA,
+                                                &encode_container_set_data(res.container_id, 0, res.cost),
+                                            )
+                                            .await?;
+                                        }
                                     }
-                                };
-                                if target == state.name { continue; }
-                                let ready = state.world.mutate_player(entity_id, |p| {
-                                    !p.vitals.is_dead() && p.riding_entity_id.is_none()
-                                        && p.active_fishing_hook.is_none() && p.container.container_id == 0
-                                        && p.container.carried.count == 0 && p.mount_screen_eid.is_none()
-                                }).unwrap_or(false);
-                                if !ready {
-                                    send_chat(conn, "Respawn, dismount, reel in and close open menus before travel.").await?;
-                                    continue;
-                                }
-                                self_player = guard.leave_world().context("missing traveler")?;
-                                let old_tab: Vec<_> = state.world.snapshot_players().iter().map(|p| p.uuid).collect();
-                                if !old_tab.is_empty() {
-                                    conn.send_packet(s2c::PLAYER_INFO_REMOVE, &encode_player_info_remove(&old_tab)).await?;
-                                }
-                                let dest_spawn = state
-                                    .server
-                                    .worlds()
-                                    .find(|v| v.name == target)
-                                    .map(|v| v.world.safe_spawn_pos())
-                                    .unwrap_or(spawn_pos);
-                                beds.insert(state.name, self_player.bed_spawn);
-                                self_player.bed_spawn = beds.remove(target).flatten();
-                                self_player.position = dest_spawn;
-                                self_player.vitals.last_y = dest_spawn[1];
-                                self_player.vitals.fall_distance = 0.;
-                                self_player.portal_ticks = 0;
-                                self_player.portal_cooldown = 40;
-                                self_player.active_mining = None;
-                                self_player.step_distance = 0.;
-                                self_player.on_ground = true;
-                                self_player.yaw_deg = 0.;
-                                self_player.pitch_deg = 0.;
-                                arrival_pos = dest_spawn;
-                                destination = target;
-                                continue 'visit;
-                            }
-                            if cmd.trim().eq_ignore_ascii_case("advancements") {
-                                let msg = state
-                                    .world
-                                    .mutate_player(entity_id, |p| {
-                                        format!(
-                                            "[Advancements] {}/{} unlocked: {}",
-                                            p.advancements.count(),
-                                            server_entity::CORE_ADVANCEMENTS.len(),
-                                            p.advancements
-                                                .unlocked_keys()
-                                                .iter()
-                                                .map(|k| server_entity::advancement_title(k))
-                                                .collect::<Vec<_>>()
-                                                .join(", ")
-                                        )
-                                    })
-                                    .unwrap_or_default();
-                                send_chat(conn, &msg).await?;
-                                continue;
-                            }
-                            if cmd.trim().eq_ignore_ascii_case("stats") {
-                                let msg = state
-                                    .world
-                                    .mutate_player(entity_id, |p| {
-                                        format!("[Stats] {}", p.stats.format_summary())
-                                    })
-                                    .unwrap_or_default();
-                                send_chat(conn, &msg).await?;
-                                continue;
-                            }
-                            execute_command(
-                                &cmd,
-                                conn,
-                                username,
-                                uuid,
-                                entity_id,
-                                &mut player_pos,
-                                &mut game_mode,
-                                &mut next_tp_id,
-                                state,
-                            )
-                            .await?;
-                        }
-                        c2s::MOVE_VEHICLE => {
-                            let mut r = PacketReader::new(&payload);
-                            let (vpos, vyaw, _vxrot, _on_ground) = decode_move_vehicle(&mut r)?;
-                            if let Some((vid, pos, yaw)) =
-                                state.world.move_vehicle_by_rider(entity_id, vpos, vyaw)
-                            {
-                                player_pos = [pos[0], pos[1] + 0.35, pos[2]];
-                                state.world.broadcast_others(
-                                    entity_id,
-                                    s2c::TELEPORT_ENTITY,
-                                    encode_teleport_entity(vid, pos, yaw, 0.0, true),
-                                );
-                            }
-                        }
-                        c2s::PADDLE_BOAT => {
-                            let mut r = PacketReader::new(&payload);
-                            let (left, right) = decode_paddle_boat(&mut r)?;
-                            if let Some((vid, l, r)) = state.world.set_boat_paddles(entity_id, left, right)
-                            {
-                                state.world.broadcast_others(
-                                    entity_id,
-                                    s2c::SET_ENTITY_DATA,
-                                    encode_boat_metadata(vid, l, r),
-                                );
-                            }
-                        }
-                        c2s::PLAYER_COMMAND => {
-                            let mut r = PacketReader::new(&payload);
-                            let (_eid, action, data) = decode_player_command(&mut r)?;
-                            match action {
-                                player_command_action::OPEN_INVENTORY => {
-                                    if let Some(Some(mount_eid)) =
-                                        state.world.mutate_player(entity_id, |p| p.riding_entity_id)
-                                        && let Some(snap) =
-                                            state.world.open_mount_screen(entity_id, mount_eid)
-                                    {
-                                        conn.send_packet(
-                                            s2c::MOUNT_SCREEN_OPEN,
-                                            &encode_mount_screen_open(
-                                                snap.container_id,
-                                                snap.columns,
-                                                snap.entity_id,
-                                            ),
+                                    c2s::INTERACT => {
+                                        let mut r = PacketReader::new(&payload);
+                                        let (target_eid, hand, secondary) = decode_interact_entity(&mut r)?;
+                                        if hand == 0 {
+                                            let held_now = state
+                                                .world
+                                                .mutate_player(entity_id, |p| p.inventory.main[held_slot])
+                                                .unwrap_or(ItemStack::EMPTY);
+                                            if let Some((prev, armor, mainhand)) =
+                                                state.world.interact_armor_stand(target_eid, held_now)
+                                            {
+                                                if let Some(inv_after) =
+                                                    state.world.mutate_player(entity_id, |p| {
+                                                        if !held_now.is_empty() {
+                                                            let _ = p.inventory.consume_slot(held_slot, 1);
+                                                        }
+                                                        if !prev.is_empty() {
+                                                            let _ = p.inventory.insert(prev);
+                                                        }
+                                                        p.inventory.clone()
+                                                    })
+                                                {
+                                                    sync_player_inventory(conn, &inv_after).await?;
+                                                }
+                                                state.world.broadcast_entity_chunk(
+            target_eid,
+            None,
+            s2c::SET_EQUIPMENT,
+            encode_set_equipment(
+            target_eid,
+                                                        &[
+                                                            (0, to_wire_item(&mainhand)),
+                                                            (2, to_wire_item(&armor[0])),
+                                                            (3, to_wire_item(&armor[1])),
+                                                            (4, to_wire_item(&armor[2])),
+                                                            (5, to_wire_item(&armor[3])),
+                                                        ],
+                                                    ),
+                                                );
+                                                continue;
+                                            }
+                                            let rng = (state.world.clock_snapshot().0 as u64)
+                                                ^ (target_eid as u64).wrapping_mul(37);
+                                            if let Some(res) =
+                                                state
+                                                    .world
+                                                    .interact_mob(entity_id, target_eid, secondary, rng)
+                                            {
+                                                match res {
+                                                    MobInteractOutcome::ShearedSheep {
+                                                        mob_id,
+                                                        mob_pos,
+                                                        wool_count,
+                                                        drop_item_id,
+                                                        updated_held,
+                                                    } => {
+                                                        crate::sounds::broadcast_sheep_shear_sound(
+                                                            state.world,
+                                                            mob_id,
+                                                        );
+                                                        state.world.broadcast_entity_chunk(
+            mob_id,
+            None,
+            s2c::SET_ENTITY_DATA,
+            encode_entity_metadata_ageable(
+            mob_id,
+                                                                false,
+                                                                Some(true),
+                                                            ),
+                                                        );
+                                                        let drop_eid =
+                                                            state.next_entity_id.fetch_add(1, Ordering::Relaxed);
+                                                        let drop = state.world.spawn_item_drop(
+                                                            drop_eid,
+                                                            drop_item_id,
+                                                            wool_count,
+                                                            [mob_pos[0], mob_pos[1] + 0.5, mob_pos[2]],
+                                                        );
+                                                        state.world.broadcast_chunk(
+            chunk_of_pos(drop.position),
+            s2c::ADD_ENTITY,
+            encode_add_entity(
+            drop.entity_id,
+                                                                drop.uuid,
+                                                                WorldItemDrop::PROTOCOL_ENTITY_TYPE,
+                                                                drop.position,
+                                                                0.0,
+                                                                0.0,
+                                                            ),
+                                                        );
+                                                        if let Some((slot, st)) = updated_held {
+                                                            conn.send_packet(
+                                                                s2c::SET_PLAYER_INVENTORY,
+                                                                &encode_set_player_inventory_slot_full(
+                                                                    slot,
+                                                                    to_wire_item(&st),
+                                                                ),
+                                                            )
+                                                            .await?;
+                                                        }
+                                                    }
+                                                    MobInteractOutcome::EnteredLove {
+                                                        mob_id,
+                                                        updated_held: (slot, st),
+                                                    } => {
+                                                        state.world.broadcast_entity_chunk(
+            mob_id,
+            None,
+            s2c::ENTITY_EVENT,
+            encode_entity_event(mob_id, 18), // Love hearts
+                                                        );
+                                                        conn.send_packet(
+                                                            s2c::SET_PLAYER_INVENTORY,
+                                                            &encode_set_player_inventory_slot_full(
+                                                                slot,
+                                                                to_wire_item(&st),
+                                                            ),
+                                                        )
+                                                        .await?;
+                                                    }
+                                                    MobInteractOutcome::FedBaby {
+                                                        mob_id,
+                                                        grew_up,
+                                                        sheared_opt,
+                                                        updated_held: (slot, st),
+                                                    } => {
+                                                        if grew_up {
+                                                            state.world.broadcast_entity_chunk(
+            mob_id,
+            None,
+            s2c::SET_ENTITY_DATA,
+            encode_entity_metadata_ageable(
+            mob_id,
+                                                                    false,
+                                                                    sheared_opt,
+                                                                ),
+                                                            );
+                                                        }
+                                                        conn.send_packet(
+                                                            s2c::SET_PLAYER_INVENTORY,
+                                                            &encode_set_player_inventory_slot_full(
+                                                                slot,
+                                                                to_wire_item(&st),
+                                                            ),
+                                                        )
+                                                        .await?;
+                                                    }
+                                                    MobInteractOutcome::TamedEquine {
+                                                        mob_id,
+                                                        kind,
+                                                        variant,
+                                                        tamed,
+                                                        has_chest,
+                                                        updated_held,
+                                                    } => {
+                                                        state.world.broadcast_entity_chunk(
+            mob_id,
+            None,
+            s2c::ENTITY_EVENT,
+            encode_entity_event(mob_id, if tamed { 7 } else { 6 }),
+                                                        );
+                                                        if tamed {
+                                                            state.world.broadcast_entity_chunk(
+            mob_id,
+            None,
+            s2c::SET_ENTITY_DATA,
+            encode_horse_metadata(
+            mob_id,
+                                                                    false,
+                                                                    true,
+                                                                    (kind == MobKind::Horse).then_some(variant),
+                                                                    has_chest,
+                                                                ),
+                                                            );
+                                                        }
+                                                        if let Some((slot, st)) = updated_held {
+                                                            conn.send_packet(
+                                                                s2c::SET_PLAYER_INVENTORY,
+                                                                &encode_set_player_inventory_slot_full(
+                                                                    slot,
+                                                                    to_wire_item(&st),
+                                                                ),
+                                                            )
+                                                            .await?;
+                                                        }
+                                                    }
+                                                    MobInteractOutcome::EquippedMount {
+                                                        mob_id,
+                                                        kind,
+                                                        variant,
+                                                        tamed,
+                                                        has_chest,
+                                                        saddle,
+                                                        armor_item,
+                                                        updated_held: (slot, st),
+                                                    } => {
+                                                        conn.send_packet(
+                                                            s2c::SET_PLAYER_INVENTORY,
+                                                            &encode_set_player_inventory_slot_full(
+                                                                slot,
+                                                                to_wire_item(&st),
+                                                            ),
+                                                        )
+                                                        .await?;
+                                                        state.world.broadcast_entity_chunk(
+            mob_id,
+            None,
+            s2c::SET_ENTITY_DATA,
+            encode_horse_metadata(
+            mob_id,
+                                                                false,
+                                                                tamed,
+                                                                (kind == MobKind::Horse).then_some(variant),
+                                                                has_chest,
+                                                            ),
+                                                        );
+                                                        let s_item = if saddle {
+                                                            ItemStack::new(item_id::SADDLE, 1)
+                                                        } else {
+                                                            ItemStack::EMPTY
+                                                        };
+                                                        let a_item = if armor_item > 0 {
+                                                            ItemStack::new(armor_item, 1)
+                                                        } else {
+                                                            ItemStack::EMPTY
+                                                        };
+                                                        state.world.broadcast_entity_chunk(
+            mob_id,
+            None,
+            s2c::SET_EQUIPMENT,
+            encode_set_equipment(
+            mob_id,
+                                                                &[
+                                                                    (7, to_wire_item(&s_item)),
+                                                                    (6, to_wire_item(&a_item)),
+                                                                ],
+                                                            ),
+                                                        );
+                                                        if saddle {
+                                                            crate::sounds::broadcast_horse_saddle_sound(
+                                                                state.world,
+                                                                mob_id,
+                                                            );
+                                                        }
+                                                        if armor_item > 0 {
+                                                            crate::sounds::broadcast_horse_armor_sound(
+                                                                state.world,
+                                                                mob_id,
+                                                            );
+                                                        }
+                                                    }
+                                                    MobInteractOutcome::MountedEntity {
+                                                        vehicle_id,
+                                                        passengers,
+                                                        pos,
+                                                        yaw: _,
+                                                    } => {
+                                                        player_pos = [pos[0], pos[1] + 0.35, pos[2]];
+                                                        state.world.broadcast_entity_chunk(
+            vehicle_id,
+            None,
+            s2c::SET_PASSENGERS,
+            encode_set_passengers(vehicle_id, &passengers),
+                                                        );
+                                                    }
+                                                    MobInteractOutcome::OpenMountInventory { mount_eid } => {
+                                                        if let Some(snap) =
+                                                            state.world.open_mount_screen(entity_id, mount_eid)
+                                                        {
+                                                            conn.send_packet(
+                                                                s2c::MOUNT_SCREEN_OPEN,
+                                                                &encode_mount_screen_open(
+                                                                    snap.container_id,
+                                                                    snap.columns,
+                                                                    snap.entity_id,
+                                                                ),
+                                                            )
+                                                            .await?;
+                                                            let wire: Vec<WireItemStack<'_>> =
+                                                                snap.slots.iter().map(to_wire_item).collect();
+                                                            conn.send_packet(
+                                                                s2c::CONTAINER_SET_CONTENT,
+                                                                &encode_container_set_content_full(
+                                                                    snap.container_id,
+                                                                    snap.state_id,
+                                                                    &wire,
+                                                                    to_wire_item(&ItemStack::EMPTY),
+                                                                ),
+                                                            )
+                                                            .await?;
+                                                        }
+                                                    }
+                                                    MobInteractOutcome::StartedBarter {
+                                                        mob_id: _,
+                                                        updated_held,
+                                                    } => {
+                                                        if let Some((slot, st)) = updated_held {
+                                                            conn.send_packet(
+                                                                s2c::SET_PLAYER_INVENTORY,
+                                                                &encode_set_player_inventory_slot_full(
+                                                                    slot,
+                                                                    to_wire_item(&st),
+                                                                ),
+                                                            )
+                                                            .await?;
+                                                        }
+                                                    }
+                                                    MobInteractOutcome::OpenMerchant {
+                                                        container_id,
+                                                        state_id,
+                                                        title,
+                                                        offers,
+                                                        level,
+                                                        xp,
+                                                        is_wandering,
+                                                        slots,
+                                                    } => {
+                                                        conn.send_packet(
+                                                            s2c::OPEN_SCREEN,
+                                                            &encode_open_screen(
+                                                                container_id,
+                                                                solara_data::MENU_MERCHANT_ID,
+                                                                &title,
+                                                            ),
+                                                        )
+                                                        .await?;
+                                                        let wire_slots: Vec<WireItemStack<'_>> =
+                                                            slots.iter().map(to_wire_item).collect();
+                                                        conn.send_packet(
+                                                            s2c::CONTAINER_SET_CONTENT,
+                                                            &encode_container_set_content_full(
+                                                                container_id,
+                                                                state_id,
+                                                                &wire_slots,
+                                                                WireItemStack::EMPTY,
+                                                            ),
+                                                        )
+                                                        .await?;
+                                                        conn.send_packet(
+                                                            s2c::MERCHANT_OFFERS,
+                                                            &encode_merchant_offers(
+                                                                container_id,
+                                                                &offers,
+                                                                level,
+                                                                xp,
+                                                                !is_wandering,
+                                                                !is_wandering,
+                                                            ),
+                                                        )
+                                                        .await?;
+                                                    }
+                                                    MobInteractOutcome::LeashedMob {
+                                                        mob_id,
+                                                        holder_eid,
+                                                        updated_held,
+                                                    } => {
+                                                        state.world.broadcast_entity_chunk(
+            mob_id,
+            None,
+            s2c::SET_ENTITY_LINK,
+            encode_set_entity_link(mob_id, holder_eid),
+                                                        );
+                                                        if let Some((slot, st)) = updated_held {
+                                                            conn.send_packet(
+                                                                s2c::SET_PLAYER_INVENTORY,
+                                                                &encode_set_player_inventory_slot_full(
+                                                                    slot,
+                                                                    to_wire_item(&st),
+                                                                ),
+                                                            )
+                                                            .await?;
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    c2s::CONTAINER_CLOSE => {
+                                        let mut r = PacketReader::new(&payload);
+                                        let _cid = decode_container_close(&mut r)?;
+                                        let (overflow, maybe_inv) = state.world.close_player_container(entity_id);
+                                        if let Some(inv_after) = maybe_inv {
+                                            sync_player_inventory(conn, &inv_after).await?;
+                                        }
+                                        for dropped in overflow {
+                                            if !dropped.is_empty() {
+                                                let drop_eid = state.next_entity_id.fetch_add(1, Ordering::Relaxed);
+                                                let drop = state.world.spawn_item_drop(
+                                                    drop_eid,
+                                                    dropped.item_id,
+                                                    dropped.count,
+                                                    [player_pos[0], player_pos[1] + 1.0, player_pos[2]],
+                                                );
+                                                state.world.broadcast_chunk(
+            chunk_of_pos(drop.position),
+            s2c::ADD_ENTITY,
+            encode_add_entity(
+            drop.entity_id,
+                                                        drop.uuid,
+                                                        WorldItemDrop::PROTOCOL_ENTITY_TYPE,
+                                                        drop.position,
+                                                        0.0,
+                                                        0.0,
+                                                    ),
+                                                );
+                                            }
+                                        }
+                                    }
+                                    c2s::PLACE_RECIPE => {
+                                        let mut r = PacketReader::new(&payload);
+                                        let (cid, recipe_id, use_max) = decode_place_recipe(&mut r)?;
+                                        if let Some((snap, inv_after)) =
+                                            state
+                                                .world
+                                                .apply_place_recipe(entity_id, cid, recipe_id, use_max)
+                                        {
+                                            let wire_slots: Vec<WireItemStack<'_>> =
+                                                snap.slots.iter().map(to_wire_item).collect();
+                                            conn.send_packet(
+                                                s2c::CONTAINER_SET_CONTENT,
+                                                &encode_container_set_content_full(
+                                                    snap.container_id,
+                                                    snap.state_id,
+                                                    &wire_slots,
+                                                    WireItemStack::EMPTY,
+                                                ),
+                                            )
+                                            .await?;
+                                            sync_player_inventory(conn, &inv_after).await?;
+                                        } else if let Some(display) = recipe_display_by_id(recipe_id) {
+                                            conn.send_packet(
+                                                s2c::PLACE_GHOST_RECIPE,
+                                                &encode_place_ghost_recipe(cid, &display),
+                                            )
+                                            .await?;
+                                        }
+                                    }
+                                    c2s::RECIPE_BOOK_CHANGE_SETTINGS => {
+                                        let mut r = PacketReader::new(&payload);
+                                        let _ = decode_recipe_book_change_settings(&mut r)?;
+                                    }
+                                    c2s::RECIPE_BOOK_SEEN_RECIPE => {
+                                        let mut r = PacketReader::new(&payload);
+                                        let _ = decode_recipe_book_seen_recipe(&mut r)?;
+                                    }
+                                    c2s::CHAT => {
+                                        let mut r = PacketReader::new(&payload);
+                                        let msg = decode_chat_message(&mut r)?;
+                                        if !msg.trim().is_empty() {
+                                            let mut cev = ChatEvent {
+                                                sender_username: username.to_owned(),
+                                                sender_uuid: uuid,
+                                                message: msg,
+                                                cancelled: false,
+                                            };
+                                            state.plugins.fire_chat(&mut cev);
+                                            if !cev.cancelled {
+                                                info!(%username, message = %cev.message, "chat");
+                                                state.world.broadcast_all(
+                                                    s2c::SYSTEM_CHAT,
+                                                    encode_system_chat(
+                                                        &format!("<{username}> {}", cev.message),
+                                                        false,
+                                                    ),
+                                                );
+                                            }
+                                        }
+                                    }
+                                    c2s::CHAT_COMMAND => {
+                                        let mut r = PacketReader::new(&payload);
+                                        let cmd = decode_chat_command(&mut r)?;
+                                        info!(%username, command = %cmd, "command");
+                                        let mut words = cmd.split_whitespace();
+                                        if words.next() == Some("world") {
+                                            if !has_command_op(state, username) {
+                                                send_chat(conn, "Operator access required.").await?;
+                                                continue;
+                                            }
+                                            let target = match (words.next(), words.next()) {
+                                                (Some("base" | "overworld"), None) => PRIMARY,
+                                                (Some("nether" | "the_nether"), None) => NETHER,
+                                                (Some("end" | "the_end"), None) => END,
+                                                (Some("annex"), None) if state.annex.is_some() => ANNEX,
+                                                _ => {
+                                                    let msg = if state.annex.is_some() {
+                                                        "Use /world base, /world nether, /world end, or /world annex"
+                                                    } else {
+                                                        "Use /world base, /world nether, or /world end"
+                                                    };
+                                                    send_chat(conn, msg).await?;
+                                                    continue;
+                                                }
+                                            };
+                                            if target == state.name { continue; }
+                                            let ready = state.world.mutate_player(entity_id, |p| {
+                                                !p.vitals.is_dead() && p.riding_entity_id.is_none()
+                                                    && p.active_fishing_hook.is_none() && p.container.container_id == 0
+                                                    && p.container.carried.count == 0 && p.mount_screen_eid.is_none()
+                                            }).unwrap_or(false);
+                                            if !ready {
+                                                send_chat(conn, "Respawn, dismount, reel in and close open menus before travel.").await?;
+                                                continue;
+                                            }
+                                            self_player = guard.leave_world().context("missing traveler")?;
+                                            let old_tab: Vec<_> = state.world.snapshot_players().iter().map(|p| p.uuid).collect();
+                                            if !old_tab.is_empty() {
+                                                conn.send_packet(s2c::PLAYER_INFO_REMOVE, &encode_player_info_remove(&old_tab)).await?;
+                                            }
+                                            let dest_spawn = state
+                                                .server
+                                                .worlds()
+                                                .find(|v| v.name == target)
+                                                .map(|v| v.world.safe_spawn_pos())
+                                                .unwrap_or(spawn_pos);
+                                            beds.insert(state.name, self_player.bed_spawn);
+                                            self_player.bed_spawn = beds.remove(target).flatten();
+                                            self_player.position = dest_spawn;
+                                            self_player.vitals.last_y = dest_spawn[1];
+                                            self_player.vitals.fall_distance = 0.;
+                                            self_player.portal_ticks = 0;
+                                            self_player.portal_cooldown = 40;
+                                            self_player.active_mining = None;
+                                            self_player.step_distance = 0.;
+                                            self_player.on_ground = true;
+                                            self_player.yaw_deg = 0.;
+                                            self_player.pitch_deg = 0.;
+                                            arrival_pos = dest_spawn;
+                                            destination = target;
+                                            continue 'visit;
+                                        }
+                                        if cmd.trim().eq_ignore_ascii_case("advancements") {
+                                            let msg = state
+                                                .world
+                                                .mutate_player(entity_id, |p| {
+                                                    format!(
+                                                        "[Advancements] {}/{} unlocked: {}",
+                                                        p.advancements.count(),
+                                                        server_entity::CORE_ADVANCEMENTS.len(),
+                                                        p.advancements
+                                                            .unlocked_keys()
+                                                            .iter()
+                                                            .map(|k| server_entity::advancement_title(k))
+                                                            .collect::<Vec<_>>()
+                                                            .join(", ")
+                                                    )
+                                                })
+                                                .unwrap_or_default();
+                                            send_chat(conn, &msg).await?;
+                                            continue;
+                                        }
+                                        if cmd.trim().eq_ignore_ascii_case("stats") {
+                                            let msg = state
+                                                .world
+                                                .mutate_player(entity_id, |p| {
+                                                    format!("[Stats] {}", p.stats.format_summary())
+                                                })
+                                                .unwrap_or_default();
+                                            send_chat(conn, &msg).await?;
+                                            continue;
+                                        }
+                                        execute_command(
+                                            &cmd,
+                                            conn,
+                                            username,
+                                            uuid,
+                                            entity_id,
+                                            &mut player_pos,
+                                            &mut game_mode,
+                                            &mut next_tp_id,
+                                            state,
                                         )
                                         .await?;
-                                        let wire: Vec<WireItemStack<'_>> =
-                                            snap.slots.iter().map(to_wire_item).collect();
-                                        conn.send_packet(
-                                            s2c::CONTAINER_SET_CONTENT,
-                                            &encode_container_set_content_full(
-                                                snap.container_id,
-                                                snap.state_id,
-                                                &wire,
-                                                to_wire_item(&ItemStack::EMPTY),
-                                            ),
-                                        )
-                                        .await?;
                                     }
-                                }
-                                player_command_action::START_RIDING_JUMP => {
-                                    if data > 0
-                                        && let Some(Some(_mount_eid)) =
-                                            state.world.mutate_player(entity_id, |p| p.riding_entity_id)
-                                    {
-                                        let boost = (f64::from(data.min(100)) / 100.0) * 0.45;
-                                        let mut jump_pos = player_pos;
-                                        jump_pos[1] += boost;
-                                        if let Some((vid, pos, yaw)) = state
-                                            .world
-                                            .move_vehicle_by_rider(entity_id, jump_pos, player_yaw)
+                                    c2s::MOVE_VEHICLE => {
+                                        let mut r = PacketReader::new(&payload);
+                                        let (vpos, vyaw, vxrot, _on_ground) = decode_move_vehicle(&mut r)?;
+                                        if !is_valid_player_pos(vpos) || !is_valid_rot(vyaw, vxrot) {
+                                            warn!(%username, pos = ?vpos, "rejecting invalid MOVE_VEHICLE");
+                                            continue;
+                                        }
+                                        if let Some((vid, pos, yaw)) =
+                                            state.world.move_vehicle_by_rider(entity_id, vpos, vyaw)
                                         {
                                             player_pos = [pos[0], pos[1] + 0.35, pos[2]];
-                                            state.world.broadcast_all(
+                                            state.world.broadcast_others(
+                                                entity_id,
                                                 s2c::TELEPORT_ENTITY,
-                                                encode_teleport_entity(vid, pos, yaw, 0.0, false),
+                                                encode_teleport_entity(vid, pos, yaw, 0.0, true),
                                             );
                                         }
                                     }
+                                    c2s::PADDLE_BOAT => {
+                                        let mut r = PacketReader::new(&payload);
+                                        let (left, right) = decode_paddle_boat(&mut r)?;
+                                        if let Some((vid, l, r)) = state.world.set_boat_paddles(entity_id, left, right)
+                                        {
+                                            state.world.broadcast_others(
+                                                entity_id,
+                                                s2c::SET_ENTITY_DATA,
+                                                encode_boat_metadata(vid, l, r),
+                                            );
+                                        }
+                                    }
+                                    c2s::PLAYER_COMMAND => {
+                                        let mut r = PacketReader::new(&payload);
+                                        let (_eid, action, data) = decode_player_command(&mut r)?;
+                                        match action {
+                                            player_command_action::OPEN_INVENTORY => {
+                                                if let Some(Some(mount_eid)) =
+                                                    state.world.mutate_player(entity_id, |p| p.riding_entity_id)
+                                                    && let Some(snap) =
+                                                        state.world.open_mount_screen(entity_id, mount_eid)
+                                                {
+                                                    conn.send_packet(
+                                                        s2c::MOUNT_SCREEN_OPEN,
+                                                        &encode_mount_screen_open(
+                                                            snap.container_id,
+                                                            snap.columns,
+                                                            snap.entity_id,
+                                                        ),
+                                                    )
+                                                    .await?;
+                                                    let wire: Vec<WireItemStack<'_>> =
+                                                        snap.slots.iter().map(to_wire_item).collect();
+                                                    conn.send_packet(
+                                                        s2c::CONTAINER_SET_CONTENT,
+                                                        &encode_container_set_content_full(
+                                                            snap.container_id,
+                                                            snap.state_id,
+                                                            &wire,
+                                                            to_wire_item(&ItemStack::EMPTY),
+                                                        ),
+                                                    )
+                                                    .await?;
+                                                }
+                                            }
+                                            player_command_action::START_RIDING_JUMP => {
+                                                if data > 0
+                                                    && let Some(Some(_mount_eid)) =
+                                                        state.world.mutate_player(entity_id, |p| p.riding_entity_id)
+                                                {
+                                                    let boost = (f64::from(data.min(100)) / 100.0) * 0.45;
+                                                    let mut jump_pos = player_pos;
+                                                    jump_pos[1] += boost;
+                                                    if let Some((vid, pos, yaw)) = state
+                                                        .world
+                                                        .move_vehicle_by_rider(entity_id, jump_pos, player_yaw)
+                                                    {
+                                                        player_pos = [pos[0], pos[1] + 0.35, pos[2]];
+                                                        state.world.broadcast_chunk(
+                                                            chunk_of_pos(pos),
+                                                            s2c::TELEPORT_ENTITY,
+                                                            encode_teleport_entity(vid, pos, yaw, 0.0, false),
+                                                        );
+                                                    }
+                                                }
+                                            }
+                                            _ => {}
+                                        }
+                                    }
+                                    c2s::KEEP_ALIVE
+                                    | c2s::MOVE_PLAYER_STATUS_ONLY
+                                    | c2s::CLIENT_TICK_END
+                                    | c2s::PLAYER_LOADED
+                                    | c2s::CHUNK_BATCH_RECEIVED
+                                    | c2s::CLIENT_INFORMATION
+                                    | c2s::CUSTOM_PAYLOAD => {}
+                                    other => {
+                                        debug!(%username, pkt_id = other, "ignoring unhandled Play packet");
+                                    }
                                 }
-                                _ => {}
                             }
                         }
-                        c2s::KEEP_ALIVE
-                        | c2s::MOVE_PLAYER_STATUS_ONLY
-                        | c2s::CLIENT_TICK_END
-                        | c2s::PLAYER_LOADED
-                        | c2s::CHUNK_BATCH_RECEIVED
-                        | c2s::CLIENT_INFORMATION
-                        | c2s::CUSTOM_PAYLOAD => {}
-                        other => {
-                            debug!(%username, pkt_id = other, "ignoring unhandled Play packet");
-                        }
-                    }
-                }
-            }
         }
     }
 }
@@ -6638,7 +6982,8 @@ async fn handle_fishing_rod_use(
         ^ (entity_id as u64).wrapping_mul(1103515245)
         ^ 0x9E37_79B9_7F4A_7C15;
     if let Some((hook, maybe_loot)) = state.world.reel_fishing_hook(entity_id, rng) {
-        state.world.broadcast_all(
+        state.world.broadcast_chunk(
+            chunk_of_pos(hook.position),
             s2c::REMOVE_ENTITIES,
             encode_remove_entities(&[hook.entity_id]),
         );
@@ -6661,7 +7006,8 @@ async fn handle_fishing_rod_use(
                         inv_after.0.count,
                         [player_pos[0], player_pos[1] + 0.5, player_pos[2]],
                     );
-                    state.world.broadcast_all(
+                    state.world.broadcast_chunk(
+                        chunk_of_pos(drop.position),
                         s2c::ADD_ENTITY,
                         encode_add_entity(
                             drop.entity_id,
@@ -6690,7 +7036,8 @@ async fn handle_fishing_rod_use(
     let hook = state
         .world
         .spawn_fishing_hook(hook_id, entity_id, eye, yaw_deg, pitch_deg, lure_lvl);
-    state.world.broadcast_all(
+    state.world.broadcast_chunk(
+        chunk_of_pos(hook.position),
         s2c::ADD_ENTITY,
         encode_add_entity(
             hook.entity_id,
@@ -6701,7 +7048,8 @@ async fn handle_fishing_rod_use(
             hook.pitch_deg,
         ),
     );
-    state.world.broadcast_all(
+    state.world.broadcast_chunk(
+        chunk_of_pos(hook.position),
         s2c::SET_ENTITY_DATA,
         encode_fishing_hook_metadata(hook.entity_id, hook.hooked_entity_id, hook.is_biting()),
     );
@@ -6738,9 +7086,12 @@ async fn apply_player_move_updates(
         .await?;
         if fall_dmg > 0.0 {
             crate::sounds::broadcast_player_hurt_sound(state.world, entity_id);
-            state
-                .world
-                .broadcast_all(s2c::HURT_ANIMATION, encode_hurt_animation(entity_id, 0.0));
+            state.world.broadcast_entity_chunk(
+                entity_id,
+                None,
+                s2c::HURT_ANIMATION,
+                encode_hurt_animation(entity_id, 0.0),
+            );
             if vitals.is_dead() {
                 state.world.broadcast_all(
                     s2c::SYSTEM_CHAT,
@@ -6839,7 +7190,9 @@ async fn apply_bucket_interaction(
                 crate::sounds::broadcast_bucket_sound(state.world, held_key, epos);
             }
             applied_any = true;
-            state.world.broadcast_all(
+            state.world.broadcast_block_chunk(
+                epos.0,
+                epos.2,
                 s2c::BLOCK_UPDATE,
                 encode_block_update(epos.0, epos.1, epos.2, est),
             );
@@ -6857,7 +7210,9 @@ async fn apply_bucket_interaction(
 
     for cpos in relight_chunks {
         if let Some(cpkt) = state.world.reencode_chunk_packet(cpos) {
-            state.world.broadcast_all(s2c::LEVEL_CHUNK_WITH_LIGHT, cpkt);
+            state
+                .world
+                .broadcast_chunk(cpos, s2c::LEVEL_CHUNK_WITH_LIGHT, cpkt);
         }
     }
 
@@ -6881,7 +7236,7 @@ async fn apply_bucket_interaction(
 }
 
 /// Checks whether a player standing in `nether_portal` should transition (`1:8` scaling).
-fn try_nether_portal_transition(
+pub(crate) fn try_nether_portal_transition(
     state: &WorldView<'_>,
     entity_id: i32,
     player_pos: [f64; 3],
@@ -6989,6 +7344,10 @@ fn try_nether_portal_transition(
         )
     };
     let (dest_pos, _relight) = target_world.find_or_create_portal(scaled);
+    state.world.mutate_player(entity_id, |p| {
+        p.portal_ticks = 0;
+        p.portal_cooldown = 80;
+    });
     Some((target_name, dest_pos))
 }
 
@@ -7011,12 +7370,16 @@ async fn trigger_dimension_block_explosion(
         &state.next_entity_id,
     );
     for ((bx, by, bz), st) in exp_out.block_changes {
-        state
-            .world
-            .broadcast_all(s2c::BLOCK_UPDATE, encode_block_update(bx, by, bz, st));
+        state.world.broadcast_block_chunk(
+            bx,
+            bz,
+            s2c::BLOCK_UPDATE,
+            encode_block_update(bx, by, bz, st),
+        );
     }
     for (eid, uuid, etype, sp, yaw) in exp_out.spawned_entities {
-        state.world.broadcast_all(
+        state.world.broadcast_chunk(
+            chunk_of_pos(sp),
             s2c::ADD_ENTITY,
             encode_add_entity(eid, uuid, etype as i32, sp, yaw, 0.0),
         );
@@ -7029,11 +7392,14 @@ async fn trigger_dimension_block_explosion(
     }
     for cpos in exp_out.relight_chunks {
         if let Some(cpkt) = state.world.reencode_chunk_packet(cpos) {
-            state.world.broadcast_all(s2c::LEVEL_CHUNK_WITH_LIGHT, cpkt);
+            state
+                .world
+                .broadcast_chunk(cpos, s2c::LEVEL_CHUNK_WITH_LIGHT, cpkt);
         }
     }
     if !exp_out.removed_entities.is_empty() {
-        state.world.broadcast_all(
+        state.world.broadcast_chunk(
+            chunk_of_pos(origin),
             s2c::REMOVE_ENTITIES,
             encode_remove_entities(&exp_out.removed_entities),
         );
@@ -7052,9 +7418,12 @@ async fn trigger_dimension_block_explosion(
             &encode_set_health(vitals.health, vitals.food, vitals.saturation),
         )
         .await?;
-        state
-            .world
-            .broadcast_all(s2c::HURT_ANIMATION, encode_hurt_animation(entity_id, 0.0));
+        state.world.broadcast_entity_chunk(
+            entity_id,
+            None,
+            s2c::HURT_ANIMATION,
+            encode_hurt_animation(entity_id, 0.0),
+        );
         crate::sounds::broadcast_player_hurt_sound(state.world, entity_id);
         if died {
             state.world.broadcast_all(
@@ -7072,3 +7441,80 @@ async fn trigger_dimension_block_explosion(
 
 #[cfg(test)]
 mod travel_tests;
+
+#[cfg(test)]
+mod security_tests {
+    use super::*;
+
+    #[test]
+    fn non_op_rejected_for_cheat_and_world_mutating_commands() {
+        for cmd in [
+            "gamemode",
+            "gm",
+            "give",
+            "tp",
+            "setblock",
+            "time",
+            "weather",
+            "spawnmob",
+            "summon",
+            "raid",
+            "heal",
+            "feed",
+            "kill",
+            "clear",
+            "craft",
+            "xp",
+            "experience",
+            "effect",
+            "save",
+        ] {
+            assert!(
+                !can_run_command(cmd, 2, false),
+                "non-op must be rejected for /{cmd} with args"
+            );
+            assert!(
+                can_run_command(cmd, 2, true),
+                "op must be allowed for /{cmd}"
+            );
+        }
+        // Read-only queries remain allowed for non-ops.
+        assert!(can_run_command("help", 1, false));
+        assert!(can_run_command("time", 1, false));
+        assert!(can_run_command("weather", 1, false));
+        assert!(!can_run_command("time", 2, false));
+        assert!(!can_run_command("weather", 2, false));
+    }
+
+    #[test]
+    fn coordinate_and_reach_validation_rejects_nan_inf_and_oob() {
+        assert!(is_valid_player_pos([8.5, -59.0, 8.5]));
+        assert!(!is_valid_player_pos([f64::NAN, 0.0, 0.0]));
+        assert!(!is_valid_player_pos([0.0, f64::INFINITY, 0.0]));
+        assert!(!is_valid_player_pos([0.0, 0.0, f64::NEG_INFINITY]));
+        assert!(!is_valid_player_pos([40_000_000.0, 0.0, 0.0]));
+        assert!(!is_valid_player_pos([0.0, 10_000.0, 0.0]));
+        assert!(!is_valid_rot(f32::NAN, 0.0));
+        assert!(!is_valid_rot(0.0, f32::INFINITY));
+        assert!(!is_valid_cursor([f32::NAN, 0.5, 0.5]));
+        assert!(is_block_within_reach(
+            [8.5, -59.0, 8.5],
+            (6, -59, 6),
+            MAX_INTERACT_REACH
+        ));
+        assert!(!is_block_within_reach(
+            [0.0, 0.0, 0.0],
+            (20, 0, 0),
+            MAX_INTERACT_REACH
+        ));
+    }
+
+    #[test]
+    fn bare_fist_damage_and_living_respawn_guard() {
+        assert!((effective_melee_damage(true, 4.0, 0.0) - 1.0).abs() < f32::EPSILON);
+        assert!((effective_melee_damage(true, 4.0, 3.0) - 4.0).abs() < f32::EPSILON);
+        assert!((effective_melee_damage(false, 6.5, 0.0) - 6.5).abs() < f32::EPSILON);
+        assert!(!can_perform_respawn(false));
+        assert!(can_perform_respawn(true));
+    }
+}

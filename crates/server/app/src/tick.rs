@@ -32,6 +32,14 @@ use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 use tracing::{info, warn};
 
+#[inline]
+fn chunk_of_pos(pos: [f64; 3]) -> ChunkPos {
+    ChunkPos {
+        x: (pos[0].floor() as i32).div_euclid(16),
+        z: (pos[2].floor() as i32).div_euclid(16),
+    }
+}
+
 /// Spatial region coordinate grouping `(1 << shift) x (1 << shift)` chunks into an independent
 /// parallel simulation unit (Folia region model).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -103,7 +111,7 @@ impl TickProfiler {
     }
 
     pub fn record_tick(&self, elapsed_ms: f64, active_regions: usize, loaded_chunks: usize) -> u64 {
-        let mut g = self.inner.write().expect("profiler lock");
+        let mut g = self.inner.write().unwrap_or_else(|e| e.into_inner());
         g.tick_number += 1;
         if g.samples_ms.len() >= 1200 {
             g.samples_ms.pop_front();
@@ -127,7 +135,7 @@ impl TickProfiler {
     }
 
     pub fn snapshot(&self) -> TickReport {
-        let g = self.inner.read().expect("profiler lock");
+        let g = self.inner.read().unwrap_or_else(|e| e.into_inner());
         let max_tps = f64::from(self.target_tps);
         let budget_ms = 1000.0 / max_tps;
 
@@ -194,22 +202,20 @@ pub fn run_parallel_region_tick(
     let shift = perf.region_shift_chunks.min(6);
     let dyn_vd = state.profiler.effective_view_distance();
     let sim_radius = i32::from(state.props.simulation_distance.min(dyn_vd).clamp(2, 12));
-    let players = state.world.snapshot_players();
+    let player_chunks = state.world.snapshot_player_chunk_coords();
 
     let mut active_chunks =
-        HashSet::with_capacity(players.len().max(1) * ((sim_radius * 2 + 1) as usize).pow(2));
-    if players.is_empty() {
+        HashSet::with_capacity(player_chunks.len().max(1) * ((sim_radius * 2 + 1) as usize).pow(2));
+    if player_chunks.is_empty() {
         // Keep spawn chunk (0, 0) region warm even while idle
         active_chunks.insert(ChunkPos { x: 0, z: 0 });
     } else {
-        for p in &players {
-            let pcx = (p.position[0].floor() as i32).div_euclid(16);
-            let pcz = (p.position[2].floor() as i32).div_euclid(16);
+        for pc in &player_chunks {
             for dz in -sim_radius..=sim_radius {
                 for dx in -sim_radius..=sim_radius {
                     active_chunks.insert(ChunkPos {
-                        x: pcx + dx,
-                        z: pcz + dz,
+                        x: pc.x + dx,
+                        z: pc.z + dz,
                     });
                 }
             }
@@ -331,7 +337,9 @@ pub fn run_parallel_region_tick(
     let applied = updates.len();
     for (wx, wy, wz, new_st) in updates {
         if state.world.set_block(wx, wy, wz, new_st) {
-            state.world.broadcast_all(
+            state.world.broadcast_block_chunk(
+                wx,
+                wz,
                 generated_packets::play::clientbound::BLOCK_UPDATE,
                 encode_block_update(wx, wy, wz, new_st),
             );
@@ -350,14 +358,17 @@ pub fn run_parallel_region_tick(
     // Step cellular water/lava flow & fire spread
     let fluid_out = state.world.step_fluids(tick_number);
     for ((wx, wy, wz), new_st) in fluid_out.block_changes {
-        state.world.broadcast_all(
+        state.world.broadcast_block_chunk(
+            wx,
+            wz,
             generated_packets::play::clientbound::BLOCK_UPDATE,
             encode_block_update(wx, wy, wz, new_st),
         );
     }
     for cpos in fluid_out.relight_chunks {
         if let Some(cpkt) = state.world.reencode_chunk_packet(cpos) {
-            state.world.broadcast_all(
+            state.world.broadcast_chunk(
+                cpos,
                 generated_packets::play::clientbound::LEVEL_CHUNK_WITH_LIGHT,
                 cpkt,
             );
@@ -367,14 +378,17 @@ pub fn run_parallel_region_tick(
     // Step redstone signal graph, delayed components, pressure plates & daylight detectors
     let rs_out = state.world.step_redstone(tick_number);
     for ((wx, wy, wz), new_st) in rs_out.block_changes {
-        state.world.broadcast_all(
+        state.world.broadcast_block_chunk(
+            wx,
+            wz,
             generated_packets::play::clientbound::BLOCK_UPDATE,
             encode_block_update(wx, wy, wz, new_st),
         );
     }
     for cpos in rs_out.relight_chunks {
         if let Some(cpkt) = state.world.reencode_chunk_packet(cpos) {
-            state.world.broadcast_all(
+            state.world.broadcast_chunk(
+                cpos,
                 generated_packets::play::clientbound::LEVEL_CHUNK_WITH_LIGHT,
                 cpkt,
             );
@@ -390,7 +404,9 @@ pub fn run_parallel_region_tick(
     // Step automation blocks: pistons/sticky pistons, observers, hoppers, dispensers/droppers, crafters & note blocks
     let auto_out = state.world.step_automation(&state.next_entity_id);
     for ((wx, wy, wz), new_st) in auto_out.block_changes {
-        state.world.broadcast_all(
+        state.world.broadcast_block_chunk(
+            wx,
+            wz,
             generated_packets::play::clientbound::BLOCK_UPDATE,
             encode_block_update(wx, wy, wz, new_st),
         );
@@ -414,7 +430,8 @@ pub fn run_parallel_region_tick(
                 count,
                 [wx as f64 + 0.5, wy as f64 + 0.35, wz as f64 + 0.5],
             );
-            state.world.broadcast_all(
+            state.world.broadcast_chunk(
+                chunk_of_pos(drop.position),
                 generated_packets::play::clientbound::ADD_ENTITY,
                 encode_add_entity(
                     drop.entity_id,
@@ -434,7 +451,8 @@ pub fn run_parallel_region_tick(
         let drop = state
             .world
             .spawn_item_drop(drop_eid, item.item_id, item.count, spos);
-        state.world.broadcast_all(
+        state.world.broadcast_chunk(
+            chunk_of_pos(drop.position),
             generated_packets::play::clientbound::ADD_ENTITY,
             encode_add_entity(
                 drop.entity_id,
@@ -447,7 +465,8 @@ pub fn run_parallel_region_tick(
         );
     }
     for arrow in auto_out.spawned_arrows {
-        state.world.broadcast_all(
+        state.world.broadcast_chunk(
+            chunk_of_pos(arrow.position),
             generated_packets::play::clientbound::ADD_ENTITY,
             encode_add_entity(
                 arrow.entity_id,
@@ -477,27 +496,32 @@ pub fn run_parallel_region_tick(
         .world
         .step_physics_entities(tick_number, &state.next_entity_id);
     for ((wx, wy, wz), new_st) in phys_out.block_changes {
-        state.world.broadcast_all(
+        state.world.broadcast_block_chunk(
+            wx,
+            wz,
             generated_packets::play::clientbound::BLOCK_UPDATE,
             encode_block_update(wx, wy, wz, new_st),
         );
     }
     for cpos in phys_out.relight_chunks {
         if let Some(cpkt) = state.world.reencode_chunk_packet(cpos) {
-            state.world.broadcast_all(
+            state.world.broadcast_chunk(
+                cpos,
                 generated_packets::play::clientbound::LEVEL_CHUNK_WITH_LIGHT,
                 cpkt,
             );
         }
     }
     for (eid, uuid, etype, pos, yaw) in phys_out.spawned_entities {
-        state.world.broadcast_all(
+        state.world.broadcast_chunk(
+            chunk_of_pos(pos),
             generated_packets::play::clientbound::ADD_ENTITY,
             encode_add_entity(eid, uuid, etype as i32, pos, yaw, 0.0),
         );
     }
     for (eid, pos, yaw) in phys_out.moved_entities {
-        state.world.broadcast_all(
+        state.world.broadcast_chunk(
+            chunk_of_pos(pos),
             generated_packets::play::clientbound::TELEPORT_ENTITY,
             encode_teleport_entity(eid, pos, yaw, 0.0, false),
         );
@@ -521,7 +545,8 @@ pub fn run_parallel_region_tick(
                 count,
                 [wx as f64 + 0.5, wy as f64 + 0.35, wz as f64 + 0.5],
             );
-            state.world.broadcast_all(
+            state.world.broadcast_chunk(
+                chunk_of_pos(drop.position),
                 generated_packets::play::clientbound::ADD_ENTITY,
                 encode_add_entity(
                     drop.entity_id,
@@ -552,7 +577,9 @@ pub fn run_parallel_region_tick(
             generated_packets::play::clientbound::SET_HEALTH,
             encode_set_health(vitals.health, vitals.food, vitals.saturation),
         );
-        state.world.broadcast_all(
+        state.world.broadcast_entity_chunk(
+            pid,
+            None,
             generated_packets::play::clientbound::HURT_ANIMATION,
             encode_hurt_animation(pid, 0.0),
         );
@@ -571,7 +598,8 @@ pub fn run_parallel_region_tick(
                 count,
                 [wx as f64 + 0.5, wy as f64 + 0.35, wz as f64 + 0.5],
             );
-            state.world.broadcast_all(
+            state.world.broadcast_chunk(
+                chunk_of_pos(drop.position),
                 generated_packets::play::clientbound::ADD_ENTITY,
                 encode_add_entity(
                     drop.entity_id,
@@ -588,13 +616,16 @@ pub fn run_parallel_region_tick(
     // Step active world mobs, zombie attacks, floating item auto-pickup & natural survival vitals
     let outcome = state.world.step_mobs_and_vitals(tick_number);
     for mob in outcome.moved_mobs {
-        state.world.broadcast_all(
+        state.world.broadcast_chunk(
+            chunk_of_pos(mob.position),
             generated_packets::play::clientbound::TELEPORT_ENTITY,
             encode_teleport_entity(mob.entity_id, mob.position, mob.yaw_deg, 0.0, true),
         );
     }
     for baby in outcome.spawned_babies {
-        state.world.broadcast_all(
+        let bchunk = chunk_of_pos(baby.position);
+        state.world.broadcast_chunk(
+            bchunk,
             generated_packets::play::clientbound::ADD_ENTITY,
             encode_add_entity(
                 baby.entity_id,
@@ -606,13 +637,16 @@ pub fn run_parallel_region_tick(
             ),
         );
         let sheep_opt = (baby.kind == server_entity::MobKind::Sheep).then_some(baby.sheared);
-        state.world.broadcast_all(
+        state.world.broadcast_chunk(
+            bchunk,
             generated_packets::play::clientbound::SET_ENTITY_DATA,
             encode_entity_metadata_ageable(baby.entity_id, baby.is_baby, sheep_opt),
         );
     }
     for (mob_id, is_baby, sheared_opt) in outcome.mob_meta_updates {
-        state.world.broadcast_all(
+        state.world.broadcast_entity_chunk(
+            mob_id,
+            None,
             generated_packets::play::clientbound::SET_ENTITY_DATA,
             encode_entity_metadata_ageable(mob_id, is_baby, sheared_opt),
         );
@@ -622,7 +656,9 @@ pub fn run_parallel_region_tick(
             .next_entity_id
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let orb = state.world.spawn_xp_orb(orb_eid, xp_pos, xp_val);
-        state.world.broadcast_all(
+        let ochunk = chunk_of_pos(orb.position);
+        state.world.broadcast_chunk(
+            ochunk,
             generated_packets::play::clientbound::ADD_ENTITY,
             encode_add_entity(
                 orb.entity_id,
@@ -633,20 +669,24 @@ pub fn run_parallel_region_tick(
                 0.0,
             ),
         );
-        state.world.broadcast_all(
+        state.world.broadcast_chunk(
+            ochunk,
             generated_packets::play::clientbound::SET_ENTITY_DATA,
             encode_experience_orb_metadata(orb.entity_id, orb.xp_value),
         );
     }
     for orb in outcome.moved_xp_orbs {
-        state.world.broadcast_all(
+        state.world.broadcast_chunk(
+            chunk_of_pos(orb.position),
             generated_packets::play::clientbound::TELEPORT_ENTITY,
             encode_teleport_entity(orb.entity_id, orb.position, 0.0, 0.0, false),
         );
     }
     for (orb_id, collector_id) in outcome.collected_xp_orbs {
         crate::sounds::broadcast_xp_pickup_sound(state.world, collector_id);
-        state.world.broadcast_all(
+        state.world.broadcast_entity_chunk(
+            collector_id,
+            None,
             generated_packets::play::clientbound::REMOVE_ENTITIES,
             encode_remove_entities(&[orb_id]),
         );
@@ -661,7 +701,8 @@ pub fn run_parallel_region_tick(
             loot_cnt,
             [bpos[0], bpos[1] + 1.0, bpos[2]],
         );
-        state.world.broadcast_all(
+        state.world.broadcast_chunk(
+            chunk_of_pos(drop.position),
             generated_packets::play::clientbound::ADD_ENTITY,
             encode_add_entity(
                 drop.entity_id,
@@ -674,7 +715,8 @@ pub fn run_parallel_region_tick(
         );
     }
     for fb in outcome.spawned_fireballs {
-        state.world.broadcast_all(
+        state.world.broadcast_chunk(
+            chunk_of_pos(fb.position),
             generated_packets::play::clientbound::ADD_ENTITY,
             encode_add_entity(
                 fb.entity_id,
@@ -687,7 +729,8 @@ pub fn run_parallel_region_tick(
         );
     }
     for fb in outcome.moved_fireballs {
-        state.world.broadcast_all(
+        state.world.broadcast_chunk(
+            chunk_of_pos(fb.position),
             generated_packets::play::clientbound::TELEPORT_ENTITY,
             encode_teleport_entity(fb.entity_id, fb.position, 0.0, 0.0, false),
         );
@@ -740,7 +783,8 @@ pub fn run_parallel_region_tick(
         );
     }
     for raider in outcome.spawned_raiders {
-        state.world.broadcast_all(
+        state.world.broadcast_chunk(
+            chunk_of_pos(raider.position),
             generated_packets::play::clientbound::ADD_ENTITY,
             encode_add_entity(
                 raider.entity_id,
@@ -753,7 +797,9 @@ pub fn run_parallel_region_tick(
         );
     }
     for (pid, vitals) in outcome.totem_pops {
-        state.world.broadcast_all(
+        state.world.broadcast_entity_chunk(
+            pid,
+            None,
             generated_packets::play::clientbound::ENTITY_EVENT,
             encode_entity_event(pid, 35),
         );
@@ -771,13 +817,15 @@ pub fn run_parallel_region_tick(
         );
     }
     for pearl in outcome.moved_pearls {
-        state.world.broadcast_all(
+        state.world.broadcast_chunk(
+            chunk_of_pos(pearl.position),
             generated_packets::play::clientbound::TELEPORT_ENTITY,
             encode_teleport_entity(pearl.entity_id, pearl.position, 0.0, 0.0, false),
         );
     }
     for (pearl_eid, owner_eid, land_pos, vitals) in outcome.landed_pearls {
-        state.world.broadcast_all(
+        state.world.broadcast_chunk(
+            chunk_of_pos(land_pos),
             generated_packets::play::clientbound::REMOVE_ENTITIES,
             encode_remove_entities(&[pearl_eid]),
         );
@@ -793,7 +841,8 @@ pub fn run_parallel_region_tick(
         );
     }
     for bullet in outcome.spawned_shulker_bullets {
-        state.world.broadcast_all(
+        state.world.broadcast_chunk(
+            chunk_of_pos(bullet.position),
             generated_packets::play::clientbound::ADD_ENTITY,
             encode_add_entity(
                 bullet.entity_id,
@@ -806,7 +855,8 @@ pub fn run_parallel_region_tick(
         );
     }
     for bullet in outcome.moved_shulker_bullets {
-        state.world.broadcast_all(
+        state.world.broadcast_chunk(
+            chunk_of_pos(bullet.position),
             generated_packets::play::clientbound::TELEPORT_ENTITY,
             encode_teleport_entity(bullet.entity_id, bullet.position, 0.0, 0.0, false),
         );
@@ -818,7 +868,8 @@ pub fn run_parallel_region_tick(
         );
     }
     for wc in outcome.spawned_wind_charges {
-        state.world.broadcast_all(
+        state.world.broadcast_chunk(
+            chunk_of_pos(wc.position),
             generated_packets::play::clientbound::ADD_ENTITY,
             encode_add_entity(
                 wc.entity_id,
@@ -831,7 +882,8 @@ pub fn run_parallel_region_tick(
         );
     }
     for wc in outcome.moved_wind_charges {
-        state.world.broadcast_all(
+        state.world.broadcast_chunk(
+            chunk_of_pos(wc.position),
             generated_packets::play::clientbound::TELEPORT_ENTITY,
             encode_teleport_entity(wc.entity_id, wc.position, 0.0, 0.0, false),
         );
@@ -853,13 +905,16 @@ pub fn run_parallel_region_tick(
         );
     }
     for eye in outcome.moved_eyes {
-        state.world.broadcast_all(
+        state.world.broadcast_chunk(
+            chunk_of_pos(eye.position),
             generated_packets::play::clientbound::TELEPORT_ENTITY,
             encode_teleport_entity(eye.entity_id, eye.position, 0.0, 0.0, false),
         );
     }
     for (eye_eid, eye_pos, survives) in outcome.removed_eyes {
-        state.world.broadcast_all(
+        let echunk = chunk_of_pos(eye_pos);
+        state.world.broadcast_chunk(
+            echunk,
             generated_packets::play::clientbound::REMOVE_ENTITIES,
             encode_remove_entities(&[eye_eid]),
         );
@@ -873,7 +928,8 @@ pub fn run_parallel_region_tick(
                 1,
                 eye_pos,
             );
-            state.world.broadcast_all(
+            state.world.broadcast_chunk(
+                echunk,
                 generated_packets::play::clientbound::ADD_ENTITY,
                 encode_add_entity(
                     drop.entity_id,
@@ -887,23 +943,38 @@ pub fn run_parallel_region_tick(
         }
     }
     if let Some((deid, _duuid, dpos, dyaw, dphase)) = outcome.dragon_moved {
-        state.world.broadcast_all(
+        state.world.broadcast_near(
+            dpos[0],
+            dpos[2],
+            16,
+            None,
             generated_packets::play::clientbound::TELEPORT_ENTITY,
             encode_teleport_entity(deid, dpos, dyaw, 0.0, false),
         );
-        state.world.broadcast_all(
+        state.world.broadcast_near(
+            dpos[0],
+            dpos[2],
+            16,
+            None,
             generated_packets::play::clientbound::SET_ENTITY_DATA,
             encode_ender_dragon_metadata(deid, dphase),
         );
     }
     for (ceid, beam_target) in outcome.crystal_heal_links {
-        state.world.broadcast_all(
+        state.world.broadcast_near_entity(
+            ceid,
+            16,
+            None,
             generated_packets::play::clientbound::SET_ENTITY_DATA,
             encode_end_crystal_metadata(ceid, beam_target, true),
         );
     }
     for (ceid, cpos) in outcome.crystal_removals {
-        state.world.broadcast_all(
+        state.world.broadcast_near(
+            cpos[0],
+            cpos[2],
+            16,
+            None,
             generated_packets::play::clientbound::REMOVE_ENTITIES,
             encode_remove_entities(&[ceid]),
         );
@@ -912,14 +983,20 @@ pub fn run_parallel_region_tick(
             cpos[1].floor() as i32,
             cpos[2].floor() as i32,
         );
-        state.world.broadcast_all(
+        state.world.broadcast_near(
+            cpos[0],
+            cpos[2],
+            16,
+            None,
             generated_packets::play::clientbound::LEVEL_EVENT,
             encode_level_event(2001, bpos, 0, false),
         );
     }
     if let Some((ops, xp_pos, xp_val)) = outcome.dragon_killed_finalize {
         for (x, y, z, st) in ops {
-            state.world.broadcast_all(
+            state.world.broadcast_block_chunk(
+                x,
+                z,
                 generated_packets::play::clientbound::BLOCK_UPDATE,
                 encode_block_update(x, y, z, st),
             );
@@ -928,7 +1005,9 @@ pub fn run_parallel_region_tick(
             .next_entity_id
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let orb = state.world.spawn_xp_orb(orb_eid, xp_pos, xp_val);
-        state.world.broadcast_all(
+        let ochunk = chunk_of_pos(orb.position);
+        state.world.broadcast_chunk(
+            ochunk,
             generated_packets::play::clientbound::ADD_ENTITY,
             encode_add_entity(
                 orb.entity_id,
@@ -939,7 +1018,8 @@ pub fn run_parallel_region_tick(
                 0.0,
             ),
         );
-        state.world.broadcast_all(
+        state.world.broadcast_chunk(
+            ochunk,
             generated_packets::play::clientbound::SET_ENTITY_DATA,
             encode_experience_orb_metadata(orb.entity_id, orb.xp_value),
         );
@@ -955,7 +1035,8 @@ pub fn run_parallel_region_tick(
         crate::sounds::broadcast_levelup_sound(state.world, pid);
     }
     for arrow in outcome.moved_arrows {
-        state.world.broadcast_all(
+        state.world.broadcast_chunk(
+            chunk_of_pos(arrow.position),
             generated_packets::play::clientbound::TELEPORT_ENTITY,
             encode_teleport_entity(
                 arrow.entity_id,
@@ -967,13 +1048,15 @@ pub fn run_parallel_region_tick(
         );
     }
     for proj in outcome.moved_potions {
-        state.world.broadcast_all(
+        state.world.broadcast_chunk(
+            chunk_of_pos(proj.position),
             generated_packets::play::clientbound::TELEPORT_ENTITY,
             encode_teleport_entity(proj.entity_id, proj.position, 0.0, 0.0, false),
         );
     }
     for veh in outcome.moved_vehicles {
-        state.world.broadcast_all(
+        state.world.broadcast_chunk(
+            chunk_of_pos(veh.position),
             generated_packets::play::clientbound::TELEPORT_ENTITY,
             encode_teleport_entity(veh.entity_id, veh.position, veh.yaw_deg, 0.0, true),
         );
@@ -986,25 +1069,32 @@ pub fn run_parallel_region_tick(
         }
     }
     for (dpos, next_st) in outcome.detector_updates {
-        state.world.broadcast_all(
+        state.world.broadcast_block_chunk(
+            dpos.0,
+            dpos.2,
             generated_packets::play::clientbound::BLOCK_UPDATE,
             encode_block_update(dpos.0, dpos.1, dpos.2, next_st),
         );
     }
     for (_pid, vid) in outcome.ejected_players {
-        state.world.broadcast_all(
+        state.world.broadcast_entity_chunk(
+            vid,
+            None,
             generated_packets::play::clientbound::SET_PASSENGERS,
             encode_set_passengers(vid, &[]),
         );
     }
     for (fid, hooked_eid, biting) in outcome.hook_meta_updates {
-        state.world.broadcast_all(
+        state.world.broadcast_entity_chunk(
+            fid,
+            None,
             generated_packets::play::clientbound::SET_ENTITY_DATA,
             encode_fishing_hook_metadata(fid, hooked_eid, biting),
         );
     }
     for hook in outcome.hook_moved {
-        state.world.broadcast_all(
+        state.world.broadcast_chunk(
+            chunk_of_pos(hook.position),
             generated_packets::play::clientbound::TELEPORT_ENTITY,
             encode_teleport_entity(hook.entity_id, hook.position, 0.0, 0.0, false),
         );
@@ -1013,7 +1103,9 @@ pub fn run_parallel_region_tick(
         }
     }
     for (mid, mpos) in outcome.unleashed_mobs {
-        state.world.broadcast_all(
+        let mchunk = chunk_of_pos(mpos);
+        state.world.broadcast_chunk(
+            mchunk,
             generated_packets::play::clientbound::SET_ENTITY_LINK,
             encode_set_entity_link(mid, 0),
         );
@@ -1026,7 +1118,8 @@ pub fn run_parallel_region_tick(
             1,
             [mpos[0], mpos[1] + 0.5, mpos[2]],
         );
-        state.world.broadcast_all(
+        state.world.broadcast_chunk(
+            mchunk,
             generated_packets::play::clientbound::ADD_ENTITY,
             encode_add_entity(
                 drop.entity_id,
@@ -1044,7 +1137,8 @@ pub fn run_parallel_region_tick(
             pos[1].floor() as i32,
             pos[2].floor() as i32,
         );
-        state.world.broadcast_all(
+        state.world.broadcast_chunk(
+            chunk_of_pos(pos),
             generated_packets::play::clientbound::LEVEL_EVENT,
             encode_level_event(2002, bpos, argb, false),
         );
@@ -1056,7 +1150,9 @@ pub fn run_parallel_region_tick(
         let cloud = state
             .world
             .spawn_area_effect_cloud(cloud_eid, pos, potion_id, argb);
-        state.world.broadcast_all(
+        let cchunk = chunk_of_pos(cloud.position);
+        state.world.broadcast_chunk(
+            cchunk,
             generated_packets::play::clientbound::ADD_ENTITY,
             encode_add_entity(
                 cloud.entity_id,
@@ -1067,7 +1163,8 @@ pub fn run_parallel_region_tick(
                 0.0,
             ),
         );
-        state.world.broadcast_all(
+        state.world.broadcast_chunk(
+            cchunk,
             generated_packets::play::clientbound::SET_ENTITY_DATA,
             encode_area_effect_cloud_metadata(
                 cloud.entity_id,
@@ -1078,7 +1175,9 @@ pub fn run_parallel_region_tick(
         );
     }
     for (cid, radius, waiting, argb) in outcome.cloud_updates {
-        state.world.broadcast_all(
+        state.world.broadcast_entity_chunk(
+            cid,
+            None,
             generated_packets::play::clientbound::SET_ENTITY_DATA,
             encode_area_effect_cloud_metadata(cid, radius, waiting, argb),
         );
@@ -1091,14 +1190,17 @@ pub fn run_parallel_region_tick(
         );
     }
     for (mob, hurt_yaw, died) in outcome.arrow_hit_mobs {
+        let mchunk = chunk_of_pos(mob.position);
         crate::sounds::broadcast_arrow_hit_sound(state.world, mob.entity_id);
         crate::sounds::broadcast_mob_hurt_sound(state.world, mob.entity_id);
-        state.world.broadcast_all(
+        state.world.broadcast_chunk(
+            mchunk,
             generated_packets::play::clientbound::HURT_ANIMATION,
             encode_hurt_animation(mob.entity_id, hurt_yaw),
         );
         if died {
-            state.world.broadcast_all(
+            state.world.broadcast_chunk(
+                mchunk,
                 generated_packets::play::clientbound::REMOVE_ENTITIES,
                 encode_remove_entities(&[mob.entity_id]),
             );
@@ -1109,7 +1211,8 @@ pub fn run_parallel_region_tick(
             let drop = state
                 .world
                 .spawn_item_drop(drop_eid, loot_item, loot_cnt, mob.position);
-            state.world.broadcast_all(
+            state.world.broadcast_chunk(
+                mchunk,
                 generated_packets::play::clientbound::ADD_ENTITY,
                 encode_add_entity(
                     drop.entity_id,
@@ -1121,7 +1224,8 @@ pub fn run_parallel_region_tick(
                 ),
             );
         } else {
-            state.world.broadcast_all(
+            state.world.broadcast_chunk(
+                mchunk,
                 generated_packets::play::clientbound::TELEPORT_ENTITY,
                 encode_teleport_entity(mob.entity_id, mob.position, mob.yaw_deg, 0.0, true),
             );
@@ -1143,7 +1247,8 @@ pub fn run_parallel_region_tick(
     }
     for (victim, hurt_yaw) in outcome.zombie_hits {
         crate::sounds::broadcast_player_hurt_sound(state.world, victim.entity_id);
-        state.world.broadcast_all(
+        state.world.broadcast_chunk(
+            chunk_of_pos(victim.position),
             generated_packets::play::clientbound::HURT_ANIMATION,
             encode_hurt_animation(victim.entity_id, hurt_yaw),
         );
@@ -1172,7 +1277,9 @@ pub fn run_parallel_region_tick(
     }
     for (pid, vitals) in outcome.fluid_hurt_players {
         crate::sounds::broadcast_player_hurt_sound(state.world, pid);
-        state.world.broadcast_all(
+        state.world.broadcast_entity_chunk(
+            pid,
+            None,
             generated_packets::play::clientbound::HURT_ANIMATION,
             encode_hurt_animation(pid, 0.0),
         );
@@ -1186,7 +1293,9 @@ pub fn run_parallel_region_tick(
     for (pid, on_fire, sneaking, sprinting, invisible, glowing, air_supply) in
         outcome.metadata_updates
     {
-        state.world.broadcast_all(
+        state.world.broadcast_entity_chunk(
+            pid,
+            None,
             generated_packets::play::clientbound::SET_ENTITY_DATA,
             encode_entity_metadata_with_effects(
                 pid, on_fire, sneaking, sprinting, invisible, glowing, air_supply,
@@ -1201,7 +1310,11 @@ pub fn run_parallel_region_tick(
         );
     }
     for (breaker_id, pos, stage) in outcome.crack_updates {
-        state.world.broadcast_others(
+        state.world.broadcast_chunk_others(
+            ChunkPos {
+                x: pos.0.div_euclid(16),
+                z: pos.2.div_euclid(16),
+            },
             breaker_id,
             generated_packets::play::clientbound::BLOCK_DESTRUCTION,
             encode_block_destruction(breaker_id, pos, stage),
@@ -1250,11 +1363,15 @@ pub fn run_parallel_region_tick(
         }
     }
     for (drop_id, collector_id, picked_count, inv) in outcome.picked_up_items {
-        state.world.broadcast_all(
+        state.world.broadcast_entity_chunk(
+            collector_id,
+            None,
             generated_packets::play::clientbound::TAKE_ITEM_ENTITY,
             encode_take_item_entity(drop_id, collector_id, picked_count),
         );
-        state.world.broadcast_all(
+        state.world.broadcast_entity_chunk(
+            collector_id,
+            None,
             generated_packets::play::clientbound::REMOVE_ENTITIES,
             encode_remove_entities(&[drop_id]),
         );
@@ -1271,6 +1388,15 @@ pub fn run_parallel_region_tick(
             generated_packets::play::clientbound::REMOVE_ENTITIES,
             encode_remove_entities(&outcome.despawned_items),
         );
+    }
+
+    // Advance Nether/End portal timers strictly once per server tick (fixes 60 pkt/s fast-warp).
+    for (pid, ppos, pgm) in state.world.snapshot_player_tick_info() {
+        if let Some((dest_key, dest_pos)) =
+            crate::net::try_nether_portal_transition(state, pid, ppos, pgm)
+        {
+            state.world.send_portal_transfer(pid, dest_key, dest_pos);
+        }
     }
 
     (region_count, applied)
