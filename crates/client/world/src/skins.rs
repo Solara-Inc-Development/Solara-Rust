@@ -171,8 +171,13 @@ fn decode_png_rgba_raw(png_bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> 
     if png_bytes.len() > MAX_TEXTURE_PNG_BYTES {
         return Err("texture PNG exceeds maximum 512 KiB limit".into());
     }
-    let mut decoder = png::Decoder::new(Cursor::new(png_bytes));
-    decoder.set_transformations(png::Transformations::EXPAND);
+    let mut decoder = png::Decoder::new_with_limits(
+        Cursor::new(png_bytes),
+        png::Limits {
+            bytes: 2 * 1024 * 1024,
+        },
+    );
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     let mut reader = decoder
         .read_info()
         .map_err(|e| format!("invalid PNG header: {e}"))?;
@@ -190,6 +195,9 @@ fn decode_png_rgba_raw(png_bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> 
         .next_frame(&mut raw)
         .map_err(|e| format!("failed decoding PNG frame: {e}"))?;
     let data = &raw[..frame.buffer_size()];
+    if frame.bit_depth != png::BitDepth::Eight {
+        return Err(format!("unsupported PNG bit depth {:?}", frame.bit_depth));
+    }
     let rgba = match frame.color_type {
         png::ColorType::Rgba => data.to_vec(),
         png::ColorType::Rgb => {
@@ -296,7 +304,7 @@ pub async fn fetch_validated_texture_png(
     raw_url: &str,
 ) -> Result<Vec<u8>, String> {
     let validated = validate_mojang_texture_url(raw_url)?;
-    let resp = client
+    let mut resp = client
         .get(&validated)
         .send()
         .await
@@ -304,14 +312,41 @@ pub async fn fetch_validated_texture_png(
     if !resp.status().is_success() {
         return Err(format!("texture HTTP status {}", resp.status()));
     }
-    let bytes = resp
-        .bytes()
-        .await
-        .map_err(|e| format!("failed reading texture response: {e}"))?;
-    if bytes.len() > MAX_TEXTURE_PNG_BYTES {
+    // Re-validate final URL in case the client followed a redirect off textures.minecraft.net.
+    validate_mojang_texture_url(resp.url().as_str())?;
+    if let Some(ct) = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+    {
+        let mime = ct
+            .split(';')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        if !mime.is_empty() && mime != "image/png" && mime != "application/octet-stream" {
+            return Err(format!("unexpected texture Content-Type: {mime}"));
+        }
+    }
+    if resp
+        .content_length()
+        .is_some_and(|n| n > MAX_TEXTURE_PNG_BYTES as u64)
+    {
         return Err("remote texture exceeds 512 KiB limit".into());
     }
-    Ok(bytes.to_vec())
+    let mut out = Vec::new();
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|e| format!("failed reading texture response: {e}"))?
+    {
+        if out.len().saturating_add(chunk.len()) > MAX_TEXTURE_PNG_BYTES {
+            return Err("remote texture exceeds 512 KiB limit".into());
+        }
+        out.extend_from_slice(&chunk);
+    }
+    Ok(out)
 }
 
 fn fill_uv_box(
@@ -507,5 +542,21 @@ mod tests {
 
         let def_skin = procedural_default_skin_64x64(Uuid::new_v4(), SkinModel::Classic);
         assert_eq!(def_skin.len(), SKIN_RGBA_BYTES);
+    }
+
+    #[test]
+    fn decodes_16bit_skin_png_down_to_canonical_8bit_rgba() {
+        let mut out = Vec::new();
+        {
+            let mut enc = png::Encoder::new(&mut out, 64, 64);
+            enc.set_color(png::ColorType::Rgba);
+            enc.set_depth(png::BitDepth::Sixteen);
+            let mut writer = enc.write_header().unwrap();
+            let px16 = vec![0x80u8; 64 * 64 * 4 * 2];
+            writer.write_image_data(&px16).unwrap();
+        }
+        let decoded = decode_skin_rgba_64x64(&out).expect("16-bit PNG stripped to 8-bit");
+        assert_eq!(decoded.len(), SKIN_RGBA_BYTES);
+        assert_eq!(decoded[0], 0x80);
     }
 }
